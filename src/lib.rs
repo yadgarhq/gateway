@@ -52,11 +52,19 @@ pub mod pb {
             }
         }
         pub mod task {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` below: the vendored proto carries bulleted doc lists whose wrapped
+            // items `prost` re-emits as `///  ` lines.
+            #[allow(clippy::doc_lazy_continuation)]
             pub mod v1 {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.task.v1.rs"));
             }
         }
         pub mod taskapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` below: the vendored proto carries bulleted doc lists whose wrapped
+            // items `prost` re-emits as `///  ` lines.
+            #[allow(clippy::doc_lazy_continuation)]
             pub mod v1 {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.taskapi.v1.rs"));
             }

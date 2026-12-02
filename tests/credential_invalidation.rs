@@ -548,6 +548,7 @@ stub_iam_service! {
     sync_teams(SyncTeamsRequest) -> SyncTeamsResponse;
     remove_team_member(RemoveTeamMemberRequest) -> RemoveTeamMemberResponse;
     set_inherited_setting(SetInheritedSettingRequest) -> SetInheritedSettingResponse;
+    lookup_user(LookupUserRequest) -> LookupUserResponse;
 }
 
 async fn stub_iam() -> (Channel, Arc<AtomicUsize>) {
