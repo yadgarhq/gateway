@@ -1732,6 +1732,7 @@ stub_iam_service! {
     remove_team_member(RemoveTeamMemberRequest) -> RemoveTeamMemberResponse;
     set_inherited_setting(SetInheritedSettingRequest) -> SetInheritedSettingResponse;
     revoke_all_credentials(RevokeAllCredentialsRequest) -> RevokeAllCredentialsResponse;
+    lookup_user(LookupUserRequest) -> LookupUserResponse;
 }
 
 /// Serve `answer` as `iam`, and return a channel pointed at it plus the counter of

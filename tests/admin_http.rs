@@ -340,6 +340,7 @@ admin_iam_service! {
     sync_teams(SyncTeamsRequest) -> SyncTeamsResponse;
     remove_team_member(RemoveTeamMemberRequest) -> RemoveTeamMemberResponse;
     set_inherited_setting(SetInheritedSettingRequest) -> SetInheritedSettingResponse;
+    lookup_user(LookupUserRequest) -> LookupUserResponse;
 }
 
 /// What `iam` answers `ResolveCredential` with, for a caller whose administrative

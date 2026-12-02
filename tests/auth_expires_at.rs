@@ -116,6 +116,7 @@ auth_iam_service! {
     sync_teams(SyncTeamsRequest) -> SyncTeamsResponse;
     remove_team_member(RemoveTeamMemberRequest) -> RemoveTeamMemberResponse;
     set_inherited_setting(SetInheritedSettingRequest) -> SetInheritedSettingResponse;
+    lookup_user(LookupUserRequest) -> LookupUserResponse;
 }
 
 /// A gateway whose `iam` answers both credential RPCs with `answer`.

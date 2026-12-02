@@ -173,6 +173,7 @@ credential_iam_service! {
     sync_teams(SyncTeamsRequest) -> SyncTeamsResponse;
     remove_team_member(RemoveTeamMemberRequest) -> RemoveTeamMemberResponse;
     set_inherited_setting(SetInheritedSettingRequest) -> SetInheritedSettingResponse;
+    lookup_user(LookupUserRequest) -> LookupUserResponse;
 }
 
 type Log = Arc<Mutex<Vec<Received>>>;
