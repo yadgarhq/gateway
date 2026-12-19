@@ -16,7 +16,10 @@ use super::PAGE_DEADLINE;
 /// minted here and the caller of this function has no other way to learn it, so
 /// without this the log line for a failed poll could not be joined to
 /// `project`'s records for the same call.
-pub(super) async fn load(
+///
+/// `pub(in crate::project)` for one more caller, `project::create`: a
+/// create reloads THIS replica's set with the poll's own code (ADR-1767).
+pub(in crate::project) async fn load(
     project: &crate::upstream::ProjectUpstream,
 ) -> Result<Vec<RegisteredPath>, tonic::Status> {
     // ONE FRESH ID PER LOAD, minted here (D67). The poll has no inbound call whose

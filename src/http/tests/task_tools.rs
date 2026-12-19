@@ -284,7 +284,7 @@ fn sorted(paths: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn tools_list_advertises_the_five_task_tools_and_list_projects() {
+async fn tools_list_advertises_the_five_task_tools_and_the_two_project_tools() {
     let (status, body) = rpc("tools/list", Some(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let mut names: Vec<&str> = body["result"]["tools"]
@@ -297,6 +297,7 @@ async fn tools_list_advertises_the_five_task_tools_and_list_projects() {
     assert_eq!(
         names,
         [
+            "create_project",
             "create_task",
             "edit_task",
             "find_tasks",

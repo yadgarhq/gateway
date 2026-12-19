@@ -10,13 +10,16 @@ use std::time::Duration;
 ///
 /// `list_projects` is team access stage 8's deliberate addition (ADR-0963
 /// (8)): a read of the caller's own reach, not an administrative verb.
-const EXPECTED: [&str; 6] = [
+/// `create_project` is ADR-1767's: a user verb on the caller's own `local/`
+/// namespace, not an administrative one, so ADR-0492 does not bar it.
+const EXPECTED: [&str; 7] = [
     "create_task",
     "read_task",
     "find_tasks",
     "edit_task",
     "transition_task",
     "list_projects",
+    "create_project",
 ];
 
 fn sorted(names: &[&str]) -> Vec<String> {
@@ -26,7 +29,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_exactly_the_five_task_tools_and_list_projects() {
+fn the_served_set_is_exactly_the_five_task_tools_and_the_two_project_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be

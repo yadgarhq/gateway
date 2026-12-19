@@ -264,13 +264,16 @@ pub(super) fn sentence(
         // canonical path is `local/<your-user-uuid>/…` in lowercase, the user
         // id without its `yadgar:user:` prefix (ADR-0954) — the same spelling
         // `not_member` gives.
-        Reason::UnregisteredPersonal => "this private workspace is not registered. Declare it \
-                                         with a .yadgar/project-id file at the directory you \
-                                         mean to be its root, then register it with the \
-                                         project-create tool — private projects are the one \
-                                         namespace a caller may create in (ADR-0605). Spell the \
-                                         path in lowercase as local/<your-user-uuid>/..., where \
-                                         <your-user-uuid> is your user id without its \
+        //
+        // ADR-1767 ruling Q1: the client keeps a repository-to-project map, so
+        // no committed `.yadgar/project-id` marker is needed; the two routes
+        // that register the row are named instead.
+        Reason::UnregisteredPersonal => "this private workspace is not registered. Register it \
+                                         with the create_project tool, or run `yaadgaar \
+                                         project create` (ADR-1767) — private projects are the \
+                                         one namespace a caller may create in (ADR-0605). Spell \
+                                         the path in lowercase as local/<your-user-uuid>/..., \
+                                         where <your-user-uuid> is your user id without its \
                                          yadgar:user: prefix (ADR-0954)."
             .to_string(),
 

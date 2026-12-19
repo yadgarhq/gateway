@@ -108,16 +108,17 @@ pub async fn attest_admin(
     attested(how, iam, cache, credential, claimed, request_id).await
 }
 
-/// Attest a caller to `list_projects`, the one MCP tool that names no project
-/// (ADR-0963 (8), `plans/team-access.md` §8).
+/// Attest a caller to one of the two MCP tools that name no project:
+/// `list_projects` (ADR-0963 (8), `plans/team-access.md` §8) and
+/// `create_project` (ADR-1767), whose project does not exist yet.
 ///
 /// **THE SAME SHAPE AS [`attest_admin`], AND A SEPARATE FUNCTION ON PURPOSE.**
 /// No workspace is required, checked or carried: the scope's `project_id` is
 /// EMPTY whatever the request sent, and [`crate::project::Validator::check`] is
-/// not called — so the listing moves neither project counter, and a missing
-/// `X-Yadgar-Project` is not `MissingWorkspace` here. The credential is still
-/// resolved through `iam`, a dead one is still refused, and `team_ids` come
-/// from the response only, which is what the listing reads.
+/// not called — so neither tool moves the refusal or resolution counter, and
+/// a missing `X-Yadgar-Project` is not `MissingWorkspace` here. The credential
+/// is still resolved through `iam`, a dead one is still refused, and
+/// `team_ids` come from the response only, which is what the listing reads.
 pub async fn attest_unscoped(
     how: &Attestation,
     iam: &crate::upstream::IamUpstream,

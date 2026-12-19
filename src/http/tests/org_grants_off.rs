@@ -1,7 +1,8 @@
 //! `orgGrants: counting` (the shipped value) changes NO byte of any answer
-//! this gateway gave before team access stage 8, except the one addition
-//! `plans/team-access.md` §8 makes on purpose: `list_projects` in
-//! `tools/list`.
+//! this gateway gave before team access stage 8, except the deliberate
+//! additions to `tools/list`: `list_projects` (`plans/team-access.md` §8) and
+//! `create_project` (ADR-1767). Each is a new ENTRY; no existing entry moved,
+//! so the filter below drops both rather than the golden being recaptured.
 //!
 //! **THE GOLDEN FILE WAS CAPTURED ON `origin/main` 4795b01**, before this
 //! change, by this file's matrix run against the same registry with no grant
@@ -270,14 +271,17 @@ async fn golden_lines() -> Vec<String> {
     lines
 }
 
-/// `tools/list`'s body with the `list_projects` entry taken out, re-rendered
-/// the way the capture rendered it.
-fn without_list_projects(body: &str) -> String {
+/// The `tools/list` entries added since the capture, each a whole new entry.
+const ADDED: [&str; 2] = ["list_projects", "create_project"];
+
+/// `tools/list`'s body with the [`ADDED`] entries taken out, re-rendered the
+/// way the capture rendered it.
+fn without_added_tools(body: &str) -> String {
     let mut v: Value = serde_json::from_str(body).expect("tools/list is JSON");
     v["result"]["tools"]
         .as_array_mut()
         .expect("a tools array")
-        .retain(|t| t["name"] != json!("list_projects"));
+        .retain(|t| !ADDED.iter().any(|name| t["name"] == json!(name)));
     v.to_string()
 }
 
@@ -296,11 +300,17 @@ async fn counting_answers_every_pre_existing_call_byte_for_byte_as_main_did() {
             let (status, body) = rest.split_once('\t').expect("status");
             let (then_status, then_body) = then_rest.split_once('\t').expect("status");
             assert_eq!(status, then_status, "{case}");
-            assert_ne!(body, then_body, "{case}: list_projects is the one addition");
+            assert_ne!(body, then_body, "{case}: the added tools are new entries");
+            for name in ADDED {
+                assert!(
+                    body.contains(&format!("\"name\":\"{name}\"")),
+                    "{case}: {name}"
+                );
+            }
             assert_eq!(
-                without_list_projects(body),
+                without_added_tools(body),
                 then_body,
-                "{case}: tools/list differs from main ONLY by list_projects"
+                "{case}: tools/list differs from main ONLY by the added tools"
             );
             continue;
         }

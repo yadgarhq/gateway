@@ -706,6 +706,29 @@ fn the_personal_remediation_names_the_canonical_local_path() {
     );
 }
 
+/// ADR-1767 ruling Q1: the remediation names the two registration routes that
+/// exist, the `create_project` tool and `yaadgaar project create`, and no
+/// longer sends the caller to commit a `.yadgar/project-id` marker or to a
+/// "project-create tool" that never existed under that name.
+#[test]
+fn the_personal_remediation_names_create_project_and_the_cli() {
+    let said = remediate::sentence(
+        Reason::UnregisteredPersonal,
+        None,
+        None,
+        OrgGrants::Counting,
+    );
+    assert!(said.contains("create_project"), "{said}");
+    assert!(said.contains("yaadgaar project create"), "{said}");
+    assert!(said.contains("ADR-1767"), "{said}");
+    assert!(
+        said.contains("ADR-0605") && said.contains("ADR-0954"),
+        "{said}"
+    );
+    assert!(!said.contains(".yadgar/project-id"), "{said}");
+    assert!(!said.contains("project-create tool"), "{said}");
+}
+
 /// THE GRAMMAR REFUSAL NEVER REPEATS THE VALUE.
 ///
 /// `project-db`'s `validate` applies the same rule, on the ground that a refusal
@@ -824,6 +847,24 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
             "this stub answers ResolveProject and nothing else",
         ))
     }
+
+    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
+    // and asserted in `http::tests::create_project`; never reached from here.
+    async fn register_private_project(
+        &self,
+        _: tonic::Request<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectRequest,
+        >,
+    ) -> Result<
+        tonic::Response<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectResponse,
+        >,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "this stub never registers a private project",
+        ))
+    }
 }
 
 /// Serve one `ResolveProject` answer, and return a channel pointed at it.
@@ -919,6 +960,24 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
     > {
         Err(tonic::Status::unimplemented(
             "this stub answers ListProjects and nothing else",
+        ))
+    }
+
+    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
+    // and asserted in `http::tests::create_project`; never reached from here.
+    async fn register_private_project(
+        &self,
+        _: tonic::Request<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectRequest,
+        >,
+    ) -> Result<
+        tonic::Response<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectResponse,
+        >,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "this stub never registers a private project",
         ))
     }
 }
