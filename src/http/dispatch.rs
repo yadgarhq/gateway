@@ -113,15 +113,19 @@ pub(super) async fn handle(
         TOOLS_LIST => measured(TOOLS_LIST, || tools_list(&id, state.tools_poll_interval)),
         // observe-coverage: exempt — every path out of `tools_call` records, or is
         // unrecorded by the same rule as the unknown-method arm above. An unresolved
-        // tool name (dispatch.rs:238, from `resolved_tool`) records NOTHING,
+        // tool name (dispatch.rs:251, from `resolved_tool`) records NOTHING,
         // deliberately: its only label is the caller-invented name, and D67's
-        // cardinality rule forbids minting a Prometheus series from it. An
-        // attestation failure (dispatch.rs:266) is recorded by `attest_refusal`
+        // cardinality rule forbids minting a Prometheus series from it. The two
+        // tools that name no project leave before attestation through `unscoped`
+        // (dispatch.rs:261), to `listing::list_projects` (dispatch.rs:379) and
+        // `creating::create_project` (dispatch.rs:382); each attests, throttles and
+        // opens its own `Call` in its own file (listing.rs:71, creating.rs:71). An
+        // attestation failure (dispatch.rs:300) is recorded by `attest_refusal`
         // (call.rs:16), which opens its own `Call::start(...).fail(...)` because the
         // success path's `Call` cannot open until there is an attested scope to
-        // carry. A throttle refusal (dispatch.rs:290) is recorded by
-        // `record_throttled` (dispatch.rs:289). Every other path is recorded by the
-        // `Call` `tools_call` opens once the label is bounded (dispatch.rs:293). No
+        // carry. A throttle refusal (dispatch.rs:320) is recorded by
+        // `record_throttled` (dispatch.rs:322). Every other path is recorded by the
+        // `Call` `tools_call` opens once the label is bounded (dispatch.rs:326). No
         // syntactic rule can see any of this, so it is a judgement.
         "tools/call" => tools_call(state, &id, &request.params, &headers).await,
         // NO record for an unknown method, deliberately. Its only available label
@@ -252,10 +256,10 @@ pub(super) async fn tools_call(
     // Minted here, never read from the request (D67). See `crate::request_id`.
     let request_id = crate::request_id();
 
-    // ADR-0963 (8): the one tool that names no project; see `super::listing`.
-    if name == tools::LIST_PROJECTS {
-        let tool = (label, module);
-        return super::listing::list_projects(&state, id, params, headers, tool, request_id).await;
+    // The two tools that name no project leave here, BEFORE attestation.
+    let tool = (name, (label, module));
+    if let Some(answer) = unscoped(&state, id, params, headers, tool, &request_id).await {
+        return answer;
     }
 
     // Read or write, decided ONCE: attestation needs it for ADR-0941 and the
@@ -352,4 +356,31 @@ pub(super) async fn tools_call(
         rendered,
     )
         .into_response()
+}
+
+/// The two tools that name no project, answered BEFORE attestation: the
+/// listing (ADR-0963 (8), [`super::listing`]) and the caller's own private
+/// project, which does not exist yet (ADR-1767, [`super::creating`]). Each
+/// attests, throttles and opens its own `Call` in its own file. `None` for
+/// every other tool.
+///
+/// Split out of [`tools_call`] for the function-size ceiling.
+async fn unscoped(
+    state: &Arc<AppState>,
+    id: &Value,
+    params: &Value,
+    headers: &HeaderMap,
+    (name, tool): (&str, (&'static str, &'static str)),
+    request_id: &str,
+) -> Option<Response> {
+    let request_id = request_id.to_string();
+    Some(match name {
+        tools::LIST_PROJECTS => {
+            super::listing::list_projects(state, id, params, headers, tool, request_id).await
+        }
+        tools::CREATE_PROJECT => {
+            super::creating::create_project(state, id, params, headers, tool, request_id).await
+        }
+        _ => return None,
+    })
 }

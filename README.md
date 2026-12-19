@@ -76,7 +76,8 @@ holds the schemas. Three behaviours a caller cannot read off a schema:
 
 ### `list_projects`
 
-The one tool that needs no `x-yadgar-project` header (ADR-0963 (8)); a header
+One of the two tools that need no `x-yadgar-project` header (ADR-0963 (8)),
+with `create_project`; a header
 sent anyway is ignored. It answers, from the registry this gateway has loaded
 and the caller's attest, every organisation project one of the caller's teams
 is granted (`access`: `read` or `readWrite`, inherited down the path tree) and
@@ -88,6 +89,50 @@ refused, so it cannot be asked about another user. Pages are bounded by bytes
 (D56): a `next_page_token` in the answer names the next page. It applies the
 grant rule whatever `projectValidation.orgGrants` says, and moves neither
 project counter.
+
+### `create_project`
+
+Registers the caller's own private project, `local/<seg>/<owner>/<repo>`,
+through `project`'s `RegisterPrivateProject` (ADR-1767), where `<seg>` is the
+attested user id without its `yadgar:user:` prefix (ADR-0954). It needs no
+`x-yadgar-project` header; a header sent anyway is ignored. ADR-0492 ("an
+administrative verb is never an MCP tool") does not bar it: ADR-1767 makes it a
+user verb on the caller's own namespace. Organisation projects stay
+seeder-registered (`SyncProjects`).
+
+- **Arguments.** `repo` is required: `<owner>/<repo>` in canonical form, the
+  origin URL without host and scheme, one trailing `.git` removed, lowercase.
+  `display_name` is optional; empty means the last segment of `repo`. Any other
+  argument is refused before any upstream call, and its name is not echoed.
+  `project` judges the canonical form and answers `INVALID_ARGUMENT`.
+- **Answer.** The row in `list_projects`' shape: `path`, `status`, `kind`
+  (`private`) and `access` (`owner`).
+- **Idempotent.** The gateway mints a fresh idempotency key per call and takes
+  none from the caller. A repeat for an existing own path answers that row
+  under any key, so a retry is safe. The stored `display_name` wins on a
+  repeat.
+- **Visible at once on this replica.** After a create the gateway reloads its
+  registry with the poll's own load, so `list_projects` and scoped calls here
+  see the row. A reload that fails or runs out of time is logged at `warn` and
+  does not fail the create; the answer is then the fallback row (`active`).
+  The poll converges within `projectValidation.registryPollSeconds`, as on
+  every other replica. A poll that started before the create can briefly
+  reinstall the older set.
+- **One deadline for the whole call.** The chart's
+  `project.requestTimeoutSeconds` (ADR-1019) is taken once at the start. The
+  register is sent under it, and the reload gets only the time left, so the
+  call ends within that timeout however many pages the reload has.
+- **Attested, throttled and recorded as a write** (`project.write`, D74, D67).
+  The chart sets `project.write=2:120` in `rateLimit.limits`.
+- **The owner.** `project` builds the path from the attested user id. Under
+  `iam` attestation that is the user the bearer token resolves to. Under
+  `trustUnauthenticatedHeaders` (development only) it is the caller's own
+  `x-yadgar-user` header, so there the caller chooses the owner.
+- **Contract guard.** An OK answer from `project` with no `path` or no `meta`
+  is answered as `INTERNAL`, naming `project`'s contract.
+- **Refusals are relayed with code and message unchanged.** A
+  `PERMISSION_DENIED` from `project` means this gateway is not admitted as
+  `gateway-caller` — a wiring fault, never `PROJECT_NOT_MEMBER`.
 
 ## Identity
 
@@ -491,17 +536,17 @@ deeper than any registered row. The outcome is counted and the call then proceed
 exactly as it did before — including the `project_id` it is stamped with. Nothing
 about the answer changes until `projectValidation.mode` says `enforcing`.
 
-| terminal state                  | condition                                                                                                                                  | what `enforcing` answers                                   |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `MISSING_WORKSPACE`             | no `x-yadgar-project` at all — shipped in ledger 739 and unchanged here                                                                    | `400`, `INVALID_ARGUMENT`                                  |
-| `PROJECT_INVALID`               | the value is not a project path; refused BEFORE resolution, and never echoed back                                                          | `400`, the grammar stated                                  |
-| `PROJECT_UNREGISTERED_ORG`      | the nearest registered ancestor is a single-segment namespace ANCHOR (ADR-0673)                                                            | `400`, "open a PR against `<source_repo>`"                 |
-| `PROJECT_UNREGISTERED_PERSONAL` | a `local/` path with no registered ancestor (ADR-0605)                                                                                     | `400`, write a marker file and use the project-create tool |
-| `PROJECT_UNRESOLVABLE`          | no registered ancestor at all, and not under `local/`                                                                                      | `400`, **no remediation** — ask a human                    |
-| `PROJECT_REGISTRY_UNAVAILABLE`  | the registry has NEVER loaded, so no claim can be checked (ADR-0674)                                                                       | `503`, and a reason distinct from all four above           |
-| `PROJECT_ARCHIVED`              | the claim RESOLVES to an archived project and the tool WRITES (ADR-0941)                                                                   | `400`; a read of the same project is served                |
-| `PROJECT_NOT_MEMBER`            | a private project the caller does not own, or (under `orgGrants: enforcing`) an organisation project none of the caller's teams is granted | `403`, `PERMISSION_DENIED`; one body for every non-member  |
-| `PROJECT_READ_ONLY`             | under `orgGrants: enforcing`, a WRITE to an organisation project the caller's teams may only read (ADR-0963 (3))                           | `403`, `PERMISSION_DENIED`; reads are served               |
+| terminal state                  | condition                                                                                                                                  | what `enforcing` answers                                  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
+| `MISSING_WORKSPACE`             | no `x-yadgar-project` at all — shipped in ledger 739 and unchanged here                                                                    | `400`, `INVALID_ARGUMENT`                                 |
+| `PROJECT_INVALID`               | the value is not a project path; refused BEFORE resolution, and never echoed back                                                          | `400`, the grammar stated                                 |
+| `PROJECT_UNREGISTERED_ORG`      | the nearest registered ancestor is a single-segment namespace ANCHOR (ADR-0673)                                                            | `400`, "open a PR against `<source_repo>`"                |
+| `PROJECT_UNREGISTERED_PERSONAL` | a `local/` path with no registered ancestor (ADR-0605)                                                                                     | `400`, use `create_project` or `yaadgaar project create`  |
+| `PROJECT_UNRESOLVABLE`          | no registered ancestor at all, and not under `local/`                                                                                      | `400`, **no remediation** — ask a human                   |
+| `PROJECT_REGISTRY_UNAVAILABLE`  | the registry has NEVER loaded, so no claim can be checked (ADR-0674)                                                                       | `503`, and a reason distinct from all four above          |
+| `PROJECT_ARCHIVED`              | the claim RESOLVES to an archived project and the tool WRITES (ADR-0941)                                                                   | `400`; a read of the same project is served               |
+| `PROJECT_NOT_MEMBER`            | a private project the caller does not own, or (under `orgGrants: enforcing`) an organisation project none of the caller's teams is granted | `403`, `PERMISSION_DENIED`; one body for every non-member |
+| `PROJECT_READ_ONLY`             | under `orgGrants: enforcing`, a WRITE to an organisation project the caller's teams may only read (ADR-0963 (3))                           | `403`, `PERMISSION_DENIED`; reads are served              |
 
 **Team grants on organisation projects** (ADR-0962, `plans/team-access.md`) have
 their own knob, `projectValidation.orgGrants`, shipped as `counting`. A grant

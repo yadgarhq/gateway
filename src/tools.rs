@@ -15,6 +15,7 @@ use crate::upstream::{CallError, TaskUpstream};
 mod change;
 mod create;
 mod find;
+mod project_create;
 pub(crate) mod reason;
 mod view;
 
@@ -33,11 +34,17 @@ pub const FIND_TASKS: &str = "find_tasks";
 pub const EDIT_TASK: &str = "edit_task";
 pub const TRANSITION_TASK: &str = "transition_task";
 /// The per-user project listing (ADR-0963 (8), `plans/team-access.md` §8).
-/// THE ONE TOOL EXEMPT FROM `X-Yadgar-Project`: it names no project, so it is
-/// attested without a workspace and never reaches the project validator. It
-/// is served by the gateway itself from the loaded registry, so it never
-/// reaches [`call`] either — see `http::listing`.
+/// ONE OF THE TWO TOOLS EXEMPT FROM `X-Yadgar-Project`, with
+/// [`CREATE_PROJECT`]: it names no project, so it is attested without a
+/// workspace and never reaches the project validator. It is served by the
+/// gateway itself from the loaded registry, so it never reaches [`call`]
+/// either — see `http::listing`.
 pub const LIST_PROJECTS: &str = "list_projects";
+/// The caller's own private project, registered (ADR-1767). The other tool
+/// exempt from `X-Yadgar-Project`: the project it names does not exist yet.
+/// Served through `project`'s `RegisterPrivateProject`, not through [`call`]
+/// — see `http::creating`.
+pub const CREATE_PROJECT: &str = "create_project";
 
 /// EVERY tool this gateway serves, stated ONCE.
 ///
@@ -49,6 +56,8 @@ pub const LIST_PROJECTS: &str = "list_projects";
 /// [`module_for`] and dispatches through [`call`]'s own match. Those were four
 /// independent literals, so a verb wired into three of them was fully callable,
 /// absent from `tools/list`, and green on every check that existed.
+/// [`CREATE_PROJECT`] is a member under ADR-1767: a user verb on the caller's
+/// own `local/` namespace, not an administrative one.
 ///
 /// This array is the MEMBERSHIP AUTHORITY, not a payload source. [`module_for`],
 /// [`definitions`] and [`call`] each keep their own per-tool body — no array of
@@ -61,24 +70,26 @@ pub const LIST_PROJECTS: &str = "list_projects";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-pub const SERVED: [&str; 6] = [
+pub const SERVED: [&str; 7] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
     EDIT_TASK,
     TRANSITION_TASK,
     LIST_PROJECTS,
+    CREATE_PROJECT,
 ];
 
 /// Whether `name` is a tool this gateway serves.
 ///
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
-/// be discovered. `the_served_set_is_exactly_the_five_task_tools` bounds the
-/// ARRAY; nothing bounds the derivation. A `match` arm added AHEAD of one of
-/// these calls makes a verb reachable with the array untouched, and the tests
-/// catch it only if the verb happens to be one they probe by name. Read the
-/// diff.
+/// be discovered.
+/// `the_served_set_is_exactly_the_five_task_tools_and_the_two_project_tools`
+/// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
+/// of one of these calls makes a verb reachable with the array untouched, and
+/// the tests catch it only if the verb happens to be one they probe by name.
+/// Read the diff.
 fn is_served(name: &str) -> bool {
     SERVED.contains(&name)
 }
@@ -126,7 +137,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         CREATE_TASK | READ_TASK | FIND_TASKS | EDIT_TASK | TRANSITION_TASK => Some("task"),
         // Its own D74 bucket, so listing never spends `task`'s; an unconfigured
         // `project.read` pair takes the configured fallback (`Limits::effective`).
-        LIST_PROJECTS => Some("project"),
+        LIST_PROJECTS | CREATE_PROJECT => Some("project"),
         _ => None,
     }
 }
@@ -232,6 +243,7 @@ fn definition(name: &str) -> Value {
             }),
         ),
         LIST_PROJECTS => list_definition(),
+        CREATE_PROJECT => project_create::definition(),
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };

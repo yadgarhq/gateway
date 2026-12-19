@@ -199,7 +199,7 @@ impl TaskService for RecordingTask {
 // ---------------------------------------------------------------------------
 
 /// Serve `routes` on an ephemeral port, bound before it is served.
-async fn serve(routes: tonic::service::Routes) -> Channel {
+pub(super) async fn serve(routes: tonic::service::Routes) -> Channel {
     let incoming =
         tonic::transport::server::TcpIncoming::bind("127.0.0.1:0".parse().expect("addr"))
             .expect("the fake binds");
@@ -233,7 +233,7 @@ async fn gateway() -> (Arc<crate::http::AppState>, Arrivals) {
 }
 
 #[derive(Clone, Default)]
-struct Records(Arc<Mutex<Vec<String>>>);
+pub(super) struct Records(pub(super) Arc<Mutex<Vec<String>>>);
 
 impl yadgar_telemetry::record::Sink for Records {
     fn write_record(&self, line: &str) -> std::io::Result<()> {
@@ -273,7 +273,7 @@ async fn send_recorded(
 
 /// The id on the gateway's own record — which must be a real one, or every
 /// comparison below would pass on two empty strings.
-fn minted(record: &Value) -> String {
+pub(super) fn minted(record: &Value) -> String {
     let id = record["request_id"]
         .as_str()
         .expect("a request_id")
@@ -456,6 +456,24 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
     > {
         Err(tonic::Status::unimplemented(
             "the gateway never calls SyncProjects",
+        ))
+    }
+
+    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
+    // and asserted in `http::tests::create_project`; never reached from here.
+    async fn register_private_project(
+        &self,
+        _: tonic::Request<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectRequest,
+        >,
+    ) -> Result<
+        tonic::Response<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectResponse,
+        >,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "this stub never registers a private project",
         ))
     }
 }

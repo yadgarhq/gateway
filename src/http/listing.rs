@@ -2,8 +2,9 @@
 //! itself (ADR-0962 ruling 8, ADR-0963 (8), `plans/team-access.md` §8).
 //!
 //! Split out of [`super::dispatch`] for the file-size ceiling.
-//! [`super::dispatch::tools_call`] routes the one tool here BEFORE it attests,
-//! because this tool is the one that needs no `X-Yadgar-Project`.
+//! [`super::dispatch::tools_call`] routes the tool here BEFORE it attests,
+//! because it needs no `X-Yadgar-Project` — one of two such tools, with
+//! `create_project` ([`super::creating`]).
 //!
 //! **NO NEW RPC.** The answer is computed from the registry this replica has
 //! already loaded and the caller's attest: `user_id` for private rows, and

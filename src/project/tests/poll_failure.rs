@@ -53,6 +53,24 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
     > {
         Err(tonic::Status::unimplemented("ListProjects only"))
     }
+
+    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
+    // and asserted in `http::tests::create_project`; never reached from here.
+    async fn register_private_project(
+        &self,
+        _: tonic::Request<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectRequest,
+        >,
+    ) -> Result<
+        tonic::Response<
+            crate::pb::yadgar::project::v1::ProjectServiceRegisterPrivateProjectResponse,
+        >,
+        tonic::Status,
+    > {
+        Err(tonic::Status::unimplemented(
+            "this stub never registers a private project",
+        ))
+    }
 }
 
 #[derive(Clone, Default)]

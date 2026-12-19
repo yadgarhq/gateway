@@ -42,7 +42,7 @@ use super::member::PrivateIndex;
 mod fold;
 mod load;
 use fold::merge;
-use load::load;
+pub(super) use load::load;
 
 /// Whether this replica has EVER loaded the registry: `1` after the first
 /// successful load, `0` before it.

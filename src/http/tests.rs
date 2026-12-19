@@ -3287,6 +3287,10 @@ mod foreign_local;
 /// segment, and refuses exactly as an attested `/admin` route does.
 mod whoami;
 
+/// `create_project` through the router (ADR-1767, yaadgaar #1061): the
+/// attested owner, the minted key, the relayed refusals, and the reload.
+mod create_project;
+
 /// Stage 5's stamping through the router: the resolved path and `exact` under
 /// enforcement, and the counting body byte-identical to before.
 mod stamping;
