@@ -259,7 +259,7 @@ tower = { version = "0.5", features = ["util"] }
 # debugging recorder that can be snapshotted in-process; both are already in this
 # tree via metrics-exporter-prometheus, so neither adds anything to the build.
 metrics = "0.24"
-metrics-util = { version = "0.20", default-features = false, features = [
+metrics-util = { version = "0.21", default-features = false, features = [
   "debugging",
 ] }
 # A real TLS server for `connect_iam` to handshake against. A test that only
