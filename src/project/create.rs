@@ -6,9 +6,12 @@
 //! reads the validator's private `project` channel and `registry` without
 //! either being widened.
 //!
-//! **THE PATH IS NEVER SENT.** `project` builds `local/<seg>/<repo>` from the
-//! attested `scope.user_id`, so this call cannot name another account's
-//! segment whatever the caller wrote.
+//! **THE PATH IS NEVER SENT.** `project` builds `local/<seg>/<repo>` from
+//! `scope.user_id`. Under `Attestation::Iam` that id is the one `iam`
+//! resolved from the bearer token, so the caller cannot name another
+//! account's segment. Under `Attestation::TrustedHeaders` (development only;
+//! boot refuses it only when `projectValidation.mode` is `enforcing`) the id
+//! is the caller's own `x-yadgar-user` header, so there the caller names it.
 
 use crate::pb::yadgar::common::v1::{Idempotency, Scope};
 use crate::pb::yadgar::project::v1::{
@@ -28,25 +31,29 @@ impl Validator {
     /// (ADR-1767 Q2), so a retry is safe without one, and a client key would
     /// only add a way to be refused.
     ///
-    /// **ONE DEADLINE: the chart's `project.requestTimeoutSeconds`**
-    /// ([`crate::upstream::Upstream::timeout`]), stated as `grpc-timeout` and
-    /// cut at, as every other upstream call is (ADR-1019).
+    /// **ONE DEADLINE FOR THE WHOLE CALL: the chart's
+    /// `project.requestTimeoutSeconds`** ([`crate::upstream::Upstream::timeout`]),
+    /// taken once at the start. The register is sent under it, with
+    /// `grpc-timeout` stated and cut at, as every other upstream call is
+    /// (ADR-1019). The reload gets only the time the register left: its pages
+    /// keep their own page deadline, and the whole load is cut at the same end.
     ///
     /// **ON SUCCESS THIS REPLICA RELOADS**, with the poll's own `load` and
     /// `install`, so `list_projects` and a scoped call here see the row at
-    /// once. A failed reload is logged and does NOT fail the create: the row
-    /// is registered, and the poll converges within
-    /// `projectValidation.registryPollSeconds`, as it does on every other
-    /// replica. A poll that STARTED before the create and finishes after this
-    /// reload can briefly reinstall the older set; the next poll puts the row
-    /// back.
+    /// once. A reload that fails or runs out of time is logged at warn and
+    /// does NOT fail the create: the row is registered, and the poll converges
+    /// within `projectValidation.registryPollSeconds`, as it does on every
+    /// other replica. A poll that STARTED before the create and finishes after
+    /// this reload can briefly reinstall the older set; the next poll puts the
+    /// row back.
     ///
     /// # Errors
     ///
     /// `project`'s refusal, unchanged — `INVALID_ARGUMENT` for a repo that is
     /// not canonical `<owner>/<repo>`, `PERMISSION_DENIED` for a wiring fault
-    /// — or `DEADLINE_EXCEEDED` naming `project` when the gateway's own
-    /// deadline ran out.
+    /// — `DEADLINE_EXCEEDED` naming `project` when the gateway's own deadline
+    /// ran out before the register answered, or `INTERNAL` when an OK answer
+    /// has no `path` or no `meta`, which breaks `project`'s contract.
     pub async fn register_private(
         &self,
         scope: &Scope,
@@ -67,9 +74,12 @@ impl Validator {
             request_id,
         ));
         let timeout = self.project.timeout();
+        let end = tokio::time::Instant::now() + timeout;
         let answer = self
             .project
-            .within(timeout, request, |r| client.register_private_project(r))
+            .call(yadgar_dial::Deadline::after(timeout), request, |r| {
+                client.register_private_project(r)
+            })
             .await
             .map_err(|e| match e {
                 CallError::Expired => tonic::Status::deadline_exceeded(format!(
@@ -92,18 +102,29 @@ impl Validator {
                 }
             })?
             .into_inner();
-        let path = if answer.path.is_empty() {
-            answer.meta.map(|m| m.project_id).unwrap_or_default()
-        } else {
-            answer.path
-        };
-        self.reload(request_id).await;
-        Ok(self.row(path, &scope.user_id))
+        // AN OK ANSWER CARRIES BOTH, by project's contract; one without either is a
+        // `project` defect, never a success the caller could build on.
+        if answer.path.is_empty() || answer.meta.is_none() {
+            return Err(tonic::Status::internal(
+                "project answered RegisterPrivateProject OK with no path or no meta, which \
+                 breaks project's contract",
+            ));
+        }
+        self.reload(request_id, end).await;
+        Ok(self.row(answer.path, &scope.user_id))
     }
 
-    /// Load the registry and install it on THIS replica; a failure is a warn.
-    async fn reload(&self, request_id: &str) {
-        match load(&self.project).await {
+    /// Load the registry and install it on THIS replica, cut at `end`; a
+    /// failure or a cut is a warn.
+    async fn reload(&self, request_id: &str, end: tokio::time::Instant) {
+        let loaded = tokio::time::timeout_at(end, load(&self.project))
+            .await
+            .unwrap_or_else(|_| {
+                Err(tonic::Status::deadline_exceeded(
+                    "the reload did not finish within the create's deadline",
+                ))
+            });
+        match loaded {
             Ok(rows) => install(&self.registry, rows),
             Err(e) => tracing::warn!(
                 error = %e,

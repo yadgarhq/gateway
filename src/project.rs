@@ -295,13 +295,13 @@ pub struct Validator {
     mode: Mode,
     /// Whether an org-row grant miss is refused or only shadow-counted.
     org_grants: OrgGrants,
-    /// The `project` logic tier, for the FALLBACK rpc only.
+    /// The `project` logic tier: the fallback rpc, and `create_project`.
     ///
-    /// **NOT the hot path, and this channel carries no per-request traffic at
-    /// all.** `plans/project-registry-callers.md` §1-2 makes `ResolveProject`
-    /// contractually the fallback, and the loaded set answers every
-    /// classification without it. One dial happens per ANSWERED refusal, to
-    /// fetch what the remediation names — which in counting mode is never.
+    /// **NOT the hot path.** `plans/project-registry-callers.md` §1-2 makes
+    /// `ResolveProject` the fallback; the loaded set answers every
+    /// classification. One dial per ANSWERED refusal fetches the remediation
+    /// (never in counting mode), and each `create_project` sends one
+    /// `RegisterPrivateProject` and one registry reload (`create`).
     project: crate::upstream::ProjectUpstream,
 }
 

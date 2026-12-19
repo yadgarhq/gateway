@@ -60,12 +60,27 @@ struct Log {
 }
 
 /// A recording `project`. `refusal` answers every register instead of the
-/// row; `list_fails` refuses every `ListProjects`.
+/// row; `list_fails` refuses every `ListProjects`; `list_slow` answers each
+/// `ListProjects` page after that long with a fresh token, for ever;
+/// `archived` lists every registered row as ARCHIVED; `answer` breaks the
+/// register's answer.
 #[derive(Clone, Default)]
 struct FakeProject {
     log: Arc<Mutex<Log>>,
     refusal: Option<(tonic::Code, &'static str)>,
     list_fails: bool,
+    list_slow: Option<Duration>,
+    archived: bool,
+    answer: Broken,
+}
+
+/// How the register's answer breaks `project`'s contract, if it does.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Broken {
+    #[default]
+    No,
+    EmptyPath,
+    NoMeta,
 }
 
 /// The rows the fake always lists: alice's existing private row.
@@ -96,15 +111,30 @@ impl ProjectService for FakeProject {
         &self,
         _: tonic::Request<ProjectServiceListProjectsRequest>,
     ) -> Result<tonic::Response<ProjectServiceListProjectsResponse>, tonic::Status> {
-        let mut log = self.log.lock().unwrap();
-        log.lists += 1;
+        let lists = {
+            let mut log = self.log.lock().unwrap();
+            log.lists += 1;
+            log.lists
+        };
+        if let Some(delay) = self.list_slow {
+            tokio::time::sleep(delay).await;
+            return Ok(tonic::Response::new(ProjectServiceListProjectsResponse {
+                next_page_token: format!("page-{lists}"),
+                ..Default::default()
+            }));
+        }
         if self.list_fails {
             return Err(tonic::Status::unavailable("the fake refuses ListProjects"));
         }
+        let log = self.log.lock().unwrap();
         let mut paths = base_rows();
         for p in &log.registered {
             let seg = p.split('/').nth(1).unwrap_or_default();
-            paths.push(row(p, &format!("yadgar:user:{seg}")));
+            let mut r = row(p, &format!("yadgar:user:{seg}"));
+            if self.archived {
+                r.status = ProjectStatus::Archived as i32;
+            }
+            paths.push(r);
         }
         Ok(tonic::Response::new(ProjectServiceListProjectsResponse {
             paths,
@@ -146,16 +176,21 @@ impl ProjectService for FakeProject {
         if !log.registered.contains(&built) {
             log.registered.push(built.clone());
         }
+        let meta = Meta {
+            id: "yadgar:project:0192f0a0-0000-7000-8000-000000000001".into(),
+            version: 1,
+            project_id: built.clone(),
+            owner_user_id: scope.user_id,
+            ..Default::default()
+        };
         Ok(tonic::Response::new(
             ProjectServiceRegisterPrivateProjectResponse {
-                meta: Some(Meta {
-                    id: "yadgar:project:0192f0a0-0000-7000-8000-000000000001".into(),
-                    version: 1,
-                    project_id: built.clone(),
-                    owner_user_id: scope.user_id,
-                    ..Default::default()
-                }),
-                path: built,
+                meta: (self.answer != Broken::NoMeta).then_some(meta),
+                path: if self.answer == Broken::EmptyPath {
+                    String::new()
+                } else {
+                    built
+                },
             },
         ))
     }
@@ -493,4 +528,108 @@ async fn a_transport_failure_is_logged_with_the_calls_request_id() {
     let fields = captured.fields_of("a project call failed below gRPC");
     assert_eq!(fields["request_id"], minted(&records[0]));
     assert_eq!(fields["tool"], "create_project");
+}
+
+/// ONE DEADLINE for the register AND the reload. `ListProjects` answers each
+/// page well inside its own page deadline, but never ends, so only a bound on
+/// the whole call stops it. The create answers the fallback row within about
+/// the chart's timeout and logs the reload at warn, as a failed reload does.
+#[tokio::test]
+async fn a_slow_reload_is_cut_at_the_same_deadline_as_the_register() {
+    let (captured, _guard) = capture();
+    let timeout = Duration::from_secs(2);
+    let fake = FakeProject {
+        list_slow: Some(Duration::from_millis(700)),
+        ..Default::default()
+    };
+    let channel = serve(tonic::service::Routes::new(ProjectServiceServer::new(
+        fake.clone(),
+    )))
+    .await;
+    let state = gateway_over(alice(), channel, timeout).await;
+    let started = Instant::now();
+    let answered = tokio::time::timeout(
+        timeout + Duration::from_secs(1),
+        create(&state, json!({ "repo": "yadgarhq/gateway" })),
+    )
+    .await;
+    let took = started.elapsed();
+    let (status, body, _) = answered.unwrap_or_else(|_| panic!("no answer after {took:?}"));
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body.pointer("/result/isError"), None, "{body}");
+    assert_eq!(body["result"]["structuredContent"], the_row(), "{body}");
+    assert!(took < timeout + Duration::from_millis(500), "took {took:?}");
+    assert!(fake.log.lock().unwrap().lists >= 2, "the load paged");
+    let fields = captured.fields_of(
+        "a private project was registered, but this replica could not reload the registry; \
+         the poll will pick the row up",
+    );
+    assert!(!fields.is_null(), "the reload's warn line");
+}
+
+/// `create_project` spends `project.write` and records the refusal as a
+/// write: a `project.write` bucket of one refuses the second create, while
+/// `project.read` is left open.
+#[tokio::test]
+async fn the_second_create_is_throttled_as_a_project_write() {
+    let fake = FakeProject::default();
+    let mut state = gateway(alice(), fake).await;
+    Arc::get_mut(&mut state).expect("not shared yet").limiter = crate::limit::Limiter::new(
+        "127.0.0.1:1",
+        None,
+        crate::limit::Limits::parse("project.write=1:1", "600:600").expect("the limits parse"),
+        Duration::from_millis(200),
+        6,
+        None,
+    )
+    .expect("the limiter opens");
+    let args = json!({ "repo": "yadgarhq/gateway" });
+    let (first, body, _) = create(&state, args.clone()).await;
+    assert_eq!(first, StatusCode::OK, "{body}");
+    let (second, body, records) = create(&state, args).await;
+    assert_eq!(second, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    assert_eq!(body["error"]["data"]["module"], "project", "{body}");
+    assert_eq!(body["error"]["data"]["kind"], "write", "{body}");
+    assert_eq!(records.len(), 1, "one CallRecord: {records:?}");
+    assert_eq!(records[0]["kind"], 2, "a write: {:?}", records[0]);
+}
+
+/// The answer's status is read from the reloaded set: a row `project` lists
+/// as ARCHIVED is answered `archived`, not the fallback's `active`.
+#[tokio::test]
+async fn the_answers_status_comes_from_the_reloaded_row() {
+    let fake = FakeProject {
+        archived: true,
+        ..Default::default()
+    };
+    let state = gateway(alice(), fake).await;
+    let (status, body, _) = create(&state, json!({ "repo": "yadgarhq/gateway" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut want = the_row();
+    want["status"] = json!("archived");
+    assert_eq!(body["result"]["structuredContent"], want, "{body}");
+}
+
+/// An OK answer with no `path` or no `meta` breaks `project`'s contract: it
+/// is answered as `INTERNAL` naming that contract, and nothing is reloaded.
+#[tokio::test]
+async fn an_answer_without_path_or_meta_is_internal() {
+    for broken in [Broken::EmptyPath, Broken::NoMeta] {
+        let fake = FakeProject {
+            answer: broken,
+            ..Default::default()
+        };
+        let state = gateway(alice(), fake.clone()).await;
+        let (status, body, _) = create(&state, json!({ "repo": "yadgarhq/gateway" })).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            body.pointer("/result/isError"),
+            Some(&json!(true)),
+            "{body}"
+        );
+        let said = text(&body);
+        assert!(said.contains("Internal"), "{said}");
+        assert!(said.contains("project's contract"), "{said}");
+        assert_eq!(fake.log.lock().unwrap().lists, 0, "no reload");
+    }
 }

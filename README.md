@@ -113,12 +113,23 @@ seeder-registered (`SyncProjects`).
   repeat.
 - **Visible at once on this replica.** After a create the gateway reloads its
   registry with the poll's own load, so `list_projects` and scoped calls here
-  see the row. A failed reload is logged at `warn` and does not fail the
-  create; the poll converges within `projectValidation.registryPollSeconds`,
-  as on every other replica. A poll that started before the create can briefly
+  see the row. A reload that fails or runs out of time is logged at `warn` and
+  does not fail the create; the answer is then the fallback row (`active`).
+  The poll converges within `projectValidation.registryPollSeconds`, as on
+  every other replica. A poll that started before the create can briefly
   reinstall the older set.
-- **Attested, throttled and recorded as a write** (`project.write`, D74, D67),
-  under the chart's `project.requestTimeoutSeconds` (ADR-1019).
+- **One deadline for the whole call.** The chart's
+  `project.requestTimeoutSeconds` (ADR-1019) is taken once at the start. The
+  register is sent under it, and the reload gets only the time left, so the
+  call ends within that timeout however many pages the reload has.
+- **Attested, throttled and recorded as a write** (`project.write`, D74, D67).
+  The chart sets `project.write=2:120` in `rateLimit.limits`.
+- **The owner.** `project` builds the path from the attested user id. Under
+  `iam` attestation that is the user the bearer token resolves to. Under
+  `trustUnauthenticatedHeaders` (development only) it is the caller's own
+  `x-yadgar-user` header, so there the caller chooses the owner.
+- **Contract guard.** An OK answer from `project` with no `path` or no `meta`
+  is answered as `INTERNAL`, naming `project`'s contract.
 - **Refusals are relayed with code and message unchanged.** A
   `PERMISSION_DENIED` from `project` means this gateway is not admitted as
   `gateway-caller` — a wiring fault, never `PROJECT_NOT_MEMBER`.

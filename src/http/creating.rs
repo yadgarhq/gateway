@@ -12,7 +12,11 @@
 //!
 //! **THE OWNER IS THE ATTESTED CALLER, AND NO ARGUMENT NAMES A USER.** The
 //! arguments are `repo` and `display_name`; anything else is refused before
-//! any upstream call, and the refusal never echoes the name it was sent.
+//! any upstream call, and the refusal never echoes the name it was sent. The
+//! attested caller is the `iam`-resolved user under `Attestation::Iam` only.
+//! Under `Attestation::TrustedHeaders` (development only; boot refuses it
+//! only when `projectValidation.mode` is `enforcing`) it is the
+//! `x-yadgar-user` header, so there the caller chooses the owner.
 //!
 //! **A REFUSAL FROM `project` IS RELAYED AS IT CAME** (`ToolError::Upstream`,
 //! rendered by `tools::reason::upstream_text`). Its `PERMISSION_DENIED` means
