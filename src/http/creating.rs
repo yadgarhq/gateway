@@ -6,7 +6,7 @@
 //! BEFORE it attests: the project this tool names does not exist yet, so
 //! there is no `X-Yadgar-Project` to check.
 //!
-//! **ATTESTED FOR A WRITE, THROTTLED AS ONE, RECORDED AS ONE.** The listing
+//! **UNDER `Iam`: ATTESTED FOR A WRITE, THROTTLED AS ONE, RECORDED AS ONE.** The listing
 //! reads; this registers a row, so it spends `project.write` and its
 //! `CallRecord` says `write`.
 //!
@@ -31,7 +31,8 @@ use super::*;
 /// (yaadgaar #1068). Fixed text: it reads no request value.
 pub(super) const TRUSTED_HEADERS_REFUSAL: &str = "create_project is refused: this gateway takes the caller's identity from the x-yadgar-user header (trustUnauthenticatedHeaders), so it cannot attest who would own a new project. Attest identity through iam to create a private project.";
 
-/// Attest, throttle, register, and answer — recording the call (D67).
+/// Under `Iam`: attest, throttle, register, and answer — recording the call
+/// (D67). Under TrustedHeaders: the fixed refusal, recorded the same way.
 pub(super) async fn create_project(
     state: &Arc<AppState>,
     id: &Value,
@@ -44,12 +45,11 @@ pub(super) async fn create_project(
     // #1068): under TrustedHeaders the owner would be whatever header the
     // caller wrote. Recorded with an empty scope, so no forged id reaches D67.
     if !matches!(state.attestation, attest::Attestation::Iam) {
-        let unattested = crate::pb::yadgar::common::v1::Scope::default();
         let call = Call::start(
             SERVICE,
             label,
             Kind::Write,
-            observed(request_id, &unattested),
+            super::dispatch::tel(request_id),
         );
         let payload = mcp::result(
             id,
