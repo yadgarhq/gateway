@@ -126,8 +126,9 @@ seeder-registered (`SyncProjects`).
   The chart sets `project.write=2:120` in `rateLimit.limits`.
 - **The owner.** `project` builds the path from the attested user id. Under
   `iam` attestation that is the user the bearer token resolves to. Under
-  `trustUnauthenticatedHeaders` (development only) it is the caller's own
-  `x-yadgar-user` header, so there the caller chooses the owner.
+  `trustUnauthenticatedHeaders` (development only) the tool answers a fixed
+  refusal before any other step, because the owner would be the caller's own
+  `x-yadgar-user` header (yaadgaar #1068).
 - **Contract guard.** An OK answer from `project` with no `path` or no `meta`
   is answered as `INTERNAL`, naming `project`'s contract.
 - **Refusals are relayed with code and message unchanged.** A

@@ -9,9 +9,9 @@
 //! **THE PATH IS NEVER SENT.** `project` builds `local/<seg>/<repo>` from
 //! `scope.user_id`. Under `Attestation::Iam` that id is the one `iam`
 //! resolved from the bearer token, so the caller cannot name another
-//! account's segment. Under `Attestation::TrustedHeaders` (development only;
-//! boot refuses it only when `projectValidation.mode` is `enforcing`) the id
-//! is the caller's own `x-yadgar-user` header, so there the caller names it.
+//! account's segment. Under `Attestation::TrustedHeaders` (development only)
+//! the gateway never reaches this call: `create_project` answers a fixed
+//! refusal first (yaadgaar #1068).
 
 use crate::pb::yadgar::common::v1::{Idempotency, Scope};
 use crate::pb::yadgar::project::v1::{

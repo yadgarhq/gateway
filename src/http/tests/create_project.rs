@@ -633,3 +633,6 @@ async fn an_answer_without_path_or_meta_is_internal() {
         assert_eq!(fake.log.lock().unwrap().lists, 0, "no reload");
     }
 }
+
+/// `create_project` under `Attestation::TrustedHeaders` (yaadgaar #1068).
+mod trusted_headers;
