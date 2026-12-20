@@ -143,7 +143,7 @@ rustls-pki-types = { version = "1", default-features = false, features = [
 # counter is a fourth signal belonging to this service alone, and putting it in
 # the shared crate would make every service carry a metric only one can emit.
 # Already in this tree via yadgar-telemetry, so it adds nothing to the build.
-metrics = "0.24"
+metrics = "0.25"
 
 # ONE HASH, for one purpose: the user id in D74's bucket key. The id is
 # caller-supplied under `Attestation::TrustedHeaders` and the key lands in the
@@ -258,7 +258,7 @@ tower = { version = "0.5", features = ["util"] }
 # facade yadgar-telemetry already publishes through and `metrics-util` ships the
 # debugging recorder that can be snapshotted in-process; both are already in this
 # tree via metrics-exporter-prometheus, so neither adds anything to the build.
-metrics = "0.24"
+metrics = "0.25"
 metrics-util = { version = "0.20", default-features = false, features = [
   "debugging",
 ] }
