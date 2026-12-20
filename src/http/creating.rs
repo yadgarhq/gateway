@@ -13,10 +13,10 @@
 //! **THE OWNER IS THE ATTESTED CALLER, AND NO ARGUMENT NAMES A USER.** The
 //! arguments are `repo` and `display_name`; anything else is refused before
 //! any upstream call, and the refusal never echoes the name it was sent. The
-//! attested caller is the `iam`-resolved user under `Attestation::Iam` only.
-//! Under `Attestation::TrustedHeaders` (development only; boot refuses it
-//! only when `projectValidation.mode` is `enforcing`) it is the
-//! `x-yadgar-user` header, so there the caller chooses the owner.
+//! attested caller is the `iam`-resolved user. Under
+//! `Attestation::TrustedHeaders` (development only) the "attested" user would
+//! be the caller's own `x-yadgar-user` header, so there the tool answers the
+//! fixed [`TRUSTED_HEADERS_REFUSAL`] before any other step (yaadgaar #1068).
 //!
 //! **A REFUSAL FROM `project` IS RELAYED AS IT CAME** (`ToolError::Upstream`,
 //! rendered by `tools::reason::upstream_text`). Its `PERMISSION_DENIED` means
@@ -27,6 +27,10 @@ use super::call::*;
 use super::gate::*;
 use super::*;
 
+/// The answer to every `create_project` under `Attestation::TrustedHeaders`
+/// (yaadgaar #1068). Fixed text: it reads no request value.
+pub(super) const TRUSTED_HEADERS_REFUSAL: &str = "create_project is refused: this gateway takes the caller's identity from the x-yadgar-user header (trustUnauthenticatedHeaders), so it cannot attest who would own a new project. Attest identity through iam to create a private project.";
+
 /// Attest, throttle, register, and answer — recording the call (D67).
 pub(super) async fn create_project(
     state: &Arc<AppState>,
@@ -36,6 +40,26 @@ pub(super) async fn create_project(
     (label, module): (&'static str, &'static str),
     request_id: String,
 ) -> Response {
+    // FIRST, before attestation, throttling and the arguments (yaadgaar
+    // #1068): under TrustedHeaders the owner would be whatever header the
+    // caller wrote. Recorded with an empty scope, so no forged id reaches D67.
+    if !matches!(state.attestation, attest::Attestation::Iam) {
+        let unattested = crate::pb::yadgar::common::v1::Scope::default();
+        let call = Call::start(
+            SERVICE,
+            label,
+            Kind::Write,
+            observed(request_id, &unattested),
+        );
+        let payload = mcp::result(
+            id,
+            as_object(json!({
+                "content": [{ "type": "text", "text": TRUSTED_HEADERS_REFUSAL }],
+                "isError": true,
+            })),
+        );
+        return answer(call, "PERMISSION_DENIED", 0, &payload);
+    }
     let attested = match attest::attest_unscoped(
         &state.attestation,
         &state.iam,
@@ -76,7 +100,12 @@ pub(super) async fn create_project(
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     let outcome = register(&state.projects, &scope, &args).await;
     let (status, rows, payload) = shape(id, outcome);
-    let rendered = serde_json::to_string(&payload).unwrap_or_default();
+    answer(call, status, rows, &payload)
+}
+
+/// Finish the call's record and answer its body as JSON.
+fn answer(call: Call, status: &'static str, rows: u32, payload: &Value) -> Response {
+    let rendered = serde_json::to_string(payload).unwrap_or_default();
     call.finish(Outcome {
         status,
         encoded_bytes: Some(rendered.len() as u64),
