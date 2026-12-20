@@ -119,7 +119,7 @@ pub(super) async fn handle(
         // tools that name no project leave before attestation through `unscoped`
         // (dispatch.rs:261), to `listing::list_projects` (dispatch.rs:379) and
         // `creating::create_project` (dispatch.rs:382); each attests, throttles and
-        // opens its own `Call` in its own file (listing.rs:71, creating.rs:94), and
+        // opens its own `Call` in its own file (listing.rs:71, creating.rs:99), and
         // under TrustedHeaders `create_project` first answers the #1068 refusal,
         // recorded by its own `Call` (creating.rs:48). An
         // attestation failure (dispatch.rs:300) is recorded by `attest_refusal`
