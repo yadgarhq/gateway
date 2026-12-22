@@ -109,6 +109,19 @@ fn fail(id: &str, why: &str) {
     );
 }
 
+/// The broker refused a publish (an asynchronous `-ERR` after the local
+/// `publish` and `flush` succeeded). Counted like any other publish failure;
+/// the subscription and the connection are not touched.
+fn publish_refused(error: &str) {
+    metrics::counter!(PUBLISH_FAILURES).increment(1);
+    tracing::error!(
+        subject = SUBJECT,
+        error,
+        "the broker REFUSED this gateway's publish of a registry change, so the other replicas \
+         see it only on their next poll. Check the gateway user's publish permissions."
+    );
+}
+
 /// Publish the gauge, start consuming behind this call, and return the
 /// publishing half.
 ///

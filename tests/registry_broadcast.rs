@@ -70,6 +70,10 @@ struct Hub {
     sub_lines: Mutex<Vec<String>>,
     /// Every `PUB`: (subject, payload).
     pubs: Mutex<Vec<(String, Vec<u8>)>>,
+    /// Every `CONNECT`: a redial shows as a second one.
+    connects: AtomicUsize,
+    /// Every `PUB` the broker refused.
+    refused_pubs: AtomicUsize,
 }
 
 impl Hub {
@@ -102,15 +106,27 @@ impl Rig {
     }
 }
 
-/// A broker that serves every connection concurrently, refusing `forbid`.
-async fn broker(forbid: Option<&'static str>) -> Rig {
+/// What the broker refuses, as a real `nats-server` does on a permission it
+/// does not grant: an asynchronous `-ERR`, and the connection stays OPEN.
+#[derive(Clone, Copy, Default)]
+struct Refuse {
+    /// `SUB` on this subject answers `Permissions Violation for Subscription`.
+    subscribe: Option<&'static str>,
+    /// `PUB` on this subject answers `Permissions Violation for Publish`, and
+    /// the message is not routed.
+    publish: Option<&'static str>,
+}
+
+/// A broker that serves every connection concurrently, refusing what `refuse`
+/// names.
+async fn broker(refuse: Refuse) -> Rig {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("binds");
     let addr = listener.local_addr().expect("addr");
     let hub = Arc::new(Hub::default());
     let served = Arc::clone(&hub);
     tokio::spawn(async move {
         while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(connection(socket, Arc::clone(&served), forbid));
+            tokio::spawn(connection(socket, Arc::clone(&served), refuse));
         }
     });
     Rig { addr, hub }
@@ -123,7 +139,7 @@ fn frame(subject: &str, sid: &str, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-async fn connection(socket: tokio::net::TcpStream, hub: Arc<Hub>, forbid: Option<&'static str>) {
+async fn connection(socket: tokio::net::TcpStream, hub: Arc<Hub>, refuse: Refuse) {
     let (reader, mut writer) = socket.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<Vec<u8>>();
     tokio::spawn(async move {
@@ -139,13 +155,15 @@ async fn connection(socket: tokio::net::TcpStream, hub: Arc<Hub>, forbid: Option
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim_end_matches('\r').to_string();
-        if line == "PING" {
+        if line.starts_with("CONNECT ") {
+            hub.connects.fetch_add(1, Ordering::SeqCst);
+        } else if line == "PING" {
             let _ = tx.send(b"PONG\r\n".to_vec());
         } else if let Some(rest) = line.strip_prefix("SUB ") {
             hub.sub_lines.lock().unwrap().push(rest.to_string());
             let fields: Vec<&str> = rest.split_whitespace().collect();
             let subject = fields.first().copied().unwrap_or_default();
-            if forbid == Some(subject) {
+            if refuse.subscribe == Some(subject) {
                 let err =
                     format!("-ERR 'Permissions Violation for Subscription to \"{subject}\"'\r\n");
                 let _ = tx.send(err.into_bytes());
@@ -168,6 +186,12 @@ async fn connection(socket: tokio::net::TcpStream, hub: Arc<Hub>, forbid: Option
                 return;
             };
             let payload = payload.trim_end_matches('\r').as_bytes().to_vec();
+            if refuse.publish == Some(subject.as_str()) {
+                hub.refused_pubs.fetch_add(1, Ordering::SeqCst);
+                let err = format!("-ERR 'Permissions Violation for Publish to \"{subject}\"'\r\n");
+                let _ = tx.send(err.into_bytes());
+                continue;
+            }
             hub.pubs
                 .lock()
                 .unwrap()
@@ -569,7 +593,7 @@ fn gauge(snapshotter: &Snapshotter, name: &str) -> Option<f64> {
 /// new id and holds no name, and G2 serves the new name without its poll.
 #[tokio::test]
 async fn a_create_on_one_replica_reloads_the_other_at_once() {
-    let rig = broker(None).await;
+    let rig = broker(Refuse::default()).await;
     let fake = FakeProject::with_notes();
     let project = serve_project(fake.clone()).await;
     let g1 = replica(project.clone(), Some(rig.broker())).await;
@@ -626,7 +650,7 @@ async fn a_create_on_one_replica_reloads_the_other_at_once() {
 /// (`existed: true`) publishes none.
 #[tokio::test]
 async fn each_changing_verb_publishes_once_and_a_repeat_create_publishes_nothing() {
-    let rig = broker(None).await;
+    let rig = broker(Refuse::default()).await;
     let project = serve_project(FakeProject::with_notes()).await;
     let g1 = replica(project, Some(rig.broker())).await;
     wait_for("subscribed", || rig.hub.subs_on(SUBJECT).len() == 1).await;
@@ -672,7 +696,11 @@ async fn a_forbidden_subject_is_reported_and_invalidation_and_serving_go_on() {
     let snapshotter = recorder.snapshotter();
     let local = metrics::set_default_local_recorder(&recorder);
 
-    let rig = broker(Some(SUBJECT)).await;
+    let rig = broker(Refuse {
+        subscribe: Some(SUBJECT),
+        publish: None,
+    })
+    .await;
     let consuming = invalidate::start(Some(rig.broker()), |_: &str| {}).await;
     assert!(consuming, "the iam subjects are allowed");
     let project = serve_project(FakeProject::with_notes()).await;
@@ -709,6 +737,78 @@ async fn a_forbidden_subject_is_reported_and_invalidation_and_serving_go_on() {
         value(INVALIDATION_CONSUMING),
         Some(1.0),
         "invalidation is unaffected"
+    );
+    let failures = snapshot_gauges
+        .iter()
+        .filter(|(key, _, _, _)| key.key().name() == PUBLISH_FAILURES)
+        .count();
+    assert_eq!(
+        failures, 0,
+        "a refused SUBSCRIPTION is not a publish failure: the publish was allowed"
+    );
+    wait_for("the allowed PUB", || rig.hub.pubs_on(SUBJECT).len() == 1).await;
+}
+
+/// A broker that allows the subscription and refuses the PUBLISH: the
+/// failure is counted, the consuming gauge stays 1, and the connection is not
+/// redialled. `publish` + `flush` succeed locally, so only the broker's
+/// asynchronous `-ERR` can show the refusal.
+#[tokio::test]
+async fn a_refused_publish_is_counted_and_leaves_the_subscription_alone() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let local = metrics::set_default_local_recorder(&recorder);
+
+    let rig = broker(Refuse {
+        subscribe: None,
+        publish: Some(SUBJECT),
+    })
+    .await;
+    let project = serve_project(FakeProject::with_notes()).await;
+    let g1 = replica(project, Some(rig.broker())).await;
+    wait_for("subscribed", || rig.hub.subs_on(SUBJECT).len() == 1).await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+
+    let (status, body) = post(
+        state(serve_iam().await, &g1),
+        "/project/create",
+        json!({"kind": "local", "name": "local/aws-work"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "the gateway serves: {body}");
+    wait_for("the refused PUB", || {
+        rig.hub.refused_pubs.load(Ordering::SeqCst) == 1
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    drop(local);
+    let snapshot = snapshotter.snapshot().into_vec();
+    let value = |name: &str| {
+        snapshot
+            .iter()
+            .filter(|(key, _, _, _)| key.key().name() == name)
+            .map(|(_, _, _, v)| match v {
+                DebugValue::Gauge(g) => g.into_inner(),
+                DebugValue::Counter(n) => *n as f64,
+                other => panic!("{name}: {other:?}"),
+            })
+            .next_back()
+    };
+    assert_eq!(
+        value(PUBLISH_FAILURES),
+        Some(1.0),
+        "the broker refused the publish; it must be counted"
+    );
+    assert_eq!(
+        value(CONSUMING),
+        Some(1.0),
+        "a refused publish says nothing about the subscription"
+    );
+    assert_eq!(
+        rig.hub.connects.load(Ordering::SeqCst),
+        1,
+        "a refused publish must not redial"
     );
 }
 

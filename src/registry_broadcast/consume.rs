@@ -86,15 +86,43 @@ async fn connect(
         .await
 }
 
+/// Sort the broker's asynchronous errors. This one connection carries both the
+/// subscription and the publish, and a refusal of either arrives only here:
+///
+/// - `Subscription to "<SUBJECT>"`: the subscription is refused. The consumer
+///   reports it (gauge 0) and retries at the refusal rate.
+/// - `Publish to "<SUBJECT>"`: a publish was refused after `publish` and
+///   `flush` had already succeeded locally. Counted as a publish failure; the
+///   subscription and the connection are left alone.
 fn on_event(event: async_nats::Event, refused: &watch::Sender<bool>) {
     match event {
-        async_nats::Event::ServerError(e) if e.to_string().contains(SUBJECT) => {
-            let _ = refused.send(true);
-        }
-        async_nats::Event::ServerError(e) => {
-            tracing::error!(error = %e, "the broker reported an error on the broadcast connection");
-        }
+        async_nats::Event::ServerError(e) => match refusal(&e.to_string()) {
+            Some(Refusal::Subscribe) => {
+                let _ = refused.send(true);
+            }
+            Some(Refusal::Publish) => super::publish_refused(&e.to_string()),
+            None => {
+                tracing::error!(error = %e, "the broker reported an error on the broadcast connection");
+            }
+        },
         other => tracing::debug!(event = %other, "registry broadcast connection event"),
+    }
+}
+
+/// Which permission on [`SUBJECT`] a broker error refuses, if any.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    Subscribe,
+    Publish,
+}
+
+fn refusal(error: &str) -> Option<Refusal> {
+    if error.contains(&format!("Subscription to \"{SUBJECT}\"")) {
+        Some(Refusal::Subscribe)
+    } else if error.contains(&format!("Publish to \"{SUBJECT}\"")) {
+        Some(Refusal::Publish)
+    } else {
+        None
     }
 }
 

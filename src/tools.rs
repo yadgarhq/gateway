@@ -79,7 +79,7 @@ pub const SERVED: [&str; 6] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_exactly_the_five_task_tools_and_the_two_project_tools`
+/// `the_served_set_is_exactly_the_five_task_tools_and_list_projects`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
