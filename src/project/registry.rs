@@ -29,6 +29,7 @@
 //! an operator is looking at it for.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -214,10 +215,29 @@ impl Loaded {
 }
 
 /// The loaded set as the request path sees it: present, or never loaded.
+///
+/// **LOADS ARE ORDERED BY WHEN THEY STARTED.** The poll, a route's reload and
+/// the broadcast reload each load and install, and nothing else orders them.
+/// Each load takes a [`Ticket`] from [`Self::begin`] before it dials; a set is
+/// installed only when its ticket is above the installed one. So a load that
+/// started before a change committed, and answers after the load that saw it,
+/// is dropped rather than undoing the change (PR #259 review).
 #[derive(Clone)]
 pub struct Registry {
-    current: Arc<RwLock<Option<Arc<Loaded>>>>,
+    current: Arc<RwLock<Held>>,
+    next: Arc<AtomicU64>,
 }
+
+/// The installed set and the ticket of the load that produced it.
+#[derive(Default)]
+struct Held {
+    ticket: u64,
+    set: Option<Arc<Loaded>>,
+}
+
+/// A load's place in start order, from [`Registry::begin`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Ticket(u64);
 
 impl Registry {
     /// A registry that has never loaded and never will.
@@ -231,7 +251,8 @@ impl Registry {
     /// without a boot.
     pub fn never_loaded() -> Self {
         Self {
-            current: Arc::new(RwLock::new(None)),
+            current: Arc::new(RwLock::new(Held::default())),
+            next: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -252,7 +273,11 @@ impl Registry {
 
     fn holding(loaded: Loaded) -> Self {
         Self {
-            current: Arc::new(RwLock::new(Some(Arc::new(loaded)))),
+            current: Arc::new(RwLock::new(Held {
+                ticket: 0,
+                set: Some(Arc::new(loaded)),
+            })),
+            next: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -285,13 +310,26 @@ impl Registry {
             // arm is unreachable by construction, and the honest unreachable
             // answer is the degraded one rather than a crash on the hot path.
             .ok()
-            .and_then(|held| held.clone())
+            .and_then(|held| held.set.clone())
     }
 
-    fn install(&self, loaded: Loaded) {
-        if let Ok(mut held) = self.current.write() {
-            *held = Some(Arc::new(loaded));
+    /// The ticket for a load that starts now. Take it BEFORE the dial.
+    pub(super) fn begin(&self) -> Ticket {
+        Ticket(self.next.fetch_add(1, Ordering::SeqCst) + 1)
+    }
+
+    /// Install `loaded` when `ticket` is newer than the installed set's.
+    /// Answers whether it was installed.
+    fn install(&self, ticket: Ticket, loaded: Loaded) -> bool {
+        let Ok(mut held) = self.current.write() else {
+            return false;
+        };
+        if ticket.0 <= held.ticket {
+            return false;
         }
+        held.ticket = ticket.0;
+        held.set = Some(Arc::new(loaded));
+        true
     }
 }
 
@@ -308,15 +346,23 @@ async fn run(project: crate::upstream::ProjectUpstream, poll: Duration, registry
     super::retry::drive(loader, poll, registry).await;
 }
 
-/// Install a freshly loaded set, and publish the gauge for it.
-pub(super) fn install(registry: &Registry, rows: Vec<RegisteredPath>) {
+/// Install a freshly loaded set, and publish the gauge for it. A set from a
+/// load that started before the installed one is dropped (see [`Registry`]).
+pub(super) fn install(registry: &Registry, ticket: Ticket, rows: Vec<RegisteredPath>) {
     let loaded = Loaded::from_registered(rows);
     let count = loaded.len();
     let (private_rows, without_owner) =
         (loaded.private_rows(), loaded.private_rows_without_owner());
     let ungranted = loaded.org_rows_without_effective_grant();
     let first = registry.loaded().is_none();
-    registry.install(loaded);
+    if !registry.install(ticket, loaded) {
+        tracing::debug!(
+            paths = count,
+            "a registry load that started before the installed one answered last; its set is \
+             dropped"
+        );
+        return;
+    }
     // AFTER THE SET IS INSTALLED, never before: a gauge saying the registry is
     // loaded while the request path still answers `None` is a window in which the
     // instrument disagrees with the service.

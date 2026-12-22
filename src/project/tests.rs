@@ -1246,6 +1246,9 @@ mod retry;
 /// A failed poll's log line names the id the poll sent (yaadgaar 275).
 mod poll_failure;
 
+/// A load that started earlier never replaces one that started later.
+mod install_order;
+
 /// One ORG wire row with a status and aliases, for the poll tests.
 fn row(path: &str, status: ProjectStatus, aliases: &[&str]) -> RegisteredPath {
     RegisteredPath {

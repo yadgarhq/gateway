@@ -287,6 +287,7 @@ impl Validator {
     }
 
     async fn reload_until(&self, request_id: &str, end: tokio::time::Instant) {
+        let ticket = self.registry.begin();
         let loaded = tokio::time::timeout_at(end, load(&self.project))
             .await
             .unwrap_or_else(|_| {
@@ -295,7 +296,7 @@ impl Validator {
                 ))
             });
         match loaded {
-            Ok(rows) => install(&self.registry, rows),
+            Ok(rows) => install(&self.registry, ticket, rows),
             Err(e) => tracing::warn!(
                 error = %e,
                 request_id,

@@ -310,7 +310,10 @@ fn red_12_an_org_row_with_no_effective_grant_is_denied_and_moves_the_gauge() {
 
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || install(&Registry::never_loaded(), rows()));
+    metrics::with_local_recorder(&recorder, || {
+        let registry = Registry::never_loaded();
+        install(&registry, registry.begin(), rows())
+    });
     let gauge = snapshotter
         .snapshot()
         .into_vec()
@@ -336,7 +339,7 @@ fn the_registry_path_count_is_a_gauge_set_on_every_load() {
     let smaller = all[..2].to_vec();
     let mut sizes = Vec::new();
     for set in [all, smaller] {
-        metrics::with_local_recorder(&recorder, || install(&registry, set));
+        metrics::with_local_recorder(&recorder, || install(&registry, registry.begin(), set));
         let size = registry.loaded().expect("a loaded set").len();
         let gauge = snapshotter
             .snapshot()
