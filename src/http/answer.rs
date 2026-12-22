@@ -294,11 +294,12 @@ pub(super) fn attest_answer(e: &attest::AttestError) -> AttestAnswer {
 
 /// What a caller is told when the workspace they claimed resolves to nothing.
 ///
-/// **UNREACHABLE IN THE SHIPPED CONFIGURATION.** The chart sets
-/// `crate::project::Mode::Counting`, which records the terminal state and serves
-/// the call, so nothing constructs `AttestError::Project` until an operator names
-/// `enforcing` — see `crate::project`, whose module comment is the argument for
-/// why a counted stage exists before an enforcing one.
+/// **ALWAYS ANSWERED (OQ2).** Counting mode is gone; see `crate::project`.
+///
+/// **TWO ROWS FOR ONE NAME ARE A 409 (`PROJECT_AMBIGUOUS`).** The request is
+/// well formed and the credential is fine; the registry holds a conflict only
+/// an operator can settle. Label `ALREADY_EXISTS`, the gRPC code for a name
+/// that names more than one thing.
 ///
 /// **THE SAME 400 AS A MISSING WORKSPACE, AND FOR THE SAME REASON.** The
 /// credential is fine; a fact about the REQUEST is wrong. 400 rather than 404
@@ -325,8 +326,9 @@ pub(super) fn attest_answer(e: &attest::AttestError) -> AttestAnswer {
 /// (`crate::project::Reason`, ADR-0558): a client branches on
 /// `error.data.reason`, and the sentence beside it is for a person. The
 /// remediation rides in the MESSAGE rather than in a second structured field,
-/// because it is something to do and not a value to branch on. What it never
-/// contains is the caller's own claimed value — see `crate::project::remediate`.
+/// because it is something to do and not a value to branch on. Only
+/// `PROJECT_UNREGISTERED_PERSONAL` repeats the claim, after the grammar
+/// admitted it — see `crate::project::remediate`.
 fn project_answer(denied: &crate::project::Denied) -> AttestAnswer {
     use crate::project::Reason;
     // ONE MATCH FOR ALL THREE FIELDS, so they cannot disagree. INTERNAL_ERROR
@@ -340,6 +342,11 @@ fn project_answer(denied: &crate::project::Denied) -> AttestAnswer {
             StatusCode::SERVICE_UNAVAILABLE,
             codes::INTERNAL_ERROR,
             "UNAVAILABLE",
+        ),
+        Reason::Ambiguous => (
+            StatusCode::CONFLICT,
+            codes::INVALID_REQUEST,
+            "ALREADY_EXISTS",
         ),
         Reason::NotMember | Reason::ReadOnly => (
             StatusCode::FORBIDDEN,

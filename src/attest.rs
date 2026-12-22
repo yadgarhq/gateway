@@ -158,13 +158,9 @@ pub enum AttestError {
     Unenforceable(#[from] ConfigError),
 
     /// The claimed workspace resolved to nothing that may be worked in, and this
-    /// deployment enforces (ledger 881).
+    /// is answered (ledger 881, ADR-1781).
     ///
-    /// **UNREACHABLE IN THE SHIPPED CONFIGURATION, and that is the release rather
-    /// than an oversight.** `crate::project::Mode::Counting` — the value the
-    /// chart sets — records every terminal state and returns `Ok`, so this
-    /// variant is constructed only where an operator has read the flip gate in
-    /// `plans/project-validation.md` and named `enforcing`.
+    /// Always answered: counting mode is gone (OQ2).
     ///
     /// **A SEPARATE VARIANT FROM [`MissingWorkspace`](AttestError::MissingWorkspace),
     /// for that variant's own reason.** "No workspace was named" and "the
@@ -310,13 +306,13 @@ pub struct Attested {
     /// the case ADR-0492 minted the bootstrap token for, so it is a gap the design
     /// already fills rather than one this default opens.
     pub is_admin: bool,
-    /// Whether the claim had a registered row of its own: `Some(false)` is
-    /// D52's soft landing on an ancestor, and rides back in the tool result.
+    /// What the claim resolved to (ADR-1781): the row's id (already in
+    /// `scope.project_id`), its name, whether the claim had a row of its own
+    /// (`false` is D52's soft landing), and the read set.
     ///
-    /// **`Some` ONLY UNDER ENFORCEMENT**, where `scope.project_id` is the
-    /// resolved path. `None` under counting, where the scope carries the claim
-    /// and the caller is told nothing — and on `/admin`, which checks no project.
-    pub exact: Option<bool>,
+    /// `None` on `/admin`, `whoami` and the other unscoped surfaces, which check
+    /// no project.
+    pub resolution: Option<crate::project::Stamp>,
 }
 #[cfg(test)]
 mod tests;

@@ -201,12 +201,9 @@ fn transports() -> Result<Transports, Boxed> {
 /// seam rather than a split for the gate: everything here is about the PROJECT
 /// registry, and none of it is about transport.
 ///
-/// **NO COMPILED-IN DEFAULT BEHIND EITHER KNOB (ADR-0569).** They are environment
-/// variables on this gateway's own deployment rather than lines in
-/// `gateway.yaml`, and `plans/project-validation.md` licenses exactly that:
-/// ADR-0569's template mechanism — the seed repository — is unbuilt, so until it
-/// exists, keeping the mode in this chart makes the flip a one-line,
-/// one-repository change with a diffable history that cannot happen by omission.
+/// **NO COMPILED-IN DEFAULT BEHIND EITHER KNOB (ADR-0569)**: `orgGrants` and the
+/// poll are environment variables on this gateway's own deployment. Name
+/// resolution itself has no knob: it is always enforced (OQ2).
 ///
 /// **THE LOAD IS RUNNING BY THE TIME THIS RETURNS, AND NOTHING WAITED FOR IT.**
 /// `Registry::start` publishes its gauge, spawns the loader and returns — so an
@@ -219,14 +216,12 @@ fn transports() -> Result<Transports, Boxed> {
 /// `tonic::transport::Channel` clone shares the connection rather than opening
 /// another.
 fn validation(project: ProjectUpstream) -> Result<Arc<yadgar_gateway::project::Validator>, Boxed> {
-    let mode = yadgar_gateway::project::Mode::from_env().map_err(|e| e.to_string())?;
     let org_grants = yadgar_gateway::project::OrgGrants::from_env().map_err(|e| e.to_string())?;
     let poll = yadgar_gateway::project::poll_from_env().map_err(|e| e.to_string())?;
     tracing::info!(
-        ?mode,
         registry_poll_secs = poll.as_secs(),
         "{}",
-        crate::boot::project_validation_announcement(mode)
+        crate::boot::PROJECT_VALIDATION_ANNOUNCEMENT
     );
     tracing::info!(
         ?org_grants,
@@ -234,7 +229,7 @@ fn validation(project: ProjectUpstream) -> Result<Arc<yadgar_gateway::project::V
         crate::boot::org_grants_announcement(org_grants)
     );
     let registry = yadgar_gateway::project::Registry::start(project.clone(), poll);
-    let validator = yadgar_gateway::project::Validator::new(registry, mode, project);
+    let validator = yadgar_gateway::project::Validator::new(registry, project);
     Ok(Arc::new(validator.with_org_grants(org_grants)))
 }
 

@@ -6,41 +6,32 @@
 //! and teams, and answers only the rows the caller may reach:
 //!
 //! - every org row where the effective level is non-empty, with that level;
-//! - every private row whose stored owner is the caller, as `owner`.
+//! - every owned (PRIVATE or LOCAL) row whose stored owner is the caller, as
+//!   `owner`, with `kind` `private` or `local`.
 //!
 //! **THE GRANT RULE APPLIES EVEN WHILE `orgGrants` IS `counting`.** This is a
 //! new surface and it refuses nothing, so it brings no surprise refusal; it
 //! only hides what the caller cannot reach.
 
 use super::grants::GrantIndex;
-
-/// One loaded ROW (not a spelling), as the listing needs it.
-#[derive(Debug, Clone)]
-pub struct Row {
-    /// The row's canonical path, as the tier answered it.
-    pub path: String,
-    pub archived: bool,
-    /// Non-empty only on a private row whose owner loaded.
-    pub owner: String,
-    pub private: bool,
-}
+use super::registry::{Class, Row};
 
 /// One entry the caller may reach.
+///
+/// **EXACTLY FIVE FIELDS (PX6):** `name`, `id`, `status`, `kind`, `access`.
+/// `kind` is `root` or `project` for an org row, `private` or `local` for an
+/// owned one. `name` is the caller's label for the row; `id` is its URN.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Listed {
-    pub path: String,
-    /// `active` or `archived`.
+    pub name: String,
+    pub id: String,
     pub status: &'static str,
-    /// `root` (a single-segment org row), `project` or `private`.
     pub kind: &'static str,
-    /// `read`, `readWrite` or `owner`.
     pub access: &'static str,
 }
 
-/// Every row the caller may reach, sorted by folded path.
-///
-/// EXACT BYTES for the owner, as `member::is_member` compares it: an empty
-/// owner matches nobody, so a caller with no user id lists no private row.
+/// The rows `user_id` (with `team_ids`) may reach, sorted by folded name, then
+/// id, so a page boundary is stable.
 pub(super) fn list(
     rows: &[Row],
     grants: &GrantIndex,
@@ -50,21 +41,29 @@ pub(super) fn list(
     let mut out: Vec<(String, Listed)> = rows
         .iter()
         .filter_map(|row| {
-            let access = if row.private {
-                (!row.owner.is_empty() && row.owner == user_id).then_some("owner")?
-            } else {
-                grants.effective(&row.path, team_ids)?.token()
-            };
-            let kind = match (row.private, row.path.contains('/')) {
-                (true, _) => "private",
-                (false, false) => "root",
-                (false, true) => "project",
+            let (kind, access) = match row.class {
+                Class::Org => {
+                    let level = grants.effective(&row.name, team_ids)?.token();
+                    let kind = if row.name.contains('/') {
+                        "project"
+                    } else {
+                        "root"
+                    };
+                    (kind, level)
+                }
+                Class::Private | Class::Local => {
+                    row.owned_by(user_id).then_some(())?;
+                    (row.class.owned_token()?, "owner")
+                }
+                // ADMITS NOBODY, so it is listed to nobody.
+                Class::Unspecified => return None,
             };
             let status = if row.archived { "archived" } else { "active" };
             Some((
-                row.path.to_ascii_lowercase(),
+                row.name.to_ascii_lowercase(),
                 Listed {
-                    path: row.path.clone(),
+                    name: row.name.clone(),
+                    id: row.id.clone(),
                     status,
                     kind,
                     access,
@@ -72,6 +71,6 @@ pub(super) fn list(
             ))
         })
         .collect();
-    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out.sort_by(|a, b| (&a.0, &a.1.id).cmp(&(&b.0, &b.1.id)));
     out.into_iter().map(|(_, l)| l).collect()
 }

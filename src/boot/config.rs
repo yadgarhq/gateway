@@ -341,67 +341,39 @@ pub fn http_configuration() -> Result<
     Ok((allowed_origins, trust, credential_limits, admin_limits))
 }
 
-/// Refuse to boot when project validation ENFORCES but identity is a header
-/// the caller wrote (`plans/project-membership.md` car P3).
+/// Refuse to boot when the org-grant rule ENFORCES but identity is a header
+/// the caller wrote.
 ///
-/// Under trusted headers `user_id` is whatever `X-Yadgar-User` says, so the
-/// owner check on a private project would compare a stored owner with a
-/// caller-named identity and enforce nothing — a refusal that reads as
-/// protection without being one (ADR-0947). Counting refuses nobody, so it
-/// boots with either source; Enforcing boots only with `iam` attestation.
+/// A trusted-header caller carries no teams, so every organisation project
+/// would refuse every call, and for an identity the caller wrote.
 ///
-/// Takes the values ALREADY RESOLVED rather than reading the environment
-/// again, so it adds no read to the boot order and can name no different
-/// value from the ones this process acts on.
+/// **NAME RESOLUTION NO LONGER GATES THE BOOT.** It is always enforced (OQ2),
+/// so the former refusal of (trusted headers, enforcing mode) would stop a
+/// trusted-header gateway from ever booting. Under trusted headers an owned
+/// row's owner check compares against the caller-named user: that is the
+/// development path's known limit, as it was under counting mode.
 ///
 /// # Errors
 ///
-/// Enforcing together with trusted headers, naming both settings and both
-/// chart keys.
+/// `orgGrants: enforcing` together with trusted headers, naming both settings.
 pub fn refuse_unverifiable_enforcement(
     attestation: &Attestation,
-    mode: yadgar_gateway::project::Mode,
     org_grants: yadgar_gateway::project::OrgGrants,
 ) -> Result<(), String> {
-    use yadgar_gateway::project::{Mode, OrgGrants};
-    if org_grants == OrgGrants::Enforcing {
-        if mode == Mode::Counting {
-            return Err(
-                "YADGAR_PROJECT_VALIDATION_ORG_GRANTS is \"enforcing\" (chart: \
-                 projectValidation.orgGrants) while YADGAR_PROJECT_VALIDATION_MODE is \
-                 \"counting\" (chart: projectValidation.mode). The team-grant rule is narrower \
-                 than the registration rule, and no order enforces the narrower one first \
-                 (plans/team-access.md §5), so this gateway refuses to start. Set \
-                 projectValidation.mode to \"enforcing\" first, or keep orgGrants at \
-                 \"counting\"."
-                    .to_string(),
-            );
-        }
-        if matches!(attestation, Attestation::TrustedHeaders) {
-            return Err(
-                "YADGAR_PROJECT_VALIDATION_ORG_GRANTS is \"enforcing\" (chart: \
-                 projectValidation.orgGrants) while YADGAR_TRUST_UNAUTHENTICATED_HEADERS=1 \
-                 (chart: trustUnauthenticatedHeaders). A trusted-header caller carries no \
-                 teams, so every organisation project would refuse every call, and the \
-                 identity it would be refused for is one the caller wrote. This gateway \
-                 refuses to start. Attest identity through iam, or keep orgGrants at \
-                 \"counting\"."
-                    .to_string(),
-            );
-        }
-    }
-    match (attestation, mode) {
-        (Attestation::TrustedHeaders, yadgar_gateway::project::Mode::Enforcing) => Err(
-            "YADGAR_PROJECT_VALIDATION_MODE is \"enforcing\" (chart: projectValidation.mode) \
-             while YADGAR_TRUST_UNAUTHENTICATED_HEADERS=1 (chart: trustUnauthenticatedHeaders) \
-             takes the caller's identity from a header it wrote. A personal project's owner \
-             check would then compare against a caller-named identity and enforce nothing, so \
-             this gateway refuses to start. Attest identity through iam, or keep project \
-             validation at \"counting\"."
+    use yadgar_gateway::project::OrgGrants;
+    if org_grants == OrgGrants::Enforcing && matches!(attestation, Attestation::TrustedHeaders) {
+        return Err(
+            "YADGAR_PROJECT_VALIDATION_ORG_GRANTS is \"enforcing\" (chart: \
+             projectValidation.orgGrants) while YADGAR_TRUST_UNAUTHENTICATED_HEADERS=1 \
+             (chart: trustUnauthenticatedHeaders). A trusted-header caller carries no \
+             teams, so every organisation project would refuse every call, and the \
+             identity it would be refused for is one the caller wrote. This gateway \
+             refuses to start. Attest identity through iam, or keep orgGrants at \
+             \"counting\"."
                 .to_string(),
-        ),
-        _ => Ok(()),
+        );
     }
+    Ok(())
 }
 
 /// The boot line that names the `orgGrants` knob, true of THAT value
@@ -422,34 +394,11 @@ pub fn org_grants_announcement(org_grants: yadgar_gateway::project::OrgGrants) -
     }
 }
 
-/// The boot line that names the project-validation mode, true of THAT mode.
-///
-/// Ledger 1747: v0.12.21 logged "`counting` refuses nobody" whatever the mode,
-/// so an ENFORCING gateway announced itself as one that refuses nothing. Each
-/// arm now states what its own mode does (`plans/project-validation.md`). The
-/// enforcing arm follows [`yadgar_gateway::project::Reason`]: every class
-/// refuses reads and writes alike except `Archived`, which refuses writes only.
-/// `RegistryUnavailable` covers every call that names a project, and `NotMember`
-/// covers more than a project the caller does not own (`project/member.rs`).
-pub fn project_validation_announcement(mode: yadgar_gateway::project::Mode) -> &'static str {
-    match mode {
-        yadgar_gateway::project::Mode::Counting => {
-            "project validation is configured in `counting` mode: it resolves, classifies and \
-             counts each claimed workspace, refuses nobody, and stamps nothing \
-             (plans/project-validation.md)"
-        }
-        yadgar_gateway::project::Mode::Enforcing => {
-            "project validation is configured in `enforcing` mode: it refuses every call whose \
-             claimed workspace is invalid or does not resolve against the registry, refuses \
-             every call that names a project while the registry has not yet loaded \
-             (RegistryUnavailable), refuses every call that claims a `local/<account>/...` \
-             project of another account, registered or not, refuses every call to a private \
-             project the caller does not own, including one with no owner, refuses every call \
-             to a project, the caller's own private project included, that has a private \
-             project beneath it the caller does not own, treats a caller whose user id has \
-             no account segment as foreign to every `local/` claim, refuses writes to an archived project but still \
-             serves its reads, and stamps the registered path in place of the claim \
-             (plans/project-validation.md, ADR-0674, ADR-0941, ADR-0947, ADR-0954)"
-        }
-    }
-}
+/// The boot line for name resolution, which has one behaviour (OQ2).
+pub const PROJECT_VALIDATION_ANNOUNCEMENT: &str =
+    "project names are resolved to project ids for each caller and always enforced \
+     (plans/projects-refactor-2026-12-22.md): a name no row the caller may reach holds is \
+     refused PROJECT_UNREGISTERED_PERSONAL, a name under an organisation namespace \
+     PROJECT_UNREGISTERED_ORG, a call while the registry has not loaded \
+     PROJECT_REGISTRY_UNAVAILABLE, and a write to an archived project PROJECT_ARCHIVED; a \
+     read covers the resolved project and the projects under its name the caller may read";

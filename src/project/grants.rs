@@ -9,9 +9,12 @@
 //! The index is keyed on the folded canonical row path, never on an alias, so a
 //! claim through an alias is judged by its row's canonical ancestors.
 //!
-//! **PRIVATE ROWS ARE NEVER INDEXED (ruling 7).** No grant can be declared on a
-//! `local/` row, so one that arrives is a store defect, and it is ignored:
-//! private rows stay owner-only (ADR-0952).
+//! **ONLY ORG ROWS ARE INDEXED (ruling 7).** No grant can be declared on an
+//! owned (PRIVATE or LOCAL) row, so one that arrives is a store defect, and it is
+//! ignored: owned rows stay owner-only (ADR-0952). The class is read from
+//! `RegisteredPath.kind` (ADR-1781), never from a `local/` prefix: a PRIVATE row
+//! is named like a repository. An UNSPECIFIED row is not indexed either; it
+//! admits nobody.
 //!
 //! **A MISSING HALF FAILS CLOSED.** A grant naming a team no caller holds
 //! matches nobody; a level this build does not know is dropped at load rather
@@ -21,9 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::pb::yadgar::project::v1::{GrantLevel, RegisteredPath};
-
-use super::classify::is_private_class;
+use crate::pb::yadgar::project::v1::{GrantLevel, ProjectKind, RegisteredPath};
 
 /// Org-row grant misses that `orgGrants: counting` SERVED, by verdict.
 ///
@@ -31,7 +32,7 @@ use super::classify::is_private_class;
 /// ONLY under [`OrgGrants::Counting`]; after the flip the same calls count on
 /// `yadgar_gateway_project_refusal_total` as `PROJECT_NOT_MEMBER` and
 /// `PROJECT_READ_ONLY` instead (ADR-0963 (4)). A separate series, so the
-/// counting window cannot mix served org misses with refused private ones.
+/// counting window cannot mix served org misses with other refusals.
 pub const GRANT_SHADOW: &str = "yadgar_gateway_project_grant_shadow_total";
 
 /// Org rows in the last load with no effective grant at all: none of their
@@ -86,7 +87,10 @@ impl GrantIndex {
     pub fn build<'a>(rows: impl IntoIterator<Item = &'a RegisteredPath>) -> Self {
         let mut by_row: BTreeMap<String, Vec<(String, Level)>> = BTreeMap::new();
         let mut collided = BTreeSet::new();
-        for row in rows.into_iter().filter(|r| !is_private_class(&r.path)) {
+        for row in rows
+            .into_iter()
+            .filter(|r| r.kind == ProjectKind::Org as i32)
+        {
             let key = row.path.to_ascii_lowercase();
             if by_row.contains_key(&key) {
                 collided.insert(key.clone());
@@ -155,9 +159,8 @@ impl Shadow {
 
 /// Whether an org-row grant miss is refused or only counted (ADR-0963 (4)).
 ///
-/// **INDEPENDENT OF [`super::Mode`], AND NARROWER.** `enforcing` here with
-/// `counting` there refuses to boot (`crate::boot`): no order can enforce the
-/// narrower rule before the wider one.
+/// Name resolution itself is always enforced (OQ2); this knob governs only the
+/// team-grant step on org rows.
 ///
 /// **NO COMPILED-IN DEFAULT IS READ (ADR-0569).** An absent or unknown value
 /// refuses the boot naming the variable. `Default` exists only so a
@@ -185,8 +188,7 @@ impl OrgGrants {
         Self::from_lookup(|key| std::env::var(key).ok())
     }
 
-    /// Resolve the knob from an injected lookup (a test seam, as
-    /// `Mode::from_lookup` is).
+    /// Resolve the knob from an injected lookup (a test seam).
     ///
     /// # Errors
     ///

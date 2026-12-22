@@ -18,7 +18,7 @@ use crate::http::answer::attest_answer;
 use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
 use crate::pb::yadgar::iam::v1::ResolveCredentialResponse;
 use crate::pb::yadgar::project::v1::{DeclaredGrant, GrantLevel, ProjectStatus, RegisteredPath};
-use crate::project::{Denied, Mode, OrgGrants, Reason, Registry, Validator};
+use crate::project::{Denied, OrgGrants, Reason, Registry, Validator};
 use crate::test_accounts::{id, path};
 
 const ADMINS: &str = "yadgar:team:administrators";
@@ -30,7 +30,15 @@ fn wire(
     status: ProjectStatus,
     grants: &[(&str, GrantLevel)],
 ) -> RegisteredPath {
+    let kind = if p.starts_with("local/") {
+        crate::pb::yadgar::project::v1::ProjectKind::Local
+    } else {
+        crate::pb::yadgar::project::v1::ProjectKind::Org
+    };
     RegisteredPath {
+        id: format!("yadgar:project:{p}"),
+        kind: kind as i32,
+        version: 1,
         path: path(p),
         status: status as i32,
         aliases: Vec::new(),
@@ -71,7 +79,6 @@ fn validating(state: &mut std::sync::Arc<AppState>, org_grants: OrgGrants) {
         .projects = std::sync::Arc::new(
         Validator::new(
             Registry::loaded_from(rows()),
-            Mode::Enforcing,
             crate::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
@@ -140,7 +147,7 @@ fn reason(bytes: &[u8]) -> Option<Value> {
 }
 
 #[tokio::test]
-async fn red_02_an_org_non_member_gets_the_private_non_owners_bytes() {
+async fn red_02_an_org_non_member_is_refused_and_another_users_name_is_unregistered() {
     let state = as_member("bob", &[], OrgGrants::Enforcing).await;
     let args = json!({ "title": "t" });
     let (org_status, org) = call(
@@ -154,11 +161,14 @@ async fn red_02_an_org_non_member_gets_the_private_non_owners_bytes() {
         call(state, "create_task", args, Some("local/alice/notes")).await;
     assert_eq!(org_status, StatusCode::FORBIDDEN);
     assert_eq!(reason(&org), Some(json!("PROJECT_NOT_MEMBER")));
-    assert_eq!(private_status, StatusCode::FORBIDDEN);
-    assert_eq!(org, private, "byte-identical");
-    // AND IT IS THE ENFORCING SENTENCE, which names the org remedy: the
-    // counting sentence ("belongs to another account") would be byte-identical
-    // across the two as well, and false for the org caller.
+    // ANOTHER USER'S OWNED NAME IS NOT IN BOB'S CANDIDATE SET (ADR-1781): he is
+    // told to create his own, and learns nothing about alice's row.
+    assert_eq!(private_status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        reason(&private),
+        Some(json!("PROJECT_UNREGISTERED_PERSONAL"))
+    );
+    // AND THE ORG ANSWER IS THE ENFORCING SENTENCE, which names the org remedy.
     let message = serde_json::from_slice::<Value>(&org).expect("JSON")["error"]["message"]
         .as_str()
         .expect("a message")
@@ -232,7 +242,6 @@ async fn red_08_a_stranger_gets_one_body_for_every_ungranted_org_row() {
         "yadgarhq/docs/deep/er",
         "yadgarhq/old",
         "acme/x",
-        "local/alice/notes",
     ] {
         for (tool, args) in [
             ("find_tasks", json!({})),
@@ -312,10 +321,10 @@ async fn red_15_list_projects_needs_no_project_header_and_lists_only_what_the_ca
         assert_eq!(
             listed(&body),
             json!([
-                { "path": path("local/alice/notes"), "status": "active", "kind": "private", "access": "owner" },
-                { "path": "yadgarhq", "status": "active", "kind": "root", "access": "read" },
-                { "path": "yadgarhq/docs", "status": "active", "kind": "project", "access": "read" },
-                { "path": "yadgarhq/old", "status": "archived", "kind": "project", "access": "read" },
+                { "name": path("local/alice/notes"), "id": "yadgar:project:local/alice/notes", "status": "active", "kind": "local", "access": "owner" },
+                { "name": "yadgarhq", "id": "yadgar:project:yadgarhq", "status": "active", "kind": "root", "access": "read" },
+                { "name": "yadgarhq/docs", "id": "yadgar:project:yadgarhq/docs", "status": "active", "kind": "project", "access": "read" },
+                { "name": "yadgarhq/old", "id": "yadgar:project:yadgarhq/old", "status": "archived", "kind": "project", "access": "read" },
             ]),
             "{knob:?}: acme/x (ungranted) and bob's private row are absent"
         );
@@ -327,7 +336,7 @@ async fn red_15_list_projects_needs_no_project_header_and_lists_only_what_the_ca
         .as_array()
         .expect("an array")
         .iter()
-        .map(|e| json!([e["path"], e["status"], e["access"]]))
+        .map(|e| json!([e["name"], e["status"], e["access"]]))
         .collect();
     assert_eq!(
         paths,

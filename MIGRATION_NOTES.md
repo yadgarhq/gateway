@@ -9,6 +9,36 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## Names to ids, CLI-only create, registry broadcast (projects refactor PX6, yaadgaar #1078)
+
+**Breaking.** Release target v0.17.0.
+
+- **`projectValidation.mode` is removed.** Name resolution is always
+  enforced. A values file that sets the key fails `helm template`, naming
+  `plans/projects-refactor-2026-12-22.md`. Delete the key from every values
+  file (`yadgarhq/argocd` `applications/`) BEFORE the pin moves.
+  `YADGAR_PROJECT_VALIDATION_MODE` is no longer read.
+- **The `create_project` MCP tool is removed.** Projects are created with
+  `POST /project/create` (the `yaadgaar project create` CLI). Rename, archive
+  and unarchive are `POST /project/{rename,archive,unarchive}`.
+- **`task` receives ids, not names.** `scope.project_id` is the resolved
+  project id; reads also carry `scope.project_ids`. `task` must accept ids
+  (the task stage of `plans/projects-refactor-2026-12-22.md`) before this
+  image serves traffic.
+- **`project` must serve proto v2.0.0** (`CreateProject`, `RenameProject`,
+  `ArchiveProject`, `UnarchiveProject`, and `RegisteredPath.id`/`kind`/
+  `version`). An older `project` answers `UNIMPLEMENTED` to the verbs, and
+  every row it lists has kind UNSPECIFIED, which admits nobody.
+- **The broker account needs one more subject.** The gateway publishes and
+  subscribes on `yadgar.project.registry.changed`. Add it to both the
+  `publish.allow` and `subscribe.allow` of the gateway's broker user in the
+  `platform` chart. Without it the gateway serves and reloads on its poll;
+  `yadgar_gateway_registry_broadcast_consuming` reads `0` and
+  `yadgar_gateway_registry_broadcast_publish_failures_total` rises.
+- **Merging this is a deploy to kind-yadgar** (ADR-0722 auto-pin). Every item
+  above must hold before the merge. To pause the deploy, open an
+  `auto-pin-hold` issue in `yadgarhq/argocd` before the merge.
+
 ## `/admin/set-user-admin` and the `is_admin` field of `create-user` are retired (team access stage 10)
 
 **Breaking.** `POST /admin/set-user-admin` answers `404`. A `create-user` body

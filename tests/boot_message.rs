@@ -312,41 +312,21 @@ fn a_bind_conflict_names_the_listen_address() {
     drop(held);
 }
 
-/// THE BOOT GATE, through the real binary (`plans/project-membership.md` car
-/// P3): ENFORCING with trusted headers refuses to start, naming both settings.
-/// The unit test proves the function; this proves `main` calls it.
+/// THE BOOT GATE, through the real binary: `orgGrants: enforcing` with
+/// trusted headers refuses to start, naming both settings. The unit test
+/// proves the function; this proves `main` calls it with the knob it read.
+/// (The mode knob is removed, OQ2: name resolution is always enforced.)
 #[test]
-fn enforcing_with_trusted_headers_refuses_boot_naming_both_settings() {
+fn org_grants_enforcing_with_trusted_headers_refuses_boot_naming_both_settings() {
     let mut vars = cleartext_env();
-    vars.retain(|(k, _)| *k != "YADGAR_PROJECT_VALIDATION_MODE");
-    vars.push(("YADGAR_PROJECT_VALIDATION_MODE", "enforcing"));
+    vars.retain(|(k, _)| *k != "YADGAR_PROJECT_VALIDATION_ORG_GRANTS");
+    vars.push(("YADGAR_PROJECT_VALIDATION_ORG_GRANTS", "enforcing"));
     vars.push(("YADGAR_TRUST_UNAUTHENTICATED_HEADERS", "1"));
     let (status, stderr) = run_to_exit(&vars);
     let line = refusal_line(status, &stderr);
     for named in [
-        "YADGAR_PROJECT_VALIDATION_MODE",
-        "YADGAR_TRUST_UNAUTHENTICATED_HEADERS",
-    ] {
-        assert!(
-            line.contains(named),
-            "the refusal must name {named}: {line}"
-        );
-    }
-}
-
-/// TEAM ACCESS RED 14, through the real binary: `orgGrants: enforcing` under
-/// `mode: counting` refuses to start, naming both. The unit test proves the
-/// function; this proves `main` passes it the knob it read.
-#[test]
-fn red_14_org_grants_enforcing_under_counting_mode_refuses_boot_naming_both() {
-    let mut vars = cleartext_env();
-    vars.retain(|(k, _)| *k != "YADGAR_PROJECT_VALIDATION_ORG_GRANTS");
-    vars.push(("YADGAR_PROJECT_VALIDATION_ORG_GRANTS", "enforcing"));
-    let (status, stderr) = run_to_exit(&vars);
-    let line = refusal_line(status, &stderr);
-    for named in [
         "YADGAR_PROJECT_VALIDATION_ORG_GRANTS",
-        "YADGAR_PROJECT_VALIDATION_MODE",
+        "YADGAR_TRUST_UNAUTHENTICATED_HEADERS",
     ] {
         assert!(
             line.contains(named),

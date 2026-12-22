@@ -62,7 +62,7 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
         let started = Instant::now();
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            call(&channel, Scope::default(), name, &args),
+            call(&channel, Scope::default(), name, &args, &[]),
         )
         .await;
         let outcome = outcome.unwrap_or_else(|_| panic!("{name} hung past the test's 5 s guard"));

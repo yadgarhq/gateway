@@ -149,10 +149,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
     // THE FIRST POINT AT WHICH BOTH VALUES EXIST: the attestation source from
-    // phase 1 and the validation mode `boot::wiring` read. Enforcing with a
-    // caller-written identity enforces nothing, so it does not boot
-    // (`plans/project-membership.md` car P3).
-    boot::refuse_unverifiable_enforcement(&attestation, projects.mode(), projects.org_grants())?;
+    // phase 1 and the org-grant knob `boot::wiring` read. Team grants enforced
+    // against a caller-written identity enforce nothing, so that does not boot.
+    boot::refuse_unverifiable_enforcement(&attestation, projects.org_grants())?;
+
+    let broadcast = start_broadcast(broker.clone(), &projects);
 
     // AFTER THE EXPORTER, NEVER BEFORE IT. A value recorded before there is a
     // recorder is a value nobody ever sees. This process serves no certificate,
@@ -179,6 +180,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         pre_minted_ids,
         tools_poll_interval,
         projects,
+        broadcast,
     });
 
     // SPAWNED, NEVER AWAITED (D69/ADR-0555, ledger 1430): `Limiter::warm` gives
@@ -201,4 +203,19 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     served?;
 
     Ok(())
+}
+
+/// THE REGISTRY BROADCAST (OQ6), on its own broker connection, started
+/// whether or not the credential cache is on: a replica that missed a create
+/// must reload whatever its cache does. Spawned, never awaited.
+fn start_broadcast(
+    broker: Option<yadgar_gateway::invalidate::Broker>,
+    projects: &Arc<yadgar_gateway::project::Validator>,
+) -> yadgar_gateway::registry_broadcast::Broadcast {
+    let projects = Arc::clone(projects);
+    let reloader = yadgar_gateway::registry_broadcast::Reloader::spawn(move || {
+        let projects = Arc::clone(&projects);
+        async move { projects.reload(&yadgar_gateway::request_id()).await }
+    });
+    yadgar_gateway::registry_broadcast::start(broker, reloader)
 }

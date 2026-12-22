@@ -594,8 +594,11 @@ async fn present(iam: &Channel, cache: &Credentials, token: &str) {
         // credential cache, and a validator that answered would refuse every
         // resolution here on a registry that has never loaded.
         &yadgar_gateway::project::Validator::new(
-            yadgar_gateway::project::Registry::never_loaded(),
-            yadgar_gateway::project::Mode::Counting,
+            yadgar_gateway::project::Registry::loaded_with(
+                ["acme", "acme/demo", "zeta", "zeta/invalidation"]
+                    .iter()
+                    .map(|p| (*p).to_string()),
+            ),
             yadgar_gateway::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
@@ -1320,13 +1323,17 @@ fn revoking_gateway(iam: Channel) -> Arc<yadgar_gateway::http::AppState> {
         pre_minted_ids: yadgar_gateway::admin::PreMintedIds::Admitted,
         tools_poll_interval: Duration::from_secs(600),
         projects: Arc::new(yadgar_gateway::project::Validator::new(
-            yadgar_gateway::project::Registry::never_loaded(),
-            yadgar_gateway::project::Mode::Counting,
+            yadgar_gateway::project::Registry::loaded_with(
+                ["acme", "acme/demo", "zeta", "zeta/invalidation"]
+                    .iter()
+                    .map(|p| (*p).to_string()),
+            ),
             yadgar_gateway::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
             ),
         )),
+        broadcast: yadgar_gateway::registry_broadcast::Broadcast::disabled(),
     })
 }
 
@@ -1338,8 +1345,11 @@ async fn resolves_to(iam: &Channel, cache: &Credentials, token: &str) -> Option<
         &yadgar_gateway::upstream::Upstream::new(iam.clone(), std::time::Duration::from_secs(30)),
         cache,
         &yadgar_gateway::project::Validator::new(
-            yadgar_gateway::project::Registry::never_loaded(),
-            yadgar_gateway::project::Mode::Counting,
+            yadgar_gateway::project::Registry::loaded_with(
+                ["acme", "acme/demo", "zeta", "zeta/invalidation"]
+                    .iter()
+                    .map(|p| (*p).to_string()),
+            ),
             yadgar_gateway::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),

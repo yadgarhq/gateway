@@ -48,6 +48,11 @@ pub(super) const FIELDS: [&str; 3] = ["full", "summary", "index"];
 /// would send an edit by number to the caller's own task 7, or to NOT_FOUND. So
 /// `project_id` is present exactly when the task's project differs from the
 /// scope's, and absent when they are equal, which keeps the common listing lean.
+///
+/// **IT CARRIES THE CALLER'S NAME, NEVER THE ID (ADR-1781).** The store keeps
+/// the id; the gateway maps it back through the read set, so the value is what
+/// the caller would send in `x-yadgar-project`. An id the read set does not hold
+/// is shown as the id.
 #[derive(serde::Serialize)]
 struct IndexRow {
     number: u32,
@@ -58,11 +63,19 @@ struct IndexRow {
 }
 
 impl IndexRow {
-    fn of(task: crate::pb::yadgar::task::v1::Task, scope_project: &str) -> Value {
+    fn of(
+        task: crate::pb::yadgar::task::v1::Task,
+        scope_project: &str,
+        reach: &[(String, String)],
+    ) -> Value {
         let project_id = task
             .meta
             .map(|m| m.project_id)
-            .filter(|p| p != scope_project);
+            .filter(|p| p != scope_project)
+            .map(|id| match reach.iter().find(|(known, _)| *known == id) {
+                Some((_, name)) => name.clone(),
+                None => id,
+            });
         serde_json::to_value(Self {
             number: task.number,
             project_id,
@@ -176,14 +189,20 @@ pub(super) fn request(scope: Scope, args: &Value) -> Result<(FindTasksRequest, F
 /// The row count is the number of TASKS, whatever the shape: a summary fetched
 /// the same rows a full page did, and D67 measures what a call fetched.
 ///
-/// `scope_project` is the project the listing was scoped to. Only the index
-/// shape reads it, to name the project of a row from elsewhere in the subtree.
-pub(super) fn output(resp: FindTasksResponse, fields: Fields, scope_project: &str) -> Output {
+/// `scope_project` is the project id the listing was scoped to, and `reach` the
+/// read set with names. Only the index shape reads them, to name the project of
+/// a row from elsewhere in the subtree.
+pub(super) fn output(
+    resp: FindTasksResponse,
+    fields: Fields,
+    scope_project: &str,
+    reach: &[(String, String)],
+) -> Output {
     let rows = resp.tasks.len() as u32;
     let view = |t| match fields {
         Fields::Full => serde_json::to_value(TaskView::full(Some(t))).unwrap_or(Value::Null),
         Fields::Summary => serde_json::to_value(TaskView::summary(Some(t))).unwrap_or(Value::Null),
-        Fields::Index => IndexRow::of(t, scope_project),
+        Fields::Index => IndexRow::of(t, scope_project, reach),
     };
     Output {
         content: json!({
@@ -213,7 +232,8 @@ pub(super) fn schema() -> Value {
                 "default": "full",
                 "description": "summary: id, number, title, status and version only. \
                                 index: number, status and title only, plus project_id \
-                                on a row from a project other than the caller's",
+                                (that project's name) on a row from a project other \
+                                than the caller's",
             },
             "page_size": { "type": "integer", "description": "Maximum results" },
             "page_token": { "type": "string", "description": "Continuation token" },

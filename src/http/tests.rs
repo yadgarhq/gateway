@@ -39,6 +39,19 @@ use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
 /// `tools/call` in this file be refused by the first one's spending — and the
 /// status codes asserted here would depend on test order. One limiter per state
 /// is one floor per test.
+/// The org rows every harness call may claim, loaded.
+pub(super) fn harness_registry() -> crate::project::Registry {
+    crate::project::Registry::loaded_with(HARNESS_PROJECTS.iter().map(|p| (*p).to_string()))
+}
+
+/// The names this file's calls send in `x-yadgar-project`.
+pub(super) const HARNESS_PROJECTS: [&str; 4] = [
+    "acme",
+    "acme/demo",
+    "acme/sentinel-project",
+    "yadgarhq/docs",
+];
+
 fn state(allowed_origins: Vec<String>) -> Arc<AppState> {
     state_with(Attestation::TrustedHeaders, allowed_origins)
 }
@@ -95,20 +108,17 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
         // default, precisely so this number is never the thing that test
         // proves.
         tools_poll_interval: std::time::Duration::from_secs(600),
-        // LEDGER 881, AND IT IS THE SHIPPED CONFIGURATION. `Mode::Counting`
-        // records which terminal state each claim reached and serves the call
-        // anyway, and the registry has never loaded — which is also the deployed
-        // state until `project` answers. Every status code this file asserts is
-        // therefore asserted WITH validation in the path, which is the honest
-        // form of the claim that counting mode changes no existing answer.
+        // NAME RESOLUTION IS ALWAYS ENFORCED (OQ2), so the harness loads the
+        // org rows its calls claim. Each resolves to the id
+        // `yadgar:project:<name>` (`Loaded::from_paths`).
         projects: std::sync::Arc::new(crate::project::Validator::new(
-            crate::project::Registry::never_loaded(),
-            crate::project::Mode::Counting,
+            harness_registry(),
             crate::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
             ),
         )),
+        broadcast: crate::registry_broadcast::Broadcast::disabled(),
     })
 }
 
@@ -1836,20 +1846,17 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
         bootstrap: crate::admin::BootstrapToken::disabled(),
         pre_minted_ids: crate::admin::PreMintedIds::Admitted,
         tools_poll_interval: std::time::Duration::from_secs(600),
-        // LEDGER 881, AND IT IS THE SHIPPED CONFIGURATION. `Mode::Counting`
-        // records which terminal state each claim reached and serves the call
-        // anyway, and the registry has never loaded — which is also the deployed
-        // state until `project` answers. Every status code this file asserts is
-        // therefore asserted WITH validation in the path, which is the honest
-        // form of the claim that counting mode changes no existing answer.
+        // NAME RESOLUTION IS ALWAYS ENFORCED (OQ2), so the harness loads the
+        // org rows its calls claim. Each resolves to the id
+        // `yadgar:project:<name>` (`Loaded::from_paths`).
         projects: std::sync::Arc::new(crate::project::Validator::new(
-            crate::project::Registry::never_loaded(),
-            crate::project::Mode::Counting,
+            harness_registry(),
             crate::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
             ),
         )),
+        broadcast: crate::registry_broadcast::Broadcast::disabled(),
     })
 }
 
@@ -3008,13 +3015,12 @@ async fn an_unparseable_admin_body_is_a_400() {
 const SEEDED: [&str; 2] = ["yadgarhq", "yadgarhq/docs"];
 
 /// A state whose registry is loaded, under a chosen validation mode.
-fn state_validating(mode: crate::project::Mode) -> Arc<AppState> {
+fn state_validating() -> Arc<AppState> {
     let mut state = state_with(Attestation::TrustedHeaders, Vec::new());
     Arc::get_mut(&mut state)
         .expect("the state is not shared yet")
         .projects = Arc::new(crate::project::Validator::new(
         crate::project::Registry::loaded_with(SEEDED.iter().map(|p| (*p).to_string())),
-        mode,
         crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
@@ -3024,7 +3030,7 @@ fn state_validating(mode: crate::project::Mode) -> Arc<AppState> {
 }
 
 /// One `tools/call` naming `project`, against a state whose registry is loaded.
-fn call_claiming(mode: crate::project::Mode, project: &str) -> (StatusCode, Value, Snapshot) {
+fn call_claiming(project: &str) -> (StatusCode, Value, Snapshot) {
     let body = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
@@ -3052,7 +3058,7 @@ fn call_claiming(mode: crate::project::Mode, project: &str) -> (StatusCode, Valu
                 .header("x-yadgar-instance", "i-1")
                 .body(Body::from(body.to_string()))
                 .expect("request");
-            send(state_validating(mode), req).await
+            send(state_validating(), req).await
         })
     });
     (status, answer, reasons(snapshotter))
@@ -3083,64 +3089,11 @@ fn reasons(snapshotter: metrics_util::debugging::Snapshotter) -> Snapshot {
         .collect()
 }
 
-/// **THE PROPERTY THIS RELEASE SHIPS, THROUGH THE REAL ROUTER.** A `tools/call`
-/// whose project would be refused gets the SAME answer as one whose project
-/// resolves, and the counter says it would have been refused.
-///
-/// `yadgarhq/gateway` is not a hypothetical: ledger 829 records it as
-/// unregistered, with 18 of 19 repositories absent. So this is the answer the
-/// estate's own calls get from the gateway that ships this change, and if it were
-/// a 400 the change would take the estate down.
-///
-/// MUTATION THIS CATCHES: ship `Mode::Enforcing`, or read an absent knob as
-/// enforcing, and this reds on the status.
-#[test]
-fn a_tools_call_naming_an_unregistered_project_is_answered_exactly_as_a_registered_one() {
-    let (refused_status, refused_body, counted) =
-        call_claiming(crate::project::Mode::Counting, "yadgarhq/gateway");
-    let (served_status, _, resolved) =
-        call_claiming(crate::project::Mode::Counting, "yadgarhq/docs");
-
-    assert_eq!(
-        refused_status, served_status,
-        "counting mode must answer an unregistered project exactly as a registered one"
-    );
-    assert_eq!(
-        refused_status,
-        StatusCode::OK,
-        "and the answer is the one this harness has always given a tools/call"
-    );
-    assert_eq!(
-        refused_body.pointer("/error/data/reason"),
-        None,
-        "nothing about the project reaches the caller in counting mode: {refused_body}"
-    );
-    assert!(
-        counted.contains(&(
-            "yadgar_gateway_project_refusal_total".to_string(),
-            "PROJECT_UNREGISTERED_ORG".to_string()
-        )),
-        "the would-be refusal is counted: {counted:?}"
-    );
-    assert!(
-        resolved.contains(&(
-            "yadgar_gateway_project_resolution_total".to_string(),
-            "exact".to_string()
-        )),
-        "and a legitimate call moves the OTHER series, which is the gate's traffic leg: \
-         {resolved:?}"
-    );
-}
-
-/// The same request under enforcement: 400, the machine token, and no echo.
-///
-/// Unreachable in the shipped chart — this drives the mode directly. It is what
-/// makes the flip a tested change rather than a hope, and it pins the answer
-/// `plans/project-validation.md`'s stage 5 promises.
+/// An unregistered name: 400, the machine token, and no echo (always enforced,
+/// OQ2).
 #[test]
 fn under_enforcement_the_same_call_is_refused_with_its_reason_token() {
-    let (status, body, counted) =
-        call_claiming(crate::project::Mode::Enforcing, "yadgarhq/gateway");
+    let (status, body, counted) = call_claiming("yadgarhq/gateway");
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body.pointer("/error/data/reason"),
@@ -3165,10 +3118,7 @@ fn under_enforcement_the_same_call_is_refused_with_its_reason_token() {
 /// applies at this boundary too, and this is the assertion that keeps it.
 #[test]
 fn a_malformed_workspace_is_refused_without_echoing_it() {
-    let (status, body, counted) = call_claiming(
-        crate::project::Mode::Enforcing,
-        "sentinel not a path/at all",
-    );
+    let (status, body, counted) = call_claiming("sentinel not a path/at all");
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(
         body.pointer("/error/data/reason"),
@@ -3187,7 +3137,7 @@ fn a_malformed_workspace_is_refused_without_echoing_it() {
     );
 }
 
-/// A GATEWAY WITH NO REGISTRY ANSWERS 503 UNDER ENFORCEMENT, not 400 (ADR-0674).
+/// A GATEWAY WITH NO REGISTRY ANSWERS 503, not 400 (ADR-0674).
 ///
 /// The distinction is the ADR's requirement: an operator must be able to tell
 /// "your project is unregistered" from "this gateway has no registry yet", and a
@@ -3206,7 +3156,6 @@ fn with_no_registry_an_enforcing_gateway_answers_an_availability_failure() {
             .expect("the state is not shared yet")
             .projects = Arc::new(crate::project::Validator::new(
             crate::project::Registry::never_loaded(),
-            crate::project::Mode::Enforcing,
             crate::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
@@ -3275,21 +3224,18 @@ mod not_member;
 /// teams reach the check, the two 403s, and `list_projects`.
 mod org_grants;
 
-/// `orgGrants: counting` answers every pre-existing call byte for byte as
-/// `origin/main` did (golden capture), `list_projects` aside.
-mod org_grants_off;
-
-/// ADR-0954 through the router: another account's `local/` segment answers
-/// the same bytes whether its paths are registered or not (ledger 1651).
-mod foreign_local;
-
 /// ADR-0959: `GET /auth/whoami` answers the caller's own id and `local/`
 /// segment, and refuses exactly as an attested `/admin` route does.
 mod whoami;
 
-/// `create_project` through the router (ADR-1767, yaadgaar #1061): the
-/// attested owner, the minted key, the relayed refusals, and the reload.
-mod create_project;
+/// Names to ids through the router (projects PX6): the id `task` receives,
+/// the read set, and the child-row write refusal.
+mod names_to_ids;
+
+/// `POST /project/{create,rename,archive,unarchive}` through the router
+/// (projects PX6): the trusted-headers refusal, the relayed refusals, the
+/// reload and the broadcast.
+mod project_routes;
 
 /// Stage 5's stamping through the router: the resolved path and `exact` under
 /// enforcement, and the counting body byte-identical to before.

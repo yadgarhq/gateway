@@ -169,13 +169,17 @@ async fn gateway(answer: Answer) -> Arc<AppState> {
         pre_minted_ids: yadgar_gateway::admin::PreMintedIds::Admitted,
         tools_poll_interval: Duration::from_secs(600),
         projects: Arc::new(yadgar_gateway::project::Validator::new(
-            yadgar_gateway::project::Registry::never_loaded(),
-            yadgar_gateway::project::Mode::Counting,
+            yadgar_gateway::project::Registry::loaded_with(
+                ["acme", "acme/demo", "zeta", "zeta/invalidation"]
+                    .iter()
+                    .map(|p| (*p).to_string()),
+            ),
             yadgar_gateway::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
             ),
         )),
+        broadcast: yadgar_gateway::registry_broadcast::Broadcast::disabled(),
     })
 }
 

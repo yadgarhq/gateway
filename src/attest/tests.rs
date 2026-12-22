@@ -36,19 +36,16 @@ fn nowhere() -> crate::upstream::Upstream {
     )
 }
 
-/// A validator that refuses nobody, which is the shipped configuration.
+/// A validator holding the org rows this file's attestations claim.
 ///
-/// **EVERY CASE IN THIS FILE RUNS THROUGH IT, and that is the point rather than
-/// a convenience.** `crate::project::Mode::Counting` is what the chart sets, and
-/// the claim this release makes is that it changes NO existing answer — so the
-/// honest way to assert that claim is for the whole attestation suite to keep
-/// passing with the validator in the path. The registry is `never_loaded`, which
-/// is also the deployed state until `project` is reachable: it counts under its
-/// own reason and serves the call (ADR-0674).
+/// Name resolution is always enforced (OQ2), so the suite keeps its
+/// attestation assertions by claiming registered names; each resolves to the
+/// id `yadgar:project:<name>`.
 fn permissive() -> crate::project::Validator {
     crate::project::Validator::new(
-        crate::project::Registry::never_loaded(),
-        crate::project::Mode::Counting,
+        crate::project::Registry::loaded_with(
+            ["acme", "acme/demo", "zeta", "zeta/second"].map(str::to_string),
+        ),
         nowhere(),
     )
 }
@@ -1093,115 +1090,119 @@ const STAMP_FOLDED: &str = "YadgarHQ/Docs";
 const STAMP_ALIAS: &str = "yadgarhq/old-docs";
 
 /// A validator over the anchor `yadgarhq` and the row `yadgarhq/docs`.
-fn stamping(mode: crate::project::Mode) -> crate::project::Validator {
-    use crate::pb::yadgar::project::v1::{ProjectStatus, RegisteredPath};
+fn stamping() -> crate::project::Validator {
+    use crate::pb::yadgar::project::v1::{ProjectKind, ProjectStatus, RegisteredPath};
     let rows = [("yadgarhq", None), ("yadgarhq/docs", Some(STAMP_ALIAS))].map(|(path, alias)| {
         RegisteredPath {
+            id: format!("yadgar:project:{path}"),
             path: path.to_string(),
             status: ProjectStatus::Active as i32,
             aliases: alias.into_iter().map(str::to_string).collect(),
-            owner_user_id: String::new(),
-            grants: Vec::new(),
+            kind: ProjectKind::Org as i32,
+            ..RegisteredPath::default()
         }
     });
     crate::project::Validator::new(
         crate::project::Registry::loaded_from(rows.into_iter().collect()),
-        mode,
         nowhere(),
     )
 }
 
-/// Attest `claimed` through the trusted-header arm, under `mode`.
-async fn attest_claiming(
-    mode: crate::project::Mode,
+/// Attest `claimed` through the trusted-header arm, as `access`.
+async fn attest_claiming_as(
     claimed: &str,
+    access: crate::project::Access,
 ) -> Result<Attested, AttestError> {
     attest(
         &Attestation::TrustedHeaders,
         &nowhere(),
         &Credentials::new(TEST_TTL),
-        &stamping(mode),
+        &stamping(),
         None,
         Claimed {
             user_id: Some("max"),
             project_id: Some(claimed),
             instance_id: None,
-            access: crate::project::Access::Read,
+            access,
         },
         "REQ-STAMP".to_string(),
     )
     .await
 }
 
-/// A marker-file subpath lands at its registered ancestor, and says so.
-///
-/// MUTATION THIS CATCHES: never stamping under enforcement — the claim is kept
-/// and `exact` stays absent.
+/// Attest `claimed` as a read.
+async fn attest_claiming(claimed: &str) -> Result<Attested, AttestError> {
+    attest_claiming_as(claimed, crate::project::Access::Read).await
+}
+
+fn exact_of(attested: &Attested) -> Option<bool> {
+    attested.resolution.as_ref().map(|r| r.exact)
+}
+
+/// A marker-file subpath lands at its registered ancestor's ID, and says so.
 #[tokio::test]
-async fn under_enforcement_a_subpath_claim_is_stamped_with_its_ancestor() {
-    let attested = attest_claiming(crate::project::Mode::Enforcing, STAMP_SUBPATH)
+async fn a_subpath_claim_is_stamped_with_its_ancestors_id() {
+    let attested = attest_claiming(STAMP_SUBPATH)
         .await
         .expect("a soft landing is not a refusal");
-    assert_eq!(attested.scope.project_id, "yadgarhq/docs");
-    assert_eq!(attested.exact, Some(false));
+    assert_eq!(attested.scope.project_id, "yadgar:project:yadgarhq/docs");
+    assert_eq!(exact_of(&attested), Some(false));
+    assert_eq!(
+        attested.resolution.as_ref().map(|r| r.name.as_str()),
+        Some("yadgarhq/docs")
+    );
 }
 
-/// An exact claim keeps its row; a case-folded one gets the REGISTERED
-/// spelling, which is the store's answer and the partition key's one spelling.
+/// An exact claim and a case-folded one both stamp the row's ID.
 #[tokio::test]
-async fn under_enforcement_an_exact_claim_is_stamped_with_its_registered_spelling() {
+async fn an_exact_claim_is_stamped_with_its_rows_id() {
     for claimed in ["yadgarhq/docs", STAMP_FOLDED] {
-        let attested = attest_claiming(crate::project::Mode::Enforcing, claimed)
+        let attested = attest_claiming(claimed)
             .await
             .expect("an exact claim attests");
-        assert_eq!(attested.scope.project_id, "yadgarhq/docs", "{claimed}");
-        assert_eq!(attested.exact, Some(true), "{claimed}");
+        assert_eq!(
+            attested.scope.project_id, "yadgar:project:yadgarhq/docs",
+            "{claimed}"
+        );
+        assert_eq!(exact_of(&attested), Some(true), "{claimed}");
     }
 }
 
-/// Under counting the claim is what the scope carries, and nothing is said.
-///
-/// MUTATION THIS CATCHES: stamping under counting — both claims resolve to a
-/// path that differs from them.
+/// A read carries the read set; a write carries none (OQ1).
 #[tokio::test]
-async fn under_counting_the_claim_is_kept_and_no_exact_is_carried() {
-    for claimed in [STAMP_SUBPATH, STAMP_FOLDED] {
-        let attested = attest_claiming(crate::project::Mode::Counting, claimed)
-            .await
-            .expect("counting refuses nobody");
-        assert_eq!(attested.scope.project_id, claimed);
-        assert_eq!(attested.exact, None, "{claimed}");
-    }
-}
-
-/// A refusal under enforcement is still the refusal it was.
-#[tokio::test]
-async fn under_enforcement_a_refusal_is_unchanged() {
-    let err = attest_claiming(crate::project::Mode::Enforcing, "nobody/x")
+async fn a_read_carries_the_read_set_and_a_write_carries_none() {
+    let read = attest_claiming("yadgarhq/docs").await.expect("read");
+    assert_eq!(read.scope.project_ids, vec!["yadgar:project:yadgarhq/docs"]);
+    let write = attest_claiming_as("yadgarhq/docs", crate::project::Access::Write)
         .await
-        .expect_err("an unresolvable claim is refused");
+        .expect("write");
+    assert!(write.scope.project_ids.is_empty());
+    assert_eq!(write.scope.project_id, "yadgar:project:yadgarhq/docs");
+}
+
+/// An unregistered name is refused: never forwarded as a raw claim.
+#[tokio::test]
+async fn an_unregistered_name_is_refused_personal() {
+    let err = attest_claiming("nobody/x")
+        .await
+        .expect_err("an unregistered claim is refused");
     assert!(
-        matches!(&err, AttestError::Project(d) if d.reason == crate::project::Reason::Unresolvable),
+        matches!(&err, AttestError::Project(d) if d.reason == crate::project::Reason::UnregisteredPersonal),
         "got {err:?}"
     );
 }
 
-/// An alias claim is stamped with the ROW's canonical path, as
-/// `ResolveProject` answers it — never the alias spelling, which would be a
-/// second partition key for one project. A BARE alias is exact, as
-/// `ResolveProject` answers it (`via_alias`); a subpath beneath it is not.
-///
-/// MUTATION THIS CATCHES: the loaded set answering the alias spelling as the
-/// match's path (the defect gateway#125's review found), and `exact` read off
-/// the canonical path rather than off where the claim's chain hit.
+/// An alias claim is stamped with its ROW's id. A BARE alias is exact; a
+/// subpath beneath it is not.
 #[tokio::test]
-async fn under_enforcement_an_alias_claim_is_stamped_with_the_canonical_path() {
+async fn an_alias_claim_is_stamped_with_its_rows_id() {
     let beneath = format!("{STAMP_ALIAS}/services/api");
     for (claimed, exact) in [(STAMP_ALIAS, true), (beneath.as_str(), false)] {
-        let attested = attest_claiming(crate::project::Mode::Enforcing, claimed)
-            .await
-            .expect("an alias resolves");
-        assert_eq!(attested.scope.project_id, "yadgarhq/docs", "{claimed}");
-        assert_eq!(attested.exact, Some(exact), "{claimed}");
+        let attested = attest_claiming(claimed).await.expect("an alias resolves");
+        assert_eq!(
+            attested.scope.project_id, "yadgar:project:yadgarhq/docs",
+            "{claimed}"
+        );
+        assert_eq!(exact_of(&attested), Some(exact), "{claimed}");
     }
 }

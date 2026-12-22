@@ -76,64 +76,68 @@ holds the schemas. Three behaviours a caller cannot read off a schema:
 
 ### `list_projects`
 
-One of the two tools that need no `x-yadgar-project` header (ADR-0963 (8)),
-with `create_project`; a header
+The one tool that needs no `x-yadgar-project` header (ADR-0963 (8)); a header
 sent anyway is ignored. It answers, from the registry this gateway has loaded
 and the caller's attest, every organisation project one of the caller's teams
 is granted (`access`: `read` or `readWrite`, inherited down the path tree) and
-the caller's own private projects (`access`: `owner`), each with `path`,
-`status` (`active` or `archived`) and `kind` (`root`, `project` or
-`private`). An ungranted organisation project and another user's private
+the caller's own private and local projects (`access`: `owner`), each with
+`name` (the caller's label), `id` (the stable project id), `status` (`active`
+or `archived`) and `kind` (`root`, `project`, `private` or `local`). A row
+whose kind the registry did not state is listed to nobody. An ungranted organisation project and another user's private
 project are absent. It takes no argument but `page_token`; anything else is
 refused, so it cannot be asked about another user. Pages are bounded by bytes
 (D56): a `next_page_token` in the answer names the next page. It applies the
 grant rule whatever `projectValidation.orgGrants` says, and moves neither
 project counter.
 
-### `create_project`
+### Project names are labels; ids are the identity
 
-Registers the caller's own private project, `local/<seg>/<owner>/<repo>`,
-through `project`'s `RegisterPrivateProject` (ADR-1767), where `<seg>` is the
-attested user id without its `yadgar:user:` prefix (ADR-0954). It needs no
-`x-yadgar-project` header; a header sent anyway is ignored. ADR-0492 ("an
-administrative verb is never an MCP tool") does not bar it: ADR-1767 makes it a
-user verb on the caller's own namespace. Organisation projects stay
-seeder-registered (`SyncProjects`).
+A name the caller sends (`x-yadgar-project`) is resolved to the project's id
+(`yadgar:project:<uuid>`), and the id alone goes to `task` as
+`scope.project_id`. A name is the caller's own label: two users may own the
+same name, and each resolves to their own row. A read also sends
+`scope.project_ids`: the resolved id first, then the id of every project
+under that name the caller could read when claiming it directly. A write sends
+the resolved id only. `find_tasks` names a descendant row by the caller's name
+for it. `edit_task` and `transition_task` by id on a read set wider than one
+project first read the task; a task in a project below the named one is
+refused, naming the project to send instead.
 
-- **Arguments.** `repo` is required: `<owner>/<repo>` in canonical form, the
-  origin URL without host and scheme, one trailing `.git` removed, lowercase.
-  `display_name` is optional; empty means the last segment of `repo`. Any other
-  argument is refused before any upstream call, and its name is not echoed.
-  `project` judges the canonical form and answers `INVALID_ARGUMENT`.
-- **Answer.** The row in `list_projects`' shape: `path`, `status`, `kind`
-  (`private`) and `access` (`owner`).
-- **Idempotent.** The gateway mints a fresh idempotency key per call and takes
-  none from the caller. A repeat for an existing own path answers that row
-  under any key, so a retry is safe. The stored `display_name` wins on a
-  repeat.
-- **Visible at once on this replica.** After a create the gateway reloads its
-  registry with the poll's own load, so `list_projects` and scoped calls here
-  see the row. A reload that fails or runs out of time is logged at `warn` and
-  does not fail the create; the answer is then the fallback row (`active`).
-  The poll converges within `projectValidation.registryPollSeconds`, as on
-  every other replica. A poll that started before the create can briefly
-  reinstall the older set.
-- **One deadline for the whole call.** The chart's
-  `project.requestTimeoutSeconds` (ADR-1019) is taken once at the start. The
-  register is sent under it, and the reload gets only the time left, so the
-  call ends within that timeout however many pages the reload has.
-- **Attested, throttled and recorded as a write** (`project.write`, D74, D67).
-  The chart sets `project.write=2:120` in `rateLimit.limits`.
-- **The owner.** `project` builds the path from the attested user id. Under
-  `iam` attestation that is the user the bearer token resolves to. Under
-  `trustUnauthenticatedHeaders` (development only) the tool answers a fixed
-  refusal before any other step, because the owner would be the caller's own
-  `x-yadgar-user` header (yaadgaar #1068).
-- **Contract guard.** An OK answer from `project` with no `path` or no `meta`
-  is answered as `INTERNAL`, naming `project`'s contract.
-- **Refusals are relayed with code and message unchanged.** A
-  `PERMISSION_DENIED` from `project` means this gateway is not admitted as
-  `gateway-caller` — a wiring fault, never `PROJECT_NOT_MEMBER`.
+There is no MCP tool that creates a project. `create_project` is removed.
+
+### `POST /project/create`, `/project/rename`, `/project/archive`, `/project/unarchive`
+
+The project verbs, for the `yaadgaar` CLI (`yaadgaar project create`). They are
+not MCP tools. Each is attested (`iam` only: under trusted headers each answers
+`403` before any upstream call), throttled as a write (`project.write`) and
+recorded as one call.
+
+| path                 | body                                                             |
+| -------------------- | ---------------------------------------------------------------- |
+| `/project/create`    | `{"kind": "private" \| "local", "name": "...", "display_name"?}` |
+| `/project/rename`    | `{"from": "...", "to": "..."}`                                   |
+| `/project/archive`   | `{"name": "..."}`                                                |
+| `/project/unarchive` | `{"name": "..."}`                                                |
+
+Unknown fields are refused with `400`. The answer is `{id, name, kind,
+status}`; a create adds `existed`. A create of a name the caller already owns
+answers that row with `existed: true`. A refusal from `project` is relayed with
+its message unchanged: `FAILED_PRECONDITION` and `INVALID_ARGUMENT` answer
+`400` (for example `PROJECT_NAMESPACE_RESERVED` for a name under a seeded
+organisation namespace, or the seeder-only refusal for an organisation
+archive), `ALREADY_EXISTS` answers `409`.
+
+**Every replica sees a change at once.** After a change the serving replica
+reloads its registry, then publishes the project id (and nothing else) on
+`yadgar.project.registry.changed`. Every replica subscribes with no queue
+group and reloads when a message arrives; messages during a reload cost at
+most one more reload. A repeat create (`existed: true`) publishes nothing. A
+publish that fails does not fail the call: it is logged and counted on
+`yadgar_gateway_registry_broadcast_publish_failures_total`, and the poll
+(`projectValidation.registryPollSeconds`) is the bound. The subscription has
+its own gauge, `yadgar_gateway_registry_broadcast_consuming`, separate from
+the credential-cache gauge; a broker that forbids the subject reads `0` there
+and the gateway serves on.
 
 ## Identity
 
@@ -483,8 +487,7 @@ so it never spends login's budget.
 | `IAM_HOST` / `IAM_PORT`                                                                            | required — from `iam.host` / `iam.port`                                                                                                                                       | the whole credential lifecycle: `/auth/login`, `/auth/enrol` and attestation                                                                                                                                                                                                                      |
 | `PROJECT_HOST` / `PROJECT_PORT`                                                                    | required — from `project.host` / `project.port`                                                                                                                               | the registry's logic tier: the set is LOADED from `ListProjects`, and the refusal path dials `ResolveProject`. Absent or unreachable does NOT fail the boot (ADR-0674)                                                                                                                            |
 | `TASK_REQUEST_TIMEOUT_SECONDS` / `IAM_REQUEST_TIMEOUT_SECONDS` / `PROJECT_REQUEST_TIMEOUT_SECONDS` | required — from `task.requestTimeoutSeconds` (`16`, schema max `18`), `iam.requestTimeoutSeconds` / `project.requestTimeoutSeconds` (`30`, max `59`)                          | the per-request bound `yadgar-dial` applies on that hop (ADR-0925 Q-C1). No compiled-in default; absent, non-numeric or outside `14..=59` EXITS at boot (ADR-0569). `task`'s lower cap keeps the ledger 1284 ordering under the client's 30 s                                                     |
-| `YADGAR_PROJECT_VALIDATION_MODE`                                                                   | required — from `projectValidation.mode`, shipped as `counting`                                                                                                               | `counting` resolves, classifies and COUNTS, and refuses nobody. `enforcing` answers the refusals. No compiled-in default; an absent or misspelled value EXITS at boot (ADR-0569)                                                                                                                  |
-| `YADGAR_PROJECT_VALIDATION_ORG_GRANTS`                                                             | required — from `projectValidation.orgGrants`, shipped as `counting`                                                                                                          | `counting` counts org-project team-grant misses on `yadgar_gateway_project_grant_shadow_total` and serves them; `enforcing` refuses them. No compiled-in default; absent or misspelled EXITS at boot (ADR-0569), and `enforcing` EXITS while the mode is `counting` or headers are trusted        |
+| `YADGAR_PROJECT_VALIDATION_ORG_GRANTS`                                                             | required — from `projectValidation.orgGrants`, shipped as `counting`                                                                                                          | `counting` counts org-project team-grant misses on `yadgar_gateway_project_grant_shadow_total` and serves them; `enforcing` refuses them. No compiled-in default; absent or misspelled EXITS at boot (ADR-0569), and `enforcing` EXITS while headers are trusted                                  |
 | `YADGAR_PROJECT_REGISTRY_POLL_SECONDS`                                                             | required — from `projectValidation.registryPollSeconds`                                                                                                                       | how often the registered set is loaded — the retry after a failure and the refresh after a success. Absent, empty, non-numeric or `0` EXITS at boot (ADR-0569)                                                                                                                                    |
 | `PROJECT_TLS_CLIENT_CERT_FILE` / `PROJECT_TLS_CLIENT_KEY_FILE`                                     | unset                                                                                                                                                                         | the same as the two hops above, for the registry hop. Three prefixes so the three can be cut over one at a time                                                                                                                                                                                   |
 | `YADGAR_TRUST_UNAUTHENTICATED_HEADERS`                                                             | unset                                                                                                                                                                         | `1` trusts caller identity — development only. Unset resolves the bearer token against `iam`                                                                                                                                                                                                      |
@@ -518,7 +521,7 @@ so it never spends login's budget.
 | `IAM_TLS_CLIENT_CERT_FILE` / `IAM_TLS_CLIENT_KEY_FILE`                                             | unset                                                                                                                                                                         | the same for the `iam` hop. The chart points every prefix at ONE mounted leaf; the prefixes exist so one hop can be cut over before the other                                                                                                                                                     |
 | `TLS_ROTATION_POLL_SECS` / `TLS_ROTATION_SPLAY_MAX_SECS`                                           | deleted (step 2b)                                                                                                                                                             | no longer an environment variable. This binary reads the rotation schedule from `yadgarhq/config`'s `shared.yaml` (`tlsRotation.pollSeconds` / `splayMaxSeconds`), mounted at `/etc/yadgar/config/shared/shared.yaml`. No compiled-in default: an absent or empty knob refuses to boot (ADR-0569) |
 
-## The workspace a caller claims, and why nothing is refused yet
+## The workspace a caller claims, and what is refused
 
 Every `tools/call` carries `x-yadgar-project`. `/admin/*` is not project-scoped
 (ledger 1545): it neither requires nor checks the header. Until
@@ -528,22 +531,24 @@ row. A caller could name any string on a write, and the named project's
 `task_counter` advanced — a corruption of the partition key, which D52 says no
 later pass can merge back.
 
-This release resolves the claim and **refuses nobody**. The registered set is
-loaded from `ProjectService.ListProjects` at boot and re-loaded on
-`projectValidation.registryPollSeconds`; each claim is walked against it by
-ANCESTOR, never by exact match, because a monorepo subpath declared in a
-`.yadgar/project-id` marker is the DESIGNED shape (D53) and is expected to be
-deeper than any registered row. The outcome is counted and the call then proceeds
-exactly as it did before — including the `project_id` it is stamped with. Nothing
-about the answer changes until `projectValidation.mode` says `enforcing`.
+Name resolution is **always enforced**; `projectValidation.mode` is removed
+(OQ2), and a chart that sets it fails to render. The registered set is loaded
+from `ProjectService.ListProjects` at boot, re-loaded on
+`projectValidation.registryPollSeconds`, and re-loaded at once when a replica
+publishes a change (`yadgar.project.registry.changed`). Each claim is walked
+against the rows the caller may resolve (organisation rows, and the caller's
+own private and local rows) by ANCESTOR, never by exact match, because a
+monorepo subpath declared in a `.yadgar/project-id` marker is the DESIGNED
+shape (D53). The call is stamped with the resolved row's id. A row whose kind
+the registry did not state admits nobody.
 
-| terminal state                  | condition                                                                                                                                  | what `enforcing` answers                                  |
+| terminal state                  | condition                                                                                                                                  | the answer                                                |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
 | `MISSING_WORKSPACE`             | no `x-yadgar-project` at all — shipped in ledger 739 and unchanged here                                                                    | `400`, `INVALID_ARGUMENT`                                 |
 | `PROJECT_INVALID`               | the value is not a project path; refused BEFORE resolution, and never echoed back                                                          | `400`, the grammar stated                                 |
 | `PROJECT_UNREGISTERED_ORG`      | the nearest registered ancestor is a single-segment namespace ANCHOR (ADR-0673)                                                            | `400`, "open a PR against `<source_repo>`"                |
-| `PROJECT_UNREGISTERED_PERSONAL` | a `local/` path with no registered ancestor (ADR-0605)                                                                                     | `400`, use `create_project` or `yaadgaar project create`  |
-| `PROJECT_UNRESOLVABLE`          | no registered ancestor at all, and not under `local/`                                                                                      | `400`, **no remediation** — ask a human                   |
+| `PROJECT_UNREGISTERED_PERSONAL` | no row the caller may resolve matches the name                                                                                             | `400`, run `yaadgaar project create`                      |
+| `PROJECT_AMBIGUOUS`             | the name matches more than one row the caller may resolve                                                                                  | `409`; tell the operator                                  |
 | `PROJECT_REGISTRY_UNAVAILABLE`  | the registry has NEVER loaded, so no claim can be checked (ADR-0674)                                                                       | `503`, and a reason distinct from all four above          |
 | `PROJECT_ARCHIVED`              | the claim RESOLVES to an archived project and the tool WRITES (ADR-0941)                                                                   | `400`; a read of the same project is served               |
 | `PROJECT_NOT_MEMBER`            | a private project the caller does not own, or (under `orgGrants: enforcing`) an organisation project none of the caller's teams is granted | `403`, `PERMISSION_DENIED`; one body for every non-member |
@@ -557,8 +562,8 @@ On an org row the order is grant, then level, then archived, so a caller with no
 grant learns nothing about archive state. Under `counting` a miss increments
 `yadgar_gateway_project_grant_shadow_total{verdict}` (`no_grant` or `read_only`)
 and the call is judged exactly as before; under `enforcing` it is refused
-`PROJECT_NOT_MEMBER` or `PROJECT_READ_ONLY`. `enforcing` refuses to boot while
-`projectValidation.mode` is `counting`, and with trusted headers. The gauge
+`PROJECT_NOT_MEMBER` or `PROJECT_READ_ONLY`. `enforcing` refuses to boot with
+trusted headers. The gauge
 `yadgar_gateway_project_registry_org_rows_without_effective_grant` counts org
 rows no team can reach, so a dropped grant relay is loud.
 
@@ -573,8 +578,7 @@ too — the resolved project is archived; a live project deeper in the path stil
 wins, as the deepest match always does. An archived namespace anchor is still an
 anchor: the answer stays `PROJECT_UNREGISTERED_ORG`. Only
 `PROJECT_STATUS_ARCHIVED` counts as archived; `UNSPECIFIED` and unknown values are
-served. Like every other state, it is counted and served under `counting` and
-answered under `enforcing`.
+served.
 
 A namespace anchor is resolved THROUGH and is never a landing site, including when
 it is named exactly: a registered `yadgarhq` exists to say "this repository is not
@@ -588,18 +592,13 @@ carrying its reason and only the prose degrades. It never becomes a `500`.
 
 Two series, and both are needed:
 
-- `yadgar_gateway_project_refusal_total{reason}` — one label per state above,
-  incremented in BOTH modes, so a dashboard reads continuously across the flip.
+- `yadgar_gateway_project_refusal_total{reason}` — one label per state above.
 - `yadgar_gateway_project_resolution_total{outcome}` — `exact` or `ancestor`, on
   every successful resolution. Without it, a gateway serving no traffic reads
   identically to one whose canonicalisation is perfect.
 - `yadgar_gateway_project_registry_loaded` — `1` once a load has EVER succeeded,
   published from boot rather than from the poll loop so "never loaded" and "never
   scraped" are different observations.
-
-The flip is gated, and the gate is in `plans/project-validation.md`. Ledger 829
-records 18 of 19 repositories unregistered, so `enforcing` before the registry is
-seeded refuses essentially every call in the estate.
 
 ## The source address, and what bounds login
 

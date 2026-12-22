@@ -10,6 +10,50 @@
 
 #![forbid(unsafe_code)]
 
+/// The four owned-row verbs (proto v2.0.0) for a test stub of
+/// `ProjectService` that never serves them: each answers `UNIMPLEMENTED`.
+///
+/// A macro rather than a copy in every stub: defined before the module list so
+/// every test module can expand it inside its `impl ProjectService`.
+#[cfg(test)]
+macro_rules! owned_verbs_unimplemented {
+    () => {
+        owned_verbs_unimplemented!(@one create_project, ProjectServiceCreateProjectRequest, ProjectServiceCreateProjectResponse);
+        owned_verbs_unimplemented!(@one rename_project, ProjectServiceRenameProjectRequest, ProjectServiceRenameProjectResponse);
+        owned_verbs_unimplemented!(@one archive_project, ProjectServiceArchiveProjectRequest, ProjectServiceArchiveProjectResponse);
+        owned_verbs_unimplemented!(@one unarchive_project, ProjectServiceUnarchiveProjectRequest, ProjectServiceUnarchiveProjectResponse);
+    };
+    // THE DESUGARED FORM OF `async fn`, because `#[tonic::async_trait]`
+    // rewrites the `impl` before this macro expands, and so never sees an
+    // `async fn` written inside it.
+    (@one $name:ident, $req:ident, $resp:ident) => {
+        fn $name<'life0, 'async_trait>(
+            &'life0 self,
+            _: tonic::Request<$crate::pb::yadgar::project::v1::$req>,
+        ) -> ::std::pin::Pin<
+            Box<
+                dyn ::std::future::Future<
+                        Output = Result<
+                            tonic::Response<$crate::pb::yadgar::project::v1::$resp>,
+                            tonic::Status,
+                        >,
+                    > + Send
+                    + 'async_trait,
+            >,
+        >
+        where
+            'life0: 'async_trait,
+            Self: 'async_trait,
+        {
+            Box::pin(async {
+                Err(tonic::Status::unimplemented(
+                    "this stub never serves an owned-row verb",
+                ))
+            })
+        }
+    };
+}
+
 pub mod admin;
 pub mod attest;
 pub mod edge;
@@ -19,6 +63,7 @@ pub mod limit;
 pub mod mcp;
 pub mod origin;
 pub mod project;
+pub mod registry_broadcast;
 pub mod rotate;
 pub mod source;
 pub mod tools;

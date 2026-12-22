@@ -18,6 +18,8 @@ struct FailingProject {
 
 #[tonic::async_trait]
 impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for FailingProject {
+    owned_verbs_unimplemented!();
+
     async fn resolve_project(
         &self,
         _: tonic::Request<crate::pb::yadgar::project::v1::ProjectServiceResolveProjectRequest>,
@@ -54,8 +56,7 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
         Err(tonic::Status::unimplemented("ListProjects only"))
     }
 
-    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
-    // and asserted in `http::tests::create_project`; never reached from here.
+    // Retired by ADR-1784 (UNIMPLEMENTED upstream); never reached from here.
     async fn register_private_project(
         &self,
         _: tonic::Request<

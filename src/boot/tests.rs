@@ -214,81 +214,32 @@ impl Drop for MintedCa {
     }
 }
 
-/// THE BOOT GATE (`plans/project-membership.md` car P3): ENFORCING with
-/// trusted headers refuses to start, naming both settings, because the owner
-/// check would then compare against a caller-named identity and enforce
-/// nothing.
+/// NAME RESOLUTION NO LONGER GATES THE BOOT (OQ2): it is always enforced, so a
+/// trusted-header gateway boots while `orgGrants` is `counting`.
 #[test]
-fn enforcing_with_trusted_headers_refuses_to_boot_naming_both_settings() {
+fn trusted_headers_boot_while_org_grants_count() {
     use yadgar_gateway::attest::Attestation;
-    use yadgar_gateway::project::{Mode, OrgGrants};
+    use yadgar_gateway::project::OrgGrants;
 
-    let err = super::refuse_unverifiable_enforcement(
-        &Attestation::TrustedHeaders,
-        Mode::Enforcing,
-        OrgGrants::Counting,
-    )
-    .expect_err("enforcing plus trusted headers must not boot");
-    for named in [
-        "YADGAR_PROJECT_VALIDATION_MODE",
-        "YADGAR_TRUST_UNAUTHENTICATED_HEADERS",
-        "projectValidation.mode",
-        "trustUnauthenticatedHeaders",
-    ] {
-        assert!(err.contains(named), "the refusal must name {named}: {err}");
+    for attestation in [Attestation::TrustedHeaders, Attestation::Iam] {
+        assert!(super::refuse_unverifiable_enforcement(&attestation, OrgGrants::Counting).is_ok());
     }
     assert!(
-        super::refuse_unverifiable_enforcement(
-            &Attestation::TrustedHeaders,
-            Mode::Counting,
-            OrgGrants::Counting
-        )
-        .is_ok(),
-        "counting with trusted headers boots: it refuses nobody"
-    );
-    assert!(
-        super::refuse_unverifiable_enforcement(
-            &Attestation::Iam,
-            Mode::Enforcing,
-            OrgGrants::Counting
-        )
-        .is_ok(),
-        "enforcing with iam attestation boots"
+        super::refuse_unverifiable_enforcement(&Attestation::Iam, OrgGrants::Enforcing).is_ok()
     );
 }
 
 /// TEAM ACCESS RED 14 (`plans/team-access.md` §5, §3): `orgGrants: enforcing`
-/// refuses to boot under `mode: counting`, naming both, and under trusted
-/// headers, where `team_ids` are always empty.
+/// refuses to boot under trusted headers, where `team_ids` are always empty,
+/// naming both settings.
 #[test]
-fn red_14_org_grants_enforcing_refuses_to_boot_without_enforcing_mode_or_with_trusted_headers() {
+fn red_14_org_grants_enforcing_refuses_to_boot_with_trusted_headers() {
     use yadgar_gateway::attest::Attestation;
-    use yadgar_gateway::project::{Mode, OrgGrants};
+    use yadgar_gateway::project::OrgGrants;
 
-    let err = super::refuse_unverifiable_enforcement(
-        &Attestation::Iam,
-        Mode::Counting,
-        OrgGrants::Enforcing,
-    )
-    .expect_err("orgGrants enforcing under mode counting must not boot");
-    for named in [
-        "YADGAR_PROJECT_VALIDATION_ORG_GRANTS",
-        "YADGAR_PROJECT_VALIDATION_MODE",
-        "projectValidation.orgGrants",
-        "projectValidation.mode",
-    ] {
-        assert!(err.contains(named), "the refusal must name {named}: {err}");
-    }
-
-    let err = super::refuse_unverifiable_enforcement(
-        &Attestation::TrustedHeaders,
-        Mode::Enforcing,
-        OrgGrants::Enforcing,
-    )
-    .expect_err("orgGrants enforcing with trusted headers must not boot");
-    // THE orgGrants ARM, not the ADR-0841 one beneath it: under mode
-    // enforcing the older arm would refuse too, without naming the knob that
-    // made the operator's change.
+    let err =
+        super::refuse_unverifiable_enforcement(&Attestation::TrustedHeaders, OrgGrants::Enforcing)
+            .expect_err("orgGrants enforcing with trusted headers must not boot");
     for named in [
         "YADGAR_TRUST_UNAUTHENTICATED_HEADERS",
         "trustUnauthenticatedHeaders",
@@ -297,103 +248,28 @@ fn red_14_org_grants_enforcing_refuses_to_boot_without_enforcing_mode_or_with_tr
     ] {
         assert!(err.contains(named), "the refusal must name {named}: {err}");
     }
-
     assert!(
-        super::refuse_unverifiable_enforcement(
-            &Attestation::Iam,
-            Mode::Enforcing,
-            OrgGrants::Enforcing
-        )
-        .is_ok(),
-        "both enforcing, iam attestation: boots"
-    );
-    assert!(
-        super::refuse_unverifiable_enforcement(
-            &Attestation::TrustedHeaders,
-            Mode::Counting,
-            OrgGrants::Counting
-        )
-        .is_ok(),
-        "both counting: boots with either source"
+        !err.contains("YADGAR_PROJECT_VALIDATION_MODE"),
+        "the removed knob is named nowhere: {err}"
     );
 }
 
-/// LEDGER 1747: the boot line that names the project-validation mode must say
-/// what THAT mode does. v0.12.21 logged "`counting` refuses nobody" under
-/// `enforcing` too, which reads as a gateway that refuses nothing.
+/// The boot line for name resolution says what it does: always enforced, and
+/// the archived write/read split (ADR-0941).
 #[test]
-fn the_project_validation_boot_line_is_true_of_the_mode_it_names() {
-    use yadgar_gateway::project::Mode;
-
-    let enforcing = super::project_validation_announcement(Mode::Enforcing);
-    for counting_claim in ["refuses nobody", "only counts", "`counting`"] {
-        assert!(
-            !enforcing.contains(counting_claim),
-            "the enforcing line must not claim counting semantics ({counting_claim}): {enforcing}"
-        );
-    }
-    assert!(
-        enforcing.contains("enforcing") && enforcing.contains("refuses"),
-        "the enforcing line must say it refuses: {enforcing}"
-    );
-    // ADR-0941: an archived project refuses WRITES and still serves READS, so
-    // a line that only said "refuses every call the registry does not accept"
-    // would overstate it. Pin both halves of the nuance.
-    for archived_nuance in ["archived", "writes", "reads"] {
-        assert!(
-            enforcing.contains(archived_nuance),
-            "the enforcing line must state the archived write/read split ({archived_nuance}): {enforcing}"
-        );
-    }
-    // ADR-0947: a private project the caller does not own is refused for both.
-    assert!(
-        enforcing.contains("does not own"),
-        "the enforcing line must state the not-member refusal: {enforcing}"
-    );
-    // Ledger 1755 (a): a registry that has not yet loaded refuses every call
-    // that names a project, whatever the claim (`Reason::RegistryUnavailable`).
-    for not_loaded in ["not yet loaded", "RegistryUnavailable"] {
-        assert!(
-            enforcing.contains(not_loaded),
-            "the enforcing line must state the not-yet-loaded refusal ({not_loaded}): {enforcing}"
-        );
-    }
-    // ...and ONLY before the first load: after one, an outage keeps serving the
-    // stale set (ADR-0674), so the line must not claim a refusal during an
-    // outage. The lower-case word may appear only inside the token.
-    for outage_claim in ["unavailable", "outage", "never loaded"] {
-        assert!(
-            !enforcing.contains(outage_claim),
-            "the enforcing line must not claim a refusal after a load ({outage_claim}): {enforcing}"
-        );
-    }
-    // Ledger 1755 (b): NotMember is wider than "a project the caller does not
-    // own". It is also any foreign `local/<seg>/...` claim, registered or not
-    // (ADR-0954), a project with a private row beneath it that the caller does
-    // not own, and a private row with no owner. The code's own term is
-    // "private", never "personal".
-    for wider in [
-        "local/",
-        "registered or not",
-        "beneath",
-        "no owner",
-        "private",
-        "own private project",
-        "no account segment",
+fn the_project_validation_boot_line_is_true_of_what_the_gateway_does() {
+    let line = super::PROJECT_VALIDATION_ANNOUNCEMENT;
+    for claim in [
+        "always enforced",
+        "PROJECT_UNREGISTERED_PERSONAL",
+        "PROJECT_REGISTRY_UNAVAILABLE",
+        "archived",
+        "write",
+        "read",
     ] {
-        assert!(
-            enforcing.contains(wider),
-            "the enforcing line must state the whole not-member refusal ({wider}): {enforcing}"
-        );
+        assert!(line.contains(claim), "the line must state {claim}: {line}");
     }
-    assert!(
-        !enforcing.contains("personal"),
-        "the enforcing line must use the code's term `private`, not `personal`: {enforcing}"
-    );
-
-    let counting = super::project_validation_announcement(Mode::Counting);
-    assert!(
-        counting.contains("counting") && counting.contains("refuses nobody"),
-        "the counting line must say it refuses nobody: {counting}"
-    );
+    for counting_claim in ["refuses nobody", "`counting` mode"] {
+        assert!(!line.contains(counting_claim), "{counting_claim}: {line}");
+    }
 }

@@ -418,6 +418,8 @@ struct RecordingProject(Arrivals);
 
 #[tonic::async_trait]
 impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for RecordingProject {
+    owned_verbs_unimplemented!();
+
     async fn resolve_project(
         &self,
         req: tonic::Request<crate::pb::yadgar::project::v1::ProjectServiceResolveProjectRequest>,
@@ -459,8 +461,7 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
         ))
     }
 
-    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
-    // and asserted in `http::tests::create_project`; never reached from here.
+    // Retired by ADR-1784 (UNIMPLEMENTED upstream); never reached from here.
     async fn register_private_project(
         &self,
         _: tonic::Request<
@@ -503,7 +504,6 @@ async fn an_enforced_refusal_hands_project_the_id_on_the_calls_own_record() {
     // registered beneath it: an anchored refusal, the one case that dials.
     state.projects = Arc::new(crate::project::Validator::new(
         crate::project::Registry::loaded_with(["yadgarhq".to_string()]),
-        crate::project::Mode::Enforcing,
         crate::upstream::Upstream::new(project, std::time::Duration::from_secs(30)),
     ));
 
