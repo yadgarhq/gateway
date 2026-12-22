@@ -130,7 +130,7 @@ async fn serve(
     endpoint: &'static str,
     peer: Option<IpAddr>,
     headers: &HeaderMap,
-    body: &[u8],
+    body: &Bytes,
 ) -> Response {
     if !matches!(state.attestation, attest::Attestation::Iam) {
         let call = Call::start(SERVICE, endpoint, Kind::Write, tel(crate::request_id()));
@@ -265,9 +265,11 @@ fn error(status: StatusCode, message: &str) -> Response {
 }
 
 /// The body of one route, as its verb.
-fn parse(endpoint: &str, body: &[u8]) -> Result<Verb, String> {
-    let value: Value =
-        serde_json::from_slice(body).map_err(|e| format!("the body is not JSON: {e}"))?;
+///
+/// Through [`parsed`], the one parse every administrative body takes; then
+/// every field is checked by name and type before any of it is used.
+fn parse(endpoint: &str, body: &Bytes) -> Result<Verb, String> {
+    let value = parsed(body).ok_or_else(|| "the body is not JSON".to_string())?;
     let field = |key: &str| -> Result<String, String> {
         match value.get(key) {
             Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
