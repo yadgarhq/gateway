@@ -45,10 +45,10 @@ mod answer;
 mod auth;
 mod authority;
 mod call;
-mod creating;
 mod dispatch;
 mod gate;
 mod listing;
+mod project_routes;
 mod whoami;
 
 pub use answer::{login_status, opaque_status};
@@ -235,6 +235,9 @@ pub struct AppState {
     /// [`crate::project`], whose module comment is the argument for why a counted
     /// stage exists before an enforcing one.
     pub projects: Arc<crate::project::Validator>,
+    /// The registry-change broadcast the `/project/*` routes publish on after a
+    /// change (OQ6, `crate::registry_broadcast`).
+    pub broadcast: crate::registry_broadcast::Broadcast,
 }
 
 /// The two buckets that bound `/auth/login` and `/auth/enrol` (task 497).
@@ -278,6 +281,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(auth::routes())
         .merge(admin::routes())
         .merge(whoami::routes())
+        .merge(project_routes::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(
             MAX_BODY_BYTES,
         ))

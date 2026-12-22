@@ -137,13 +137,21 @@ fn page_token(args: &Value) -> Result<String, tools::ToolError> {
     }
 }
 
-/// The entries after `after` (folded path order) up to [`PAGE_BYTES`], and
+/// The page key of one entry: the folded name, a space, the id. A space sorts
+/// below every character a name may hold, so this orders exactly as the
+/// listing's own `(folded name, id)` sort, and two rows sharing a name (an
+/// org row and an own one) both stay reachable across a page boundary.
+fn key(entry: &Listed) -> String {
+    format!("{} {}", entry.name.to_ascii_lowercase(), entry.id)
+}
+
+/// The entries after `after` (in [`key`] order) up to [`PAGE_BYTES`], and
 /// the token of the next page when any remain. At least one entry per page,
 /// so the walk always advances.
 fn paged(all: Vec<Listed>, after: &str) -> (Vec<Listed>, Option<String>) {
     let mut rest = all
         .into_iter()
-        .filter(|e| after.is_empty() || e.path.to_ascii_lowercase().as_str() > after)
+        .filter(|e| after.is_empty() || key(e).as_str() > after)
         .peekable();
     let mut page = Vec::new();
     let mut bytes = 0;
@@ -155,10 +163,7 @@ fn paged(all: Vec<Listed>, after: &str) -> (Vec<Listed>, Option<String>) {
         bytes += size;
         page.extend(rest.next());
     }
-    let token = rest
-        .peek()
-        .and(page.last())
-        .map(|last: &Listed| last.path.to_ascii_lowercase());
+    let token = rest.peek().and(page.last()).map(key);
     (page, token)
 }
 
@@ -168,7 +173,8 @@ mod tests {
 
     fn entry(path: &str) -> Listed {
         Listed {
-            path: path.to_string(),
+            name: path.to_string(),
+            id: format!("yadgar:project:{path}"),
             status: "active",
             kind: "project",
             access: "read",
@@ -188,7 +194,7 @@ mod tests {
         loop {
             let (page, next) = paged(all.clone(), &token);
             assert!(!page.is_empty());
-            seen.extend(page.into_iter().map(|e| e.path));
+            seen.extend(page.into_iter().map(|e| e.name));
             pages += 1;
             match next {
                 Some(t) => token = t,
@@ -196,6 +202,6 @@ mod tests {
             }
         }
         assert!(pages > 1, "a page is bounded by bytes");
-        assert_eq!(seen, all.into_iter().map(|e| e.path).collect::<Vec<_>>());
+        assert_eq!(seen, all.into_iter().map(|e| e.name).collect::<Vec<_>>());
     }
 }

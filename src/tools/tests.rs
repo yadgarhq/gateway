@@ -10,16 +10,15 @@ use std::time::Duration;
 ///
 /// `list_projects` is team access stage 8's deliberate addition (ADR-0963
 /// (8)): a read of the caller's own reach, not an administrative verb.
-/// `create_project` is ADR-1767's: a user verb on the caller's own `local/`
-/// namespace, not an administrative one, so ADR-0492 does not bar it.
-const EXPECTED: [&str; 7] = [
+/// `create_project` is GONE (ADR-1784, R4): only a human creates a project,
+/// through the CLI and `POST /project/create`, so no agent's catalogue names it.
+const EXPECTED: [&str; 6] = [
     "create_task",
     "read_task",
     "find_tasks",
     "edit_task",
     "transition_task",
     "list_projects",
-    "create_project",
 ];
 
 fn sorted(names: &[&str]) -> Vec<String> {
@@ -29,7 +28,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_exactly_the_five_task_tools_and_the_two_project_tools() {
+fn the_served_set_is_exactly_the_five_task_tools_and_list_projects() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -88,7 +87,15 @@ async fn call_refuses_a_name_outside_the_served_set() {
     // `serde_json::Value` and is not `Debug` — and adding a derive to
     // production code so a test can phrase itself more tidily is the wrong
     // trade.
-    let err = match call(&channel, Scope::default(), "admin_create_user", &json!({})).await {
+    let err = match call(
+        &channel,
+        Scope::default(),
+        "admin_create_user",
+        &json!({}),
+        &[],
+    )
+    .await
+    {
         Ok(_) => panic!("ADR-0492: an administrative verb must never dispatch"),
         Err(err) => err,
     };
@@ -181,7 +188,7 @@ fn find_tasks_reports_how_many_tasks_it_returned() {
     // cost and never how much it fetched.
     use crate::pb::yadgar::task::v1::Task;
 
-    let empty = find::output(FindTasksResponse::default(), find::Fields::Full, "");
+    let empty = find::output(FindTasksResponse::default(), find::Fields::Full, "", &[]);
     assert_eq!(empty.rows, 0);
 
     let three = find::output(
@@ -191,6 +198,7 @@ fn find_tasks_reports_how_many_tasks_it_returned() {
         },
         find::Fields::Full,
         "",
+        &[],
     );
     assert_eq!(three.rows, 3, "the row count is the number of tasks");
     assert_eq!(
@@ -278,7 +286,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
         tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
         Duration::from_secs(16),
     );
-    match call(&channel, Scope::default(), name, &args).await {
+    match call(&channel, Scope::default(), name, &args, &[]).await {
         Ok(_) => panic!("{name} with {args} must be refused"),
         Err(err) => err,
     }
@@ -642,6 +650,7 @@ fn the_summary_shape_carries_no_body_tags_or_links() {
         },
         find::Fields::Summary,
         "",
+        &[],
     );
     let row = out.content["tasks"][0].as_object().unwrap();
     let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
@@ -789,6 +798,7 @@ fn the_index_shape_carries_only_number_status_and_title() {
         },
         find::Fields::Index,
         "",
+        &[],
     );
     let row = out.content["tasks"][0].as_object().unwrap();
     let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
@@ -801,11 +811,11 @@ fn the_index_shape_carries_only_number_status_and_title() {
     assert_eq!(out.rows, 1);
 }
 
-/// A listing reaches the scope's subtree, but `edit_task` and
-/// `transition_task` resolve a number in the caller's EXACT project. So an
-/// index row from a descendant project carries its `project_id`, and a row
-/// from the scope's own project does not: a bare number in an index row
-/// always means "this number, in the project you are working in".
+/// A listing reaches the read set, but `edit_task` and `transition_task`
+/// resolve a number in the caller's EXACT project. So an index row from a
+/// descendant project carries its `project_id` — the caller's NAME for it, from
+/// the read set, never the id — and a row from the scope's own project does
+/// not. An id the read set does not hold is shown as itself.
 #[test]
 fn an_index_row_from_another_project_carries_its_project_id() {
     use crate::pb::yadgar::common::v1::Meta;
@@ -824,11 +834,19 @@ fn an_index_row_from_another_project_carries_its_project_id() {
     };
     let out = find::output(
         FindTasksResponse {
-            tasks: vec![in_project("acme", 1), in_project("acme/a", 1)],
+            tasks: vec![
+                in_project("yadgar:project:p", 1),
+                in_project("yadgar:project:c", 1),
+                in_project("yadgar:project:gone", 2),
+            ],
             next_page_token: String::new(),
         },
         find::Fields::Index,
-        "acme",
+        "yadgar:project:p",
+        &[
+            ("yadgar:project:p".to_string(), "acme".to_string()),
+            ("yadgar:project:c".to_string(), "acme/a".to_string()),
+        ],
     );
     let rows = out.content["tasks"].as_array().unwrap();
 
@@ -845,8 +863,15 @@ fn an_index_row_from_another_project_carries_its_project_id() {
     let mut keys: Vec<&str> = descendant.keys().map(String::as_str).collect();
     keys.sort_unstable();
     assert_eq!(keys, ["number", "project_id", "status", "title"]);
-    assert_eq!(descendant["project_id"], "acme/a");
+    assert_eq!(
+        descendant["project_id"], "acme/a",
+        "the caller's name, not the id"
+    );
     assert_eq!(descendant["number"], 1);
+    assert_eq!(
+        rows[2]["project_id"], "yadgar:project:gone",
+        "an id the read set does not hold is shown as itself"
+    );
 }
 
 #[test]
@@ -1016,7 +1041,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let seen = Arc::new(hang::Seen::default());
         let task = TaskUpstream::new(hang::serve(hang::Task(Arc::clone(&seen))).await, BOUND);
         let started = Instant::now();
-        let outcome = call(&task, Scope::default(), name, &args).await;
+        let outcome = call(&task, Scope::default(), name, &args, &[]).await;
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),
@@ -1067,6 +1092,8 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         ("PATCH_RESULT_TOO_LARGE: over", true),
         ("BODY_SHA256_MISMATCH: stored body", true),
         ("PATCH_NEW_SHA256_MISMATCH:x", true),
+        // proto v2.0.0's cross-module reason list (ADR-1786).
+        ("PROJECT_NAMESPACE_RESERVED: \"quinyx\" is declared", true),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
@@ -1117,7 +1144,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
         .await
         .expect("a lazy channel");
     let task = TaskUpstream::new(channel, Duration::from_secs(2));
-    let text = match call(&task, Scope::default(), "find_tasks", &json!({})).await {
+    let text = match call(&task, Scope::default(), "find_tasks", &json!({}), &[]).await {
         Err(e @ ToolError::Upstream(_)) => e.to_string(),
         Err(e) => panic!("expected an upstream failure, got {e:?}"),
         Ok(_) => panic!("a closed port cannot answer"),
@@ -1183,7 +1210,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, scope, tool, &args).await;
+        let _ = call(&task, scope, tool, &args, &[]).await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()

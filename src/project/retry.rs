@@ -77,9 +77,10 @@ where
 {
     let mut failures: u32 = 0;
     loop {
+        let ticket = registry.begin();
         let delay = match load().await {
             Ok(rows) => {
-                install(&registry, rows);
+                install(&registry, ticket, rows);
                 poll
             }
             Err(e) => {

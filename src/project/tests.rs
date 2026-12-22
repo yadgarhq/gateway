@@ -1,47 +1,73 @@
-//! Tests for [`super`]: the taxonomy, the two counters, the boot gauge, and the
-//! one property this whole release is for — that NOTHING is refused.
+//! Tests for [`super`]: names to ids for one caller (ADR-1781), the refusal
+//! taxonomy, the read set (OQ1), the counters, and the boot gauge.
 //!
-//! **THE METRIC AND REASON STRINGS ARE LITERALS HERE, never `super::REFUSALS`.**
-//! ADR-0599: an interface string asserted THROUGH its own constant renames to a
-//! green suite, and these three names are read by a Prometheus scrape and by the
-//! stage-5 gate — outside this repository, where a rename is silent.
+//! **THE METRIC AND REASON STRINGS ARE LITERALS HERE, never `super::REFUSALS`**
+//! (ADR-0599): an interface string asserted through its own constant renames to
+//! a green suite.
 //!
-//! **THE EXPECTED VALUES IN THE TABLE ARE LITERALS TOO**, never computed by the
-//! walk under test: a fixture that derives its expectation from the code it
-//! checks asserts that the code agrees with itself.
+//! **THE EXPECTED VALUES ARE LITERALS TOO**, never computed by the walk under
+//! test.
 
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 
 use super::*;
-use crate::pb::yadgar::project::v1::{ProjectStatus, RegisteredPath};
+use crate::pb::yadgar::project::v1::{ProjectKind, ProjectStatus, RegisteredPath};
 
-/// A registry holding exactly the paths a test names.
-///
-/// `Registry::loaded_with` in one line, and separate from it so the table below
-/// reads as paths rather than as construction.
+/// Max, as the plan names him.
+const MAX: &str = "yadgar:user:01a14b5f-09cc-778e-a7d2-d73135411799";
+/// Any other enrolled user.
+const U2: &str = "yadgar:user:0192f0a0-0000-7000-9000-000000000b0b";
+/// `U2` without its prefix: the segment an old-style `local/<seg>/...` used.
+const U2_SEGMENT: &str = "0192f0a0-0000-7000-9000-000000000b0b";
+
+/// One wire row: `kind`, `owner` (empty for org), ACTIVE, id `yadgar:project:<tag>`.
+fn wire(name: &str, kind: ProjectKind, owner: &str, tag: &str) -> RegisteredPath {
+    RegisteredPath {
+        id: format!("yadgar:project:{tag}"),
+        path: name.to_string(),
+        status: ProjectStatus::Active as i32,
+        owner_user_id: owner.to_string(),
+        kind: kind as i32,
+        version: 7,
+        ..RegisteredPath::default()
+    }
+}
+
+fn org(name: &str) -> RegisteredPath {
+    wire(name, ProjectKind::Org, "", name)
+}
+
+fn owned(name: &str, kind: ProjectKind, owner: &str, tag: &str) -> RegisteredPath {
+    wire(name, kind, owner, tag)
+}
+
+/// A registry holding exactly the org paths a test names.
 fn registered(paths: &[&str]) -> Registry {
     Registry::loaded_with(paths.iter().map(|p| (*p).to_string()))
 }
 
-/// The estate as stage 3 will seed a corner of it: one namespace ANCHOR, one org
-/// project beneath it, one private project.
+/// One seeded root, one org project beneath it, and Max's own projects.
 fn estate() -> Registry {
-    registered(&["yadgarhq", "yadgarhq/docs", "local/max/git/alpha"])
+    Registry::loaded_from(vec![
+        org("yadgarhq"),
+        org("yadgarhq/docs"),
+        owned("maxagahi/nix", ProjectKind::Private, MAX, "nix"),
+        owned("torvalds/linux", ProjectKind::Private, MAX, "linux"),
+        owned("local/notes", ProjectKind::Local, MAX, "notes"),
+        owned(
+            &format!("local/{U2_SEGMENT}/x"),
+            ProjectKind::Local,
+            U2,
+            "u2-x",
+        ),
+    ])
 }
 
-/// A channel to a port nothing listens on.
-///
-/// Every fallback dial in this file therefore FAILS, which is the case worth
-/// covering: the refusal must stand anyway.
-///
-/// **BUILT INSIDE A RUNTIME, always.** `connect_lazy` registers with the tokio
-/// reactor, so calling this outside `block_on` panics with "there is no reactor
-/// running" — which is how the first run of this file failed, before any
-/// assertion was reached.
+/// A channel to a port nothing listens on: every fallback dial FAILS, and the
+/// refusal must stand anyway. Built inside a runtime (`connect_lazy`).
 fn dead_channel() -> crate::upstream::ProjectUpstream {
     crate::upstream::Upstream::new(
         tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -49,289 +75,77 @@ fn dead_channel() -> crate::upstream::ProjectUpstream {
     )
 }
 
-/// Classify one claim against `registry`, with no metrics and no dial.
-fn outcome(registry: &Registry, claimed: &str) -> Outcome {
+/// Classify one claim for one caller, with no metrics and no dial.
+fn outcome_for(registry: &Registry, claimed: &str, user: &str) -> Outcome {
     let loaded = registry.loaded().expect("the registry is loaded");
-    classify(loaded.as_ref(), claimed)
+    classify(loaded.as_ref(), claimed, user)
 }
 
-// ---------------------------------------------------------------------------
-// The taxonomy. One table, literal expectations.
-// ---------------------------------------------------------------------------
-
-/// An exact match lands, and says it was exact.
-#[test]
-fn an_exactly_registered_path_resolves_to_itself() {
-    assert_eq!(
-        outcome(&estate(), "yadgarhq/docs"),
-        Outcome::Resolved {
-            path: "yadgarhq/docs".to_string(),
-            exact: true,
-            archived: false,
-            owner: String::new(),
-            private: false,
-        }
-    );
+/// Classify for a caller who owns nothing.
+fn outcome(registry: &Registry, claimed: &str) -> Outcome {
+    outcome_for(registry, claimed, "a-user")
 }
 
-/// D53's MONOREPO SUBPATH, which is the case an exact-match check would refuse.
-///
-/// `plans/project-validation.md` is explicit that a marker-declared subpath is
-/// the DESIGNED shape and is expected to be deeper than any registered row on
-/// the day it is written. An exact-match implementation refuses exactly this and
-/// then hands it the remediation that mints a project shadowing a subpath of an
-/// existing one.
-///
-/// MUTATION THIS CATCHES: replace the ancestor walk in `classify` with an exact
-/// lookup — this test reds naming `yadgarhq/docs/plans`.
-#[test]
-fn a_subpath_resolves_to_its_nearest_registered_ancestor() {
-    assert_eq!(
-        outcome(&estate(), "yadgarhq/docs/plans"),
-        Outcome::Resolved {
-            path: "yadgarhq/docs".to_string(),
-            exact: false,
-            archived: false,
-            owner: String::new(),
-            private: false,
-        }
-    );
-}
-
-/// THE WALK IS SEGMENT-WISE, NEVER BY STRING PREFIX.
-///
-/// `yadgarhq/docs` is not an ancestor of `yadgarhq/docsx`, and a `starts_with`
-/// implementation says it is — filing one project's work under a project that
-/// merely shares its first thirteen characters.
-#[test]
-fn a_sibling_sharing_a_prefix_is_not_a_descendant() {
-    assert_eq!(
-        outcome(&estate(), "yadgarhq/docsx/sub"),
-        Outcome::Refused(Refusal {
-            reason: Reason::UnregisteredOrg,
-            anchor: Some("yadgarhq".to_string()),
-        })
-    );
-}
-
-/// An unregistered repository in a registered namespace (ADR-0673).
-#[test]
-fn an_unregistered_repository_refuses_through_its_namespace_anchor() {
-    assert_eq!(
-        outcome(&estate(), "yadgarhq/gateway"),
-        Outcome::Refused(Refusal {
-            reason: Reason::UnregisteredOrg,
-            anchor: Some("yadgarhq".to_string()),
-        })
-    );
-}
-
-/// AN EXACT MATCH ON AN ANCHOR IS STILL A REFUSAL (ADR-0673).
-///
-/// The anchor is resolved THROUGH and is never a landing site, so naming it
-/// directly is not a shortcut into the namespace's own bucket. Without this,
-/// every unregistered repository in the estate could soft-land at one
-/// `task_counter` by claiming the org root.
-#[test]
-fn the_namespace_anchor_is_never_a_landing_site_even_when_named_exactly() {
-    assert_eq!(
-        outcome(&estate(), "yadgarhq"),
-        Outcome::Refused(Refusal {
-            reason: Reason::UnregisteredOrg,
-            anchor: Some("yadgarhq".to_string()),
-        })
-    );
-}
-
-/// No registered ancestor, and not private: the class with NO remediation.
-#[test]
-fn a_path_under_no_registered_namespace_is_unresolvable() {
-    assert_eq!(
-        outcome(&estate(), "acme/forecast"),
-        Outcome::Refused(Refusal::bare(Reason::Unresolvable))
-    );
-}
-
-/// A private path with no registered ancestor — the one class that may create.
-#[test]
-fn an_unregistered_private_path_refuses_as_personal() {
-    assert_eq!(
-        outcome(&estate(), "local/max/git/beta"),
-        Outcome::Refused(Refusal::bare(Reason::UnregisteredPersonal))
-    );
-}
-
-/// A private path DEEPER than a registered private project lands on it.
-#[test]
-fn a_private_subpath_resolves_to_its_registered_ancestor() {
-    assert_eq!(
-        outcome(&estate(), "local/max/git/alpha/crates/thing"),
-        Outcome::Resolved {
-            path: "local/max/git/alpha".to_string(),
-            exact: false,
-            archived: false,
-            owner: String::new(),
-            private: true,
-        }
-    );
-}
-
-/// THE BARE RESERVED SEGMENT IS AN ANCESTOR OF NOTHING, even with a row on it.
-///
-/// `project-db/src/read.rs` drops it from the chain, so a private path never
-/// soft-lands at `local` — which would make one partition key the nearest
-/// registered ancestor of every private path in the estate.
-#[test]
-fn a_row_at_the_reserved_segment_catches_nothing() {
-    let squatted = registered(&["local"]);
-    assert_eq!(
-        outcome(&squatted, "local/max/git/beta"),
-        Outcome::Refused(Refusal::bare(Reason::UnregisteredPersonal))
-    );
-    // And the claim that IS the bare segment resolves to nothing either. It is
-    // well formed, so it is not a grammar failure; it has no registered ancestor
-    // once the segment is dropped, and it is not in the private class — `local`
-    // has no `/` to split on — so it takes the class with no remediation.
-    assert_eq!(
-        outcome(&squatted, "local"),
-        Outcome::Refused(Refusal::bare(Reason::Unresolvable))
-    );
-}
-
-/// ASCII CASE IS FOLDED, on both sides, exactly as the store's collation folds
-/// it.
-///
-/// A byte comparison answers `exact: false` about a row the store matched
-/// exactly — and the caller of that answer is told to register an id
-/// `RegisterProject` refuses as `ALREADY_EXISTS`, for ever.
-#[test]
-fn the_walk_folds_ascii_case_in_both_directions() {
-    assert_eq!(
-        outcome(&estate(), "YadgarHQ/Docs"),
-        Outcome::Resolved {
-            path: "yadgarhq/docs".to_string(),
-            exact: true,
-            archived: false,
-            owner: String::new(),
-            private: false,
-        }
-    );
-    // THE ROW'S SPELLING, NOT THE CALLER'S. The store's resolver answers the
-    // ROW's `path`, and the resolved path is what enforcement stamps on the
-    // record — so answering the caller's spelling would mint a second spelling
-    // of one partition key.
-    assert_eq!(
-        outcome(&registered(&["Acme/Forecast"]), "acme/forecast/api"),
-        Outcome::Resolved {
-            path: "Acme/Forecast".to_string(),
-            exact: false,
-            archived: false,
-            owner: String::new(),
-            private: false,
-        }
-    );
-}
-
-/// The grammar, and it is checked BEFORE any resolution.
-///
-/// The last row is the one the ordering exists for: a malformed value beginning
-/// `local/` would otherwise be handed the CREATE remediation for garbage.
-#[test]
-fn a_value_that_is_not_a_project_path_is_refused_before_resolution() {
-    let estate = estate();
-    for claimed in [
-        "",
-        "/yadgarhq/docs",
-        "yadgarhq/docs/",
-        "yadgarhq//docs",
-        "yadgarhq/../docs",
-        "yadgarhq/.",
-        "debugging opsecrets nixos-quinyx",
-        "yadgarhq/docs plans",
-        "local/max/../alpha",
-    ] {
-        assert_eq!(
-            outcome(&estate, claimed),
-            Outcome::Refused(Refusal::bare(Reason::Invalid)),
-            "expected a grammar refusal"
-        );
+/// The row a resolved outcome landed on, and whether it was exact.
+fn landed(registry: &Registry, claimed: &str, user: &str) -> (String, bool) {
+    let loaded = registry.loaded().expect("loaded");
+    match classify(loaded.as_ref(), claimed, user) {
+        Outcome::Resolved { at, exact } => (loaded.row(at).name.clone(), exact),
+        Outcome::Refused(r) => panic!("{claimed}: refused {r:?}"),
     }
-    // The width of `project.path`: one character over is refused, and the limit
-    // itself is not.
-    let at_limit = format!("yadgarhq/{}", "a".repeat(255 - 9));
-    let over = format!("yadgarhq/{}", "a".repeat(255 - 8));
-    assert_eq!(at_limit.len(), 255);
-    assert_eq!(over.len(), 256);
-    assert!(is_well_formed(&at_limit));
-    assert!(!is_well_formed(&over));
 }
 
-// ---------------------------------------------------------------------------
-// The counters, and the property that nothing is refused.
-// ---------------------------------------------------------------------------
-
-/// Run one `check` under a local recorder and return the snapshot beside its
-/// answer.
+/// Run one `resolve` under a local recorder: the answer and the snapshot.
 ///
-/// A local recorder rather than `metrics::set_global_recorder`, and a plain
-/// `#[test]` driving a current-thread runtime: `with_local_recorder` is
-/// THREAD-LOCAL and this binary runs its tests in parallel, so a global one
-/// would race every other emitter.
-fn checked(registry: Registry, mode: Mode, claimed: &str) -> (Result<(), Denied>, Snapshotter) {
-    // A WRITE, because every class above refuses a read and a write alike — so
-    // the existing table keeps the stricter of the two inputs. The one class
-    // that turns on the difference is ADR-0941's, driven through `checked_as`.
-    checked_as(registry, mode, Access::Write, claimed)
-}
-
-/// [`checked`], stating whether the call reads or writes.
-fn checked_as(
+/// A local recorder and a current-thread runtime: `with_local_recorder` is
+/// THREAD-LOCAL and this binary runs its tests in parallel.
+fn resolved_by(
     registry: Registry,
-    mode: Mode,
-    access: Access,
-    claimed: &str,
-) -> (Result<(), Denied>, Snapshotter) {
-    checked_by(registry, mode, access, "a-user", claimed)
-}
-
-/// [`checked_as`], stating who calls.
-fn checked_by(
-    registry: Registry,
-    mode: Mode,
+    org_grants: OrgGrants,
     access: Access,
     user: &str,
+    teams: &[&str],
     claimed: &str,
-) -> (Result<(), Denied>, Snapshotter) {
+) -> (Result<Stamp, Denied>, Snapshotter) {
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime");
+    let teams: Vec<String> = teams.iter().map(|t| (*t).to_string()).collect();
     let answer = metrics::with_local_recorder(&recorder, || {
         rt.block_on(async {
-            Validator::new(registry, mode, dead_channel())
-                .check(claimed, access, user, &[], "a-request-id")
+            Validator::new(registry, dead_channel())
+                .with_org_grants(org_grants)
+                .resolve(claimed, access, user, &teams, "a-request-id")
                 .await
         })
     });
     (answer, snapshotter)
 }
 
-/// What one named series holding one named label was incremented to.
-///
-/// `None` means the series was never registered at all, which is a different
-/// observation from zero and is asserted as such by every caller.
+/// [`resolved_by`] with `orgGrants: counting` and no teams.
+fn resolved(
+    registry: Registry,
+    access: Access,
+    user: &str,
+    claimed: &str,
+) -> Result<Stamp, Denied> {
+    resolved_by(registry, OrgGrants::Counting, access, user, &[], claimed).0
+}
+
+fn reason(answer: Result<Stamp, Denied>) -> &'static str {
+    answer.expect_err("refused").reason.token()
+}
+
+/// What one named series holding one named label was incremented to; `None`
+/// when the series was never registered.
 fn counted(snapshotter: Snapshotter, name: &str, label: (&str, &str)) -> Option<u64> {
     let emitted = snapshotter.snapshot().into_vec();
-    // LENGTH FIRST, for the reason `http::tests` gives: a `metrics-util`
-    // resolving against another `metrics` major links a SECOND facade, and then
-    // this snapshot is empty and every assertion built on it passes vacuously —
-    // most dangerously the `== 0` ones.
     assert!(
         !emitted.is_empty(),
-        "the recorder saw no metric at all, which is what a second metrics facade in the tree \
-         looks like"
+        "the recorder saw no metric at all, which is what a second metrics facade looks like"
     );
     emitted
         .iter()
@@ -349,189 +163,490 @@ fn counted(snapshotter: Snapshotter, name: &str, label: (&str, &str)) -> Option<
         .reduce(|a, b| a + b)
 }
 
-/// **THE PROPERTY THIS WHOLE RELEASE EXISTS FOR.** A call whose project would be
-/// refused under enforcement is SERVED, and the counter says it would have been
-/// refused.
-///
-/// The registry holds one row today (ledger 829), so a gateway that refused here
-/// would refuse essentially every call in the estate. Asserting only the counter
-/// would not catch that: the counter increments in BOTH modes, so the load-bearing
-/// half of this test is `is_ok()`.
-///
-/// MUTATION THIS CATCHES: ship `Mode::Enforcing` — or read the knob's absence as
-/// enforcing — and this test reds on the `is_ok` assertion.
+// ---------------------------------------------------------------------------
+// Names to ids (PX6).
+// ---------------------------------------------------------------------------
+
+/// PX6 criterion 1: Max's own private name resolves to its ID, and the stamp
+/// shows the name.
 #[test]
-fn a_call_whose_project_would_be_refused_is_still_served_and_counted() {
-    let (answer, snapshotter) = checked(estate(), Mode::Counting, "yadgarhq/gateway");
+fn an_own_private_name_resolves_to_its_id_and_shows_the_name() {
+    let stamp = resolved(estate(), Access::Read, MAX, "maxagahi/nix").expect("resolved");
+    assert_eq!(stamp.id, "yadgar:project:nix");
+    assert_eq!(stamp.name, "maxagahi/nix");
+    assert!(stamp.exact);
+    assert_eq!(stamp.project_ids(Access::Read), vec!["yadgar:project:nix"]);
+}
+
+/// PX6 criterion 2: another user's name is not in u2's candidate set, so u2
+/// is told to create its own, naming the command.
+#[test]
+fn another_users_private_name_is_unregistered_for_the_caller() {
+    let denied = resolved(estate(), Access::Read, U2, "maxagahi/nix").expect_err("refused");
+    assert_eq!(denied.reason.token(), "PROJECT_UNREGISTERED_PERSONAL");
     assert!(
-        answer.is_ok(),
-        "counting mode must refuse nobody: {:?}",
-        answer.err()
+        denied.prose.contains("`yaadgaar project create`"),
+        "{}",
+        denied.prose
     );
-    assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_refusal_total",
-            ("reason", "PROJECT_UNREGISTERED_ORG")
-        ),
-        Some(1),
-        "the would-be refusal must be counted even though the call was served"
+    assert!(
+        denied.prose.starts_with("PROJECT_UNREGISTERED_PERSONAL:"),
+        "{}",
+        denied.prose
+    );
+    assert!(
+        denied.prose.contains("\"maxagahi/nix\""),
+        "{}",
+        denied.prose
     );
 }
 
-/// The same claim, enforced: now it is answered.
-///
-/// This is the OTHER half of the mode being a real control. Without it, counting
-/// mode could be implemented by never classifying anything at all.
+/// PX6 criterion 3: a claim into another user's old-style `local/<uuid>/`
+/// segment is the caller's own namespace problem, not a membership refusal.
 #[test]
-fn the_same_claim_is_refused_under_enforcement() {
-    let (answer, snapshotter) = checked(estate(), Mode::Enforcing, "yadgarhq/gateway");
-    let denied = answer.expect_err("enforcing mode refuses");
-    assert_eq!(denied.reason.token(), "PROJECT_UNREGISTERED_ORG");
+fn a_foreign_local_segment_is_unregistered_not_a_membership_refusal() {
+    let claim = format!("local/{U2_SEGMENT}/x");
     assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_refusal_total",
-            ("reason", "PROJECT_UNREGISTERED_ORG")
-        ),
-        Some(1),
-        "the flip changes what the caller is told and nothing about what is measured"
+        reason(resolved(estate(), Access::Write, MAX, &claim)),
+        "PROJECT_UNREGISTERED_PERSONAL"
+    );
+    // And u2 itself reaches its own row.
+    assert_eq!(
+        resolved(estate(), Access::Write, U2, &claim)
+            .expect("u2 owns it")
+            .id,
+        "yadgar:project:u2-x"
     );
 }
 
-/// A legitimate call moves the RESOLUTION counter and leaves the refusal counter
-/// untouched.
-///
-/// That pair is the stage-5 gate: refusals zero over the window, resolutions
-/// nonzero over the same window. Without the second series a gateway serving no
-/// traffic reads identically to one whose canonicalisation is perfect.
-///
-/// MUTATION THIS CATCHES: delete the resolution counter and this test reds on
-/// `None`.
+/// PX6 criterion 4: a name under a seeded root is the org refusal (ADR-0673).
 #[test]
-fn a_resolution_is_counted_by_whether_it_was_exact() {
-    let (answer, snapshotter) = checked(estate(), Mode::Counting, "yadgarhq/docs");
-    assert!(answer.is_ok());
-    let snapshot = snapshotter.snapshot().into_vec();
-    assert!(!snapshot.is_empty(), "the recorder saw no metric at all");
-    let series: BTreeSet<(String, String)> = snapshot
-        .iter()
-        .flat_map(|(key, _, _, _)| {
-            key.key()
-                .labels()
-                .map(|l| (key.key().name().to_string(), l.value().to_string()))
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    assert!(
-        series.contains(&(
-            "yadgar_gateway_project_resolution_total".to_string(),
-            "exact".to_string()
-        )),
-        "an exact resolution must be counted as exact: {series:?}"
-    );
-    assert!(
-        !series
-            .iter()
-            .any(|(name, _)| name == "yadgar_gateway_project_refusal_total"),
-        "a legitimate call must not touch the refusal counter: {series:?}"
-    );
-
-    let (answer, snapshotter) = checked(estate(), Mode::Counting, "yadgarhq/docs/plans");
-    assert!(answer.is_ok());
+fn a_name_under_a_seeded_root_is_unregistered_org() {
     assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_resolution_total",
-            ("outcome", "ancestor")
-        ),
-        Some(1),
-        "a soft landing is a resolution and is labelled as an ancestor one"
+        outcome_for(&estate(), "yadgarhq/never-registered", MAX),
+        Outcome::Refused(Refusal::under_anchor("yadgarhq"))
     );
 }
 
-/// Each of the four refusal classes moves its OWN label.
-///
-/// One deliberate probe per class is the first leg of the stage-4 gate, and a
-/// gate whose counter cannot move measures nothing.
+/// PX6 criterion 5: no row and no seeded root is PERSONAL, never UNRESOLVABLE.
 #[test]
-fn every_refusal_class_increments_its_own_reason() {
-    for (claimed, reason) in [
-        ("not a path", "PROJECT_INVALID"),
-        ("yadgarhq/gateway", "PROJECT_UNREGISTERED_ORG"),
-        ("local/max/git/beta", "PROJECT_UNREGISTERED_PERSONAL"),
-        ("acme/forecast", "PROJECT_UNRESOLVABLE"),
+fn a_name_under_no_row_is_unregistered_personal_never_unresolvable() {
+    for (claim, user) in [("torvalds/linux", U2), ("nobody/here", MAX), ("x/y/z", "")] {
+        let answer = resolved(estate(), Access::Write, user, claim);
+        assert_eq!(reason(answer), "PROJECT_UNREGISTERED_PERSONAL", "{claim}");
+    }
+}
+
+/// PX6 criterion 10: D52's soft landing under a registered own project, and
+/// the create refusal when no ancestor is registered for the caller.
+#[test]
+fn a_subpath_soft_lands_on_the_callers_ancestor_and_refuses_without_one() {
+    assert_eq!(
+        landed(&estate(), "torvalds/linux/drivers", MAX),
+        ("torvalds/linux".to_string(), false)
+    );
+    let stamp = resolved(estate(), Access::Write, MAX, "torvalds/linux/drivers").expect("lands");
+    assert_eq!(
+        (stamp.id.as_str(), stamp.exact),
+        ("yadgar:project:linux", false)
+    );
+    let denied =
+        resolved(estate(), Access::Write, U2, "torvalds/linux/drivers").expect_err("refused");
+    assert_eq!(denied.reason.token(), "PROJECT_UNREGISTERED_PERSONAL");
+    assert!(
+        denied.prose.contains("yaadgaar project create"),
+        "{}",
+        denied.prose
+    );
+}
+
+/// PX6 criterion 11: an archived own project refuses writes and serves reads.
+#[test]
+fn an_archived_own_project_refuses_writes_and_serves_reads() {
+    let mut notes = owned("local/notes", ProjectKind::Local, MAX, "notes");
+    notes.status = ProjectStatus::Archived as i32;
+    let registry = || Registry::loaded_from(vec![notes.clone()]);
+    assert_eq!(
+        reason(resolved(registry(), Access::Write, MAX, "local/notes")),
+        "PROJECT_ARCHIVED"
+    );
+    assert_eq!(
+        resolved(registry(), Access::Read, MAX, "local/notes")
+            .expect("a read answers")
+            .id,
+        "yadgar:project:notes"
+    );
+}
+
+/// The class is `kind`, never the `local/` prefix: a PRIVATE row named like a
+/// repository admits only its owner, and an ORG row under `local/` would admit
+/// by grants (fail-safe direction pinned by the owner check below).
+#[test]
+fn the_class_is_read_from_kind_and_not_from_the_name() {
+    // A PRIVATE row: an org-is-everyone reading would admit u2.
+    assert_eq!(
+        reason(resolved(estate(), Access::Read, U2, "maxagahi/nix")),
+        "PROJECT_UNREGISTERED_PERSONAL"
+    );
+    // A LOCAL row whose owner did not load matches nobody, its owner included.
+    let ownerless = Registry::loaded_from(vec![owned("local/x", ProjectKind::Local, "", "x")]);
+    assert_eq!(
+        reason(resolved(ownerless, Access::Read, MAX, "local/x")),
+        "PROJECT_UNREGISTERED_PERSONAL"
+    );
+}
+
+/// AMENDED criterion: an UNSPECIFIED row admits nobody — not its owner, not a
+/// granted team — and the gauge counts it when it carries an owner.
+#[test]
+fn an_unspecified_kind_admits_no_caller() {
+    let rows = vec![
+        owned("maxagahi/odd", ProjectKind::Unspecified, MAX, "odd"),
+        org("yadgarhq"),
+        wire("yadgarhq/odd", ProjectKind::Unspecified, "", "org-odd"),
+    ];
+    for (claim, user) in [
+        ("maxagahi/odd", MAX),
+        ("maxagahi/odd", U2),
+        ("yadgarhq/odd", MAX),
     ] {
-        // THE PERSONAL PROBE CLAIMS ITS OWN ACCOUNT'S SEGMENT: under ADR-0954 a
-        // claim into another account's segment is `PROJECT_NOT_MEMBER` whether
-        // or not it is registered, so `UNREGISTERED_PERSONAL` is reachable only
-        // by the account the segment names.
-        let user = crate::test_accounts::id("max");
-        let claimed = crate::test_accounts::path(claimed);
-        let (answer, snapshotter) =
-            checked_by(estate(), Mode::Counting, Access::Write, &user, &claimed);
-        assert!(answer.is_ok(), "counting mode refuses nobody");
-        assert_eq!(
-            counted(
-                snapshotter,
-                "yadgar_gateway_project_refusal_total",
-                ("reason", reason)
-            ),
-            Some(1),
-            "{claimed} must count under {reason}"
+        for knob in [OrgGrants::Counting, OrgGrants::Enforcing] {
+            let registry = Registry::loaded_from(rows.clone());
+            let (answer, _) = resolved_by(registry, knob, Access::Read, user, &["t"], claim);
+            assert_eq!(
+                reason(answer),
+                "PROJECT_NOT_MEMBER",
+                "{claim} {user} {knob:?}"
+            );
+        }
+    }
+    let loaded = Loaded::from_registered(rows);
+    assert_eq!(
+        loaded.private_rows_without_owner(),
+        1,
+        "the UNSPECIFIED row with an owner is counted; the ownerless one is not"
+    );
+}
+
+/// One name on an org row and on one of the caller's own rows: never picked.
+#[test]
+fn one_name_on_two_reachable_rows_is_ambiguous() {
+    let registry = Registry::loaded_from(vec![
+        org("acme/tool"),
+        owned("acme/tool", ProjectKind::Private, MAX, "mine"),
+    ]);
+    let denied = resolved(registry, Access::Read, MAX, "acme/tool").expect_err("refused");
+    assert_eq!(denied.reason.token(), "PROJECT_AMBIGUOUS");
+    assert!(
+        denied.prose.contains("tell the operator"),
+        "{}",
+        denied.prose
+    );
+    // Another user sees only the org row.
+    let registry = Registry::loaded_from(vec![
+        org("acme/tool"),
+        owned("acme/tool", ProjectKind::Private, MAX, "mine"),
+    ]);
+    assert_eq!(
+        resolved(registry, Access::Read, U2, "acme/tool")
+            .expect("org")
+            .id,
+        "yadgar:project:acme/tool"
+    );
+}
+
+/// Two users may own the same name; each resolves to its own id.
+#[test]
+fn two_users_owning_one_name_each_reach_their_own() {
+    let rows = vec![
+        owned("torvalds/linux", ProjectKind::Private, MAX, "max-linux"),
+        owned("torvalds/linux", ProjectKind::Private, U2, "u2-linux"),
+    ];
+    for (user, id) in [
+        (MAX, "yadgar:project:max-linux"),
+        (U2, "yadgar:project:u2-linux"),
+    ] {
+        let stamp = resolved(
+            Registry::loaded_from(rows.clone()),
+            Access::Write,
+            user,
+            "torvalds/linux",
         );
+        assert_eq!(stamp.expect("own").id, id);
     }
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0674: no registry, and the gauge that says so.
+// The read set (OQ1).
 // ---------------------------------------------------------------------------
 
-/// A gateway that has never loaded the registry SERVES, and says so in a reason
-/// of its own.
-///
-/// ADR-0674's window, and the counting half of it: with the registry absent
-/// nothing can be checked, and answering would take down every scoped call in
-/// the estate — which is the enforcement this release exists not to perform.
+/// PX6 criterion 8: Max's own parent and child are both in his read set; u2's
+/// child under the same name is not.
 #[test]
-fn with_no_registry_a_scoped_call_is_served_and_counted_under_its_own_reason() {
-    let (answer, snapshotter) = checked(Registry::never_loaded(), Mode::Counting, "yadgarhq/docs");
-    assert!(answer.is_ok(), "counting mode refuses nobody");
+fn a_read_on_an_own_parent_holds_own_children_and_never_another_users() {
+    let registry = Registry::loaded_from(vec![
+        owned("group/sub", ProjectKind::Private, MAX, "sub"),
+        owned("group/sub/repo", ProjectKind::Private, MAX, "repo"),
+        owned("group/sub/other", ProjectKind::Private, U2, "other"),
+    ]);
+    let stamp = resolved(registry, Access::Read, MAX, "group/sub").expect("own");
+    assert_eq!(
+        stamp.project_ids(Access::Read),
+        vec!["yadgar:project:sub", "yadgar:project:repo"]
+    );
+    assert_eq!(
+        stamp.reach[1],
+        (
+            "yadgar:project:repo".to_string(),
+            "group/sub/repo".to_string()
+        )
+    );
+}
+
+/// PX6 criterion 9: a write targets the resolved id only.
+#[test]
+fn a_write_carries_no_read_set() {
+    let registry = Registry::loaded_from(vec![org("yadgarhq/docs"), org("yadgarhq/docs/a")]);
+    let stamp = resolved(registry, Access::Write, MAX, "yadgarhq/docs").expect("org");
+    assert_eq!(stamp.id, "yadgar:project:yadgarhq/docs");
+    assert!(stamp.project_ids(Access::Write).is_empty());
+}
+
+/// The read set's rule, beside the grant rule: a descendant enters only when
+/// the predicate (could the caller read it directly?) admits it, archived
+/// descendants included, anchors and UNSPECIFIED rows never.
+#[test]
+fn the_read_set_takes_exactly_the_descendants_the_caller_could_read() {
+    let mut archived = org("yadgarhq/docs/old");
+    archived.status = ProjectStatus::Archived as i32;
+    let loaded = Loaded::from_registered(vec![
+        org("yadgarhq/docs"),
+        org("yadgarhq/docs/a"),
+        org("yadgarhq/docs/b"),
+        archived,
+        wire("yadgarhq/docs/odd", ProjectKind::Unspecified, MAX, "odd"),
+        org("yadgarhq/docs-sibling"),
+    ]);
+    let Outcome::Resolved { at, .. } = classify(&loaded, "yadgarhq/docs", MAX) else {
+        panic!("resolves");
+    };
+    let readable = |row: &Row| row.name != "yadgarhq/docs/b";
+    let ids: Vec<String> = member::read_set(&loaded, at, MAX, readable)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        ids,
+        vec![
+            "yadgar:project:yadgarhq/docs",
+            "yadgar:project:yadgarhq/docs/a",
+            "yadgar:project:yadgarhq/docs/old",
+        ]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The walk, over org rows.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_sibling_sharing_a_prefix_is_not_a_descendant() {
+    let registry = registered(&["yadgarhq", "yadgarhq/docs"]);
+    assert_eq!(
+        outcome(&registry, "yadgarhq/docs-old"),
+        Outcome::Refused(Refusal::under_anchor("yadgarhq"))
+    );
+}
+
+#[test]
+fn the_namespace_anchor_is_never_a_landing_site_even_when_named_exactly() {
+    assert_eq!(
+        outcome(&estate(), "yadgarhq"),
+        Outcome::Refused(Refusal::under_anchor("yadgarhq"))
+    );
+}
+
+#[test]
+fn a_row_at_the_reserved_segment_catches_nothing() {
+    let registry = registered(&["local"]);
+    assert_eq!(
+        outcome(&registry, "local/anything"),
+        Outcome::Refused(Refusal::unregistered("local/anything"))
+    );
+}
+
+#[test]
+fn the_walk_folds_ascii_case_in_both_directions() {
+    let registry = registered(&["yadgarhq", "YadgarHQ/Docs"]);
+    assert_eq!(
+        landed(&registry, "yadgarhq/docs/plans", ""),
+        ("YadgarHQ/Docs".to_string(), false),
+        "the answer is the row's spelling, never the caller's"
+    );
+}
+
+/// An alias resolves to its row and its row's id.
+#[test]
+fn an_alias_resolves_to_its_rows_id() {
+    let mut row = owned(
+        "m-agahi/agahi.online",
+        ProjectKind::Private,
+        MAX,
+        "scaleway",
+    );
+    row.aliases = vec!["maxagahi/scaleway".to_string()];
+    let stamp = resolved(
+        Registry::loaded_from(vec![row]),
+        Access::Write,
+        MAX,
+        "maxagahi/scaleway",
+    )
+    .expect("the alias resolves");
+    assert_eq!(stamp.id, "yadgar:project:scaleway");
+    assert_eq!(stamp.name, "m-agahi/agahi.online");
+    assert!(
+        stamp.exact,
+        "a hit at the claim itself is exact, alias or not"
+    );
+}
+
+/// The grammar comes first, and its refusal never echoes the value.
+#[test]
+fn a_value_that_is_not_a_project_path_is_refused_before_resolution() {
+    let estate = estate();
+    for claimed in [
+        "",
+        "/yadgarhq/docs",
+        "yadgarhq/docs/",
+        "yadgarhq//docs",
+        "yadgarhq/../docs",
+        "yadgarhq/.",
+        "debugging opsecrets nixos-quinyx",
+        "yadgarhq/docs plans",
+        "local/max/../alpha",
+        "yadgar:project:0192f0a0-0000-7000-8000-000000000001",
+    ] {
+        assert_eq!(
+            outcome(&estate, claimed),
+            Outcome::Refused(Refusal::bare(Reason::Invalid)),
+            "expected a grammar refusal"
+        );
+    }
+    let at_limit = format!("yadgarhq/{}", "a".repeat(255 - 9));
+    let over = format!("yadgarhq/{}", "a".repeat(255 - 8));
+    assert!(is_well_formed(&at_limit));
+    assert!(!is_well_formed(&over));
+    let denied = resolved(estate, Access::Read, MAX, "local/sentinel/../x").expect_err("refused");
+    assert!(!denied.prose.contains("sentinel"), "{}", denied.prose);
+}
+
+// ---------------------------------------------------------------------------
+// The counters.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn every_refusal_is_answered_and_counted_under_its_reason() {
+    for (claim, token) in [
+        ("yadgarhq/gateway", "PROJECT_UNREGISTERED_ORG"),
+        ("nobody/here", "PROJECT_UNREGISTERED_PERSONAL"),
+        ("bad path", "PROJECT_INVALID"),
+    ] {
+        let (answer, snapshotter) = resolved_by(
+            estate(),
+            OrgGrants::Counting,
+            Access::Write,
+            MAX,
+            &[],
+            claim,
+        );
+        assert_eq!(reason(answer), token, "{claim}");
+        assert_eq!(
+            counted(
+                snapshotter,
+                "yadgar_gateway_project_refusal_total",
+                ("reason", token)
+            ),
+            Some(1),
+            "{claim}"
+        );
+    }
+}
+
+#[test]
+fn a_resolution_is_counted_by_whether_it_was_exact() {
+    for (claim, label) in [("maxagahi/nix", "exact"), ("maxagahi/nix/sub", "ancestor")] {
+        let (answer, snapshotter) =
+            resolved_by(estate(), OrgGrants::Counting, Access::Read, MAX, &[], claim);
+        assert!(answer.is_ok(), "{claim}");
+        assert_eq!(
+            counted(
+                snapshotter,
+                "yadgar_gateway_project_resolution_total",
+                ("outcome", label)
+            ),
+            Some(1),
+            "{claim}"
+        );
+    }
+}
+
+#[test]
+fn with_no_registry_every_scoped_call_is_an_availability_refusal() {
+    let (answer, snapshotter) = resolved_by(
+        Registry::never_loaded(),
+        OrgGrants::Counting,
+        Access::Read,
+        MAX,
+        &[],
+        "maxagahi/nix",
+    );
+    assert_eq!(reason(answer), "PROJECT_REGISTRY_UNAVAILABLE");
     assert_eq!(
         counted(
             snapshotter,
             "yadgar_gateway_project_refusal_total",
             ("reason", "PROJECT_REGISTRY_UNAVAILABLE")
         ),
-        Some(1),
-        "the unloaded registry counts under a reason distinct from every refusal (ADR-0674)"
+        Some(1)
     );
 }
 
-/// Under enforcement the same state is an AVAILABILITY answer, and its reason is
-/// distinct from all four refusals.
-///
-/// An operator must be able to tell "your project is unregistered" from "this
-/// gateway has no registry yet"; sharing a token would send somebody to register
-/// a project that is registered already.
+/// The id-to-name rendering: the row's name, or the id when unknown.
 #[test]
-fn the_unloaded_registry_reason_is_distinct_from_every_refusal_reason() {
-    let (answer, _) = checked(Registry::never_loaded(), Mode::Enforcing, "yadgarhq/docs");
-    let denied = answer.expect_err("enforcing mode answers");
-    assert_eq!(denied.reason.token(), "PROJECT_REGISTRY_UNAVAILABLE");
-    let refusals: BTreeSet<&str> = [
-        Reason::Invalid,
-        Reason::UnregisteredOrg,
-        Reason::UnregisteredPersonal,
-        Reason::Unresolvable,
-        Reason::Archived,
-    ]
-    .iter()
-    .map(|r| r.token())
-    .collect();
-    assert!(
-        !refusals.contains(denied.reason.token()),
-        "the availability reason must not be one of the refusal reasons"
+fn an_id_is_shown_as_its_name_and_an_unknown_id_as_itself() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    rt.block_on(async {
+        let validator = Validator::new(estate(), dead_channel());
+        assert_eq!(validator.name_of("yadgar:project:nix"), "maxagahi/nix");
+        assert_eq!(
+            validator.name_of("yadgar:project:gone"),
+            "yadgar:project:gone"
+        );
+    });
+}
+
+/// `list_projects` rows have exactly five fields, and Max sees his own kinds.
+#[test]
+fn the_listing_shows_name_id_status_kind_access_and_the_owned_kinds() {
+    let loaded = Loaded::from_registered(vec![
+        owned("maxagahi/nix", ProjectKind::Private, MAX, "nix"),
+        owned("local/notes", ProjectKind::Local, MAX, "notes"),
+        owned("local/theirs", ProjectKind::Local, U2, "theirs"),
+    ]);
+    let listed = loaded.listing(MAX, &[]);
+    let rows: Vec<serde_json::Value> = listed
+        .iter()
+        .map(|l| serde_json::to_value(l).expect("serialises"))
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            serde_json::json!({"name": "local/notes", "id": "yadgar:project:notes", "status": "active", "kind": "local", "access": "owner"}),
+            serde_json::json!({"name": "maxagahi/nix", "id": "yadgar:project:nix", "status": "active", "kind": "private", "access": "owner"}),
+        ]
     );
 }
 
@@ -583,7 +698,7 @@ fn the_never_loaded_gauge_is_published_before_the_first_load_attempt() {
     );
 }
 
-/// A loaded set answers the walk, and the len is what the boot line reports.
+/// A loaded set drops the bare reserved segment and folds case.
 #[test]
 fn a_loaded_set_drops_the_bare_reserved_segment_it_should_never_have_been_sent() {
     let loaded = Loaded::from_paths(
@@ -593,40 +708,15 @@ fn a_loaded_set_drops_the_bare_reserved_segment_it_should_never_have_been_sent()
     );
     assert_eq!(loaded.len(), 2, "both spellings of the reserved root go");
     assert!(!loaded.is_empty());
-    assert_eq!(
-        loaded.registered_as("YADGARHQ").map(|m| m.path).as_deref(),
-        Some("yadgarhq"),
-        "the walk answers the spelling the tier registered, folding the candidate's case"
-    );
-    assert!(loaded.registered_as("local").is_none());
+    let at = loaded.at("YADGARHQ", "");
+    assert_eq!(at.len(), 1);
+    assert_eq!(loaded.row(at[0]).name, "yadgarhq");
+    assert!(loaded.at("local", "").is_empty());
 }
 
 // ---------------------------------------------------------------------------
 // The knobs. ADR-0569: one source, no compiled-in default.
 // ---------------------------------------------------------------------------
-
-#[test]
-fn the_mode_has_no_compiled_in_default() {
-    assert!(matches!(
-        Mode::from_lookup(|_| None),
-        Err(ModeError::Absent)
-    ));
-    assert_eq!(
-        Mode::from_lookup(|_| Some("counting".to_string())).expect("counting parses"),
-        Mode::Counting
-    );
-    assert_eq!(
-        Mode::from_lookup(|_| Some(" enforcing ".to_string())).expect("enforcing parses"),
-        Mode::Enforcing
-    );
-    // A MISSPELLING IS REFUSED RATHER THAN READ AS THE SAFER VALUE: a deployment
-    // that meant to enforce and typed `enforce` would otherwise enforce nothing,
-    // silently, for ever.
-    assert!(matches!(
-        Mode::from_lookup(|_| Some("enforce".to_string())),
-        Err(ModeError::Unknown(v)) if v == "enforce"
-    ));
-}
 
 #[test]
 fn the_load_cadence_has_no_compiled_in_default() {
@@ -690,93 +780,6 @@ fn the_org_remediation_is_composed_from_data_and_degrades_without_it() {
     );
 }
 
-/// yaadgaar 212: the personal-unregistered remediation names the canonical
-/// lowercase `local/<your-user-uuid>/` path.
-#[test]
-fn the_personal_remediation_names_the_canonical_local_path() {
-    let said = remediate::sentence(
-        Reason::UnregisteredPersonal,
-        None,
-        None,
-        OrgGrants::Counting,
-    );
-    assert!(
-        said.contains("lowercase as local/<your-user-uuid>/..."),
-        "{said}"
-    );
-}
-
-/// ADR-1767 ruling Q1: the remediation names the two registration routes that
-/// exist, the `create_project` tool and `yaadgaar project create`, and no
-/// longer sends the caller to commit a `.yadgar/project-id` marker or to a
-/// "project-create tool" that never existed under that name.
-#[test]
-fn the_personal_remediation_names_create_project_and_the_cli() {
-    let said = remediate::sentence(
-        Reason::UnregisteredPersonal,
-        None,
-        None,
-        OrgGrants::Counting,
-    );
-    assert!(said.contains("create_project"), "{said}");
-    assert!(said.contains("yaadgaar project create"), "{said}");
-    assert!(said.contains("ADR-1767"), "{said}");
-    assert!(
-        said.contains("ADR-0605") && said.contains("ADR-0954"),
-        "{said}"
-    );
-    assert!(!said.contains(".yadgar/project-id"), "{said}");
-    assert!(!said.contains("project-create tool"), "{said}");
-}
-
-/// THE GRAMMAR REFUSAL NEVER REPEATS THE VALUE.
-///
-/// `project-db`'s `validate` applies the same rule, on the ground that a refusal
-/// interpolating an unbounded caller string lets the caller decide how large this
-/// service's log lines are — and a value that failed the grammar may hold
-/// anything at all.
-#[test]
-fn the_grammar_refusal_does_not_echo_the_callers_value() {
-    let claimed = "sentinel value/that must not be echoed";
-    let (answer, _) = checked(estate(), Mode::Enforcing, claimed);
-    let denied = answer.expect_err("a malformed path is refused under enforcement");
-    assert_eq!(denied.reason.token(), "PROJECT_INVALID");
-    assert!(
-        !denied.prose.contains("sentinel"),
-        "the prose must not repeat the claim: {}",
-        denied.prose
-    );
-    assert!(
-        !denied.to_string().contains("sentinel"),
-        "nor may the Display form, which is what reaches the log: {denied}"
-    );
-}
-
-/// **A DEAD FALLBACK MUST NOT TURN A 400 INTO A 500.**
-///
-/// The classification came from the loaded set, not from the call, so a refusal
-/// stands whether or not `project` answers. Answering with an availability
-/// failure instead would hide a correctness one, and the caller would retry for
-/// ever against a condition retrying cannot fix.
-///
-/// The channel here points at a closed port, so the dial really fails rather
-/// than being stubbed.
-#[test]
-fn a_refusal_stands_when_the_fallback_rpc_cannot_be_reached() {
-    let (answer, _) = checked(estate(), Mode::Enforcing, "yadgarhq/gateway");
-    let denied = answer.expect_err("the refusal stands");
-    assert_eq!(
-        denied.reason.token(),
-        "PROJECT_UNREGISTERED_ORG",
-        "the reason is the one the loaded set decided, not an availability failure"
-    );
-    assert!(
-        denied.prose.contains("could not be reached"),
-        "the prose degrades and says so: {}",
-        denied.prose
-    );
-}
-
 // ---------------------------------------------------------------------------
 // The same prose, composed OVER THE WIRE.
 //
@@ -807,6 +810,8 @@ struct StubProject {
 
 #[tonic::async_trait]
 impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for StubProject {
+    owned_verbs_unimplemented!();
+
     async fn resolve_project(
         &self,
         req: tonic::Request<crate::pb::yadgar::project::v1::ProjectServiceResolveProjectRequest>,
@@ -848,8 +853,7 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
         ))
     }
 
-    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
-    // and asserted in `http::tests::create_project`; never reached from here.
+    // Retired by ADR-1784 (UNIMPLEMENTED upstream); never reached from here.
     async fn register_private_project(
         &self,
         _: tonic::Request<
@@ -918,6 +922,8 @@ struct ListingProject {
 
 #[tonic::async_trait]
 impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for ListingProject {
+    owned_verbs_unimplemented!();
+
     async fn resolve_project(
         &self,
         _: tonic::Request<crate::pb::yadgar::project::v1::ProjectServiceResolveProjectRequest>,
@@ -963,8 +969,7 @@ impl crate::pb::yadgar::project::v1::project_service_server::ProjectService for 
         ))
     }
 
-    // proto v1.31.0's gateway-only verb (ADR-1767), served by `create_project`
-    // and asserted in `http::tests::create_project`; never reached from here.
+    // Retired by ADR-1784 (UNIMPLEMENTED upstream); never reached from here.
     async fn register_private_project(
         &self,
         _: tonic::Request<
@@ -1055,6 +1060,7 @@ fn answered(
         via_alias: false,
         status: crate::pb::yadgar::project::v1::ProjectStatus::Active as i32,
         source_repo: source_repo.to_string(),
+        id: String::new(),
     }
 }
 
@@ -1172,11 +1178,11 @@ async fn an_empty_served_resolved_path_falls_back_to_the_walked_anchor() {
 async fn an_enforced_refusal_dials_resolve_project_carrying_the_request_id() {
     let (project, request_ids) =
         stub_project_recording(answered("yadgarhq", "yadgarhq/estate")).await;
-    let answer = Validator::new(estate(), Mode::Enforcing, project)
+    let answer = Validator::new(estate(), project)
         .check(
             "yadgarhq/gateway",
             Access::Write,
-            "a-user",
+            MAX,
             &[],
             "the-id-on-this-call",
         )
@@ -1201,298 +1207,33 @@ async fn an_enforced_refusal_dials_resolve_project_carrying_the_request_id() {
 // archived write the way it reads any other would-be refusal. That is a
 // judgement recorded in the PR, not a ruling ADR-0941 makes: its consequences
 // say "confirm with Max".
-// ---------------------------------------------------------------------------
 
-/// One registered row as `ListProjects` answers it.
-fn row(path: &str, status: ProjectStatus, aliases: &[&str]) -> RegisteredPath {
-    RegisteredPath {
-        path: path.to_string(),
-        status: status as i32,
-        aliases: aliases.iter().map(|a| (*a).to_string()).collect(),
-        owner_user_id: String::new(),
-        grants: Vec::new(),
-    }
+/// PX6 criterion 4 over the wire: the org refusal names the repository the
+/// anchor row declares (`yadgarhq/argocd`).
+#[tokio::test]
+async fn the_org_refusal_names_the_declaring_repository() {
+    let project = stub_project(answered("yadgarhq", "yadgarhq/argocd")).await;
+    let denied = Validator::new(estate(), project)
+        .resolve("yadgarhq/never-registered", Access::Read, MAX, &[], "r")
+        .await
+        .expect_err("refused");
+    assert_eq!(denied.reason.token(), "PROJECT_UNREGISTERED_ORG");
+    assert!(denied.prose.contains("yadgarhq/argocd"), "{}", denied.prose);
 }
 
-/// The estate with one archived repository, one archived parent whose child is
-/// live, and one archived row that was renamed (its old spelling is an alias).
-fn archive_estate() -> Registry {
-    Registry::loaded_from(vec![
-        row("yadgarhq", ProjectStatus::Active, &[]),
-        row("yadgarhq/docs", ProjectStatus::Active, &[]),
-        row("yadgarhq/old", ProjectStatus::Archived, &["yadgarhq/older"]),
-        row("yadgarhq/mono", ProjectStatus::Archived, &[]),
-        row("yadgarhq/mono/live", ProjectStatus::Active, &[]),
-    ])
-}
-
-/// COUNTING: an archived write is served, and counted under its own reason.
-///
-/// It moves `PROJECT_ARCHIVED` and NOT the resolution counter: every path
-/// through `check` increments exactly one series, so a write the gate would
-/// refuse must not also read as a healthy resolution.
-#[test]
-fn an_archived_write_is_counted_and_served_under_counting() {
-    let (answer, snapshotter) = checked_as(
-        archive_estate(),
-        Mode::Counting,
-        Access::Write,
-        "yadgarhq/old",
-    );
-    assert!(
-        answer.is_ok(),
-        "counting refuses nobody: {:?}",
-        answer.err()
-    );
-    let snapshot = snapshotter.snapshot().into_vec();
-    let names: BTreeSet<String> = snapshot
-        .iter()
-        .map(|(k, _, _, _)| k.key().name().to_string())
-        .collect();
-    assert!(
-        !names.contains("yadgar_gateway_project_resolution_total"),
-        "an archived write is a would-be refusal, not a resolution: {names:?}"
-    );
-    let (_, snapshotter) = checked_as(
-        archive_estate(),
-        Mode::Counting,
-        Access::Write,
-        "yadgarhq/old",
-    );
-    assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_refusal_total",
-            ("reason", "PROJECT_ARCHIVED")
-        ),
-        Some(1)
-    );
-}
-
-/// ENFORCING: the same write is refused, with the archived reason.
-#[test]
-fn an_archived_write_is_refused_under_enforcement() {
-    let (answer, snapshotter) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Write,
-        "yadgarhq/old",
-    );
-    let denied = answer.expect_err("an archived project refuses writes (ADR-0941)");
-    assert_eq!(denied.reason.token(), "PROJECT_ARCHIVED");
-    assert!(
-        denied.prose.contains("archived"),
-        "the prose names the state: {}",
-        denied.prose
-    );
-    assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_refusal_total",
-            ("reason", "PROJECT_ARCHIVED")
-        ),
-        Some(1)
-    );
-}
-
-/// A READ of an archived project answers, in either mode, as a resolution.
-///
-/// ADR-0941: archive must not lose history (ADR-0934's archive-not-delete).
-#[test]
-fn an_archived_read_is_served_and_counted_as_a_resolution() {
-    for mode in [Mode::Counting, Mode::Enforcing] {
-        let (answer, snapshotter) =
-            checked_as(archive_estate(), mode, Access::Read, "yadgarhq/old");
-        assert!(
-            answer.is_ok(),
-            "{mode:?}: a read still answers: {:?}",
-            answer.err()
-        );
-        assert_eq!(
-            counted(
-                snapshotter,
-                "yadgar_gateway_project_resolution_total",
-                ("outcome", "exact")
-            ),
-            Some(1),
-            "{mode:?}: an archived read is an ordinary resolution"
-        );
-    }
-}
-
-/// An ACTIVE project's write is untouched by any of this.
-#[test]
-fn an_active_write_is_unaffected_under_enforcement() {
-    let (answer, snapshotter) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Write,
-        "yadgarhq/docs",
-    );
-    assert!(answer.is_ok(), "{:?}", answer.err());
-    assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_resolution_total",
-            ("outcome", "exact")
-        ),
-        Some(1)
-    );
-}
-
-/// An ALIAS carries the status of the row it names.
-///
-/// The load used to flatten each row into bare strings, so the link from an
-/// alias to its row's status was lost. A rename is an alias and never a rewrite
-/// (D53), so the old spelling of an archived project is that same archived
-/// project, and its write is refused the same way.
-#[test]
-fn an_alias_of_an_archived_row_refuses_writes_the_same_way() {
-    let (answer, _) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Write,
-        "yadgarhq/older",
-    );
-    assert_eq!(
-        answer
-            .expect_err("the alias names the archived row")
-            .reason
-            .token(),
-        "PROJECT_ARCHIVED"
-    );
-    let (answer, _) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Read,
-        "YadgarHQ/Older",
-    );
-    assert!(
-        answer.is_ok(),
-        "a read through the alias answers: {:?}",
-        answer.err()
-    );
-}
-
-/// THE ANCESTOR CASE. A claim BENEATH an archived project lands on it (D52's
-/// soft landing walks rows without consulting status), and the resolved project
-/// is archived — so the write is refused.
-///
-/// ADR-0941 refuses a write "whose RESOLVED project is ARCHIVED", and the
-/// `PROJECT_STATUS_ARCHIVED` comment in `project.proto` says the same of a
-/// caller that "resolves a candidate for a WRITE and gets this status". Neither
-/// names the subpath case, so this is the reading both imply.
-///
-/// MUTATION THIS CATCHES: filter archived rows out of the loaded set. The walk
-/// then skips `yadgarhq/mono`, lands on the anchor `yadgarhq`, and the reason
-/// becomes `PROJECT_UNREGISTERED_ORG` — a remediation telling the caller to
-/// register a project that is registered already.
-#[test]
-fn a_write_beneath_an_archived_ancestor_is_refused_and_a_read_lands_on_it() {
-    let (answer, _) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Write,
-        "yadgarhq/mono/other",
-    );
-    assert_eq!(
-        answer
-            .expect_err("the resolved project is archived")
-            .reason
-            .token(),
-        "PROJECT_ARCHIVED"
-    );
-    assert_eq!(
-        outcome(&archive_estate(), "yadgarhq/mono/other"),
-        Outcome::Resolved {
-            path: "yadgarhq/mono".to_string(),
-            exact: false,
-            archived: true,
-            owner: String::new(),
-            private: false,
-        }
-    );
-    let (answer, snapshotter) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Read,
-        "yadgarhq/mono/other",
-    );
-    assert!(answer.is_ok(), "{:?}", answer.err());
-    assert_eq!(
-        counted(
-            snapshotter,
-            "yadgar_gateway_project_resolution_total",
-            ("outcome", "ancestor")
-        ),
-        Some(1)
-    );
-}
-
-/// The DEEPEST match still wins: a live child of an archived parent takes
-/// writes, and so does a claim beneath that live child.
-#[test]
-fn a_live_project_beneath_an_archived_parent_takes_writes() {
-    for claimed in ["yadgarhq/mono/live", "yadgarhq/mono/live/deep"] {
-        let (answer, _) = checked_as(archive_estate(), Mode::Enforcing, Access::Write, claimed);
-        assert!(answer.is_ok(), "{claimed}: {:?}", answer.err());
-    }
-}
-
-/// An archived ANCHOR is still an anchor: the namespace rule (ADR-0673) is
-/// decided before status, so the caller is told the repository is
-/// unregistered, not that the namespace is archived.
-#[test]
-fn an_archived_namespace_anchor_stays_an_unregistered_org_refusal() {
-    let registry = Registry::loaded_from(vec![row("acme", ProjectStatus::Archived, &[])]);
-    let (answer, _) = checked_as(registry, Mode::Enforcing, Access::Write, "acme/forecast");
-    assert_eq!(
-        answer
-            .expect_err("refused through the anchor")
-            .reason
-            .token(),
-        "PROJECT_UNREGISTERED_ORG"
-    );
-}
-
-/// ONLY `PROJECT_STATUS_ARCHIVED` refuses. `UNSPECIFIED` — what a tier that
-/// predates the field sends for every row — and any value this build does not
-/// know are served: reading either as archived would refuse every write in the
-/// estate the day enforcement is switched on.
-#[test]
-fn an_unspecified_or_unknown_status_is_not_archived() {
-    let mut unknown = row("yadgarhq/future", ProjectStatus::Active, &[]);
-    unknown.status = 99;
-    let registry = Registry::loaded_from(vec![
-        row("yadgarhq/legacy", ProjectStatus::Unspecified, &[]),
-        unknown,
-    ]);
-    for claimed in ["yadgarhq/legacy", "yadgarhq/future"] {
-        let (answer, _) = checked_as(registry.clone(), Mode::Enforcing, Access::Write, claimed);
-        assert!(answer.is_ok(), "{claimed}: {:?}", answer.err());
-    }
-}
-
-/// The archived prose never repeats the caller's claim, like every other class.
-#[test]
-fn the_archived_refusal_does_not_echo_the_callers_value() {
-    let (answer, _) = checked_as(
-        archive_estate(),
-        Mode::Enforcing,
-        Access::Write,
-        "yadgarhq/old/sentinel",
-    );
-    let denied = answer.expect_err("refused");
-    assert!(!denied.prose.contains("sentinel"), "{}", denied.prose);
-    assert!(!denied.to_string().contains("sentinel"), "{denied}");
+/// The personal refusal is composed from the claim alone: it dials nothing.
+#[tokio::test]
+async fn the_personal_refusal_dials_nothing() {
+    let (project, request_ids) = stub_project_recording(answered("x", "y")).await;
+    let answer = Validator::new(estate(), project)
+        .resolve("torvalds/linux", Access::Read, U2, &[], "r")
+        .await;
+    assert_eq!(reason(answer), "PROJECT_UNREGISTERED_PERSONAL");
+    assert!(request_ids.lock().unwrap().is_empty());
 }
 
 /// ADR-1019 on the `project` path: each call STATES its deadline.
 mod deadline;
-
-/// Membership (`plans/project-membership.md` car P3): who may reach a resolved
-/// project, and the gauge that says whether a load carried its owners.
-mod member;
 
 /// Team grants on org rows (`plans/team-access.md` stage 8): reds 1-17 that
 /// `check` alone decides.
@@ -1504,3 +1245,15 @@ mod retry;
 
 /// A failed poll's log line names the id the poll sent (yaadgaar 275).
 mod poll_failure;
+
+/// A load that started earlier never replaces one that started later.
+mod install_order;
+
+/// One ORG wire row with a status and aliases, for the poll tests.
+fn row(path: &str, status: ProjectStatus, aliases: &[&str]) -> RegisteredPath {
+    RegisteredPath {
+        aliases: aliases.iter().map(|a| (*a).to_string()).collect(),
+        status: status as i32,
+        ..org(path)
+    }
+}

@@ -9,7 +9,7 @@
 ///
 /// **A REASON-TOKEN REFUSAL IS PASSED THROUGH AS THE MODULE WROTE IT**
 /// (ADR-1042): a FAILED_PRECONDITION or INVALID_ARGUMENT whose message starts
-/// with one of the proto's five [`REASON_TOKENS`] and a colon
+/// with one of the [`REASON_TOKENS`] and a colon
 /// (`VERSION_MISMATCH: ...`) is the bare message, byte for byte, so a program can branch on the prefix before the
 /// first colon. tonic's own rendering, `code: '...', message: "..."`, puts the
 /// code first and Debug-escapes the message, so no token could be read off
@@ -48,16 +48,19 @@ pub(crate) const TRANSPORT_FAILED: &str =
 /// The reason tokens a refusal may start with.
 ///
 /// **THIS LIST MUST MATCH the REASON TOKENS list on `EditTaskRequest.patch` in
-/// `proto/yadgar/taskapi/v1/taskapi.proto`.** The proto says a refusal not
+/// `proto/yadgar/taskapi/v1/taskapi.proto` and the cross-module reason list in
+/// `proto/yadgar/common/v1/common.proto`.** The proto says a refusal not
 /// listed there carries no token, so a token-shaped prefix that is not on this
 /// list is prose and keeps tonic's rendering. When a proto bump adds a token,
 /// extend this list in the same change.
-const REASON_TOKENS: [&str; 5] = [
+const REASON_TOKENS: [&str; 6] = [
     "VERSION_MISMATCH",
     "PATCH_COUNT_MISMATCH",
     "PATCH_RESULT_TOO_LARGE",
     "BODY_SHA256_MISMATCH",
     "PATCH_NEW_SHA256_MISMATCH",
+    // The cross-module reason list (proto v2.0.0 `common.proto`, ADR-1786).
+    "PROJECT_NAMESPACE_RESERVED",
 ];
 
 /// Whether `message` starts with one of [`REASON_TOKENS`] and a colon.

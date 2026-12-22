@@ -238,3 +238,17 @@ KEDA takes a `maxReplicaCount` below its `minReplicaCount` without a word. Equal
       (toJson .Values.autoscaling.maxReplicas) (toJson .Values.autoscaling.minReplicas)) }}
 {{- end }}
 {{- end }}
+{{- /*
+`projectValidation.mode` IS REMOVED (plans/projects-refactor-2026-12-22.md, OQ2):
+name resolution is always enforced, and the binary no longer reads
+YADGAR_PROJECT_VALIDATION_MODE. `values.yaml` keeps the key with no value so the
+closed schema still names it; any value a values file sets fails the render here,
+naming the plan, rather than being dropped without a word.
+*/}}
+{{- if not (kindIs "invalid" .Values.projectValidation.mode) }}
+{{- fail (printf (join "" (list
+      "gateway: `projectValidation.mode` is set (%s), and it is removed: name resolution is "
+      "always enforced (plans/projects-refactor-2026-12-22.md, OQ2). Delete the key from your "
+      "values. `projectValidation.orgGrants` and `projectValidation.registryPollSeconds` stay."))
+      (toJson .Values.projectValidation.mode)) }}
+{{- end }}

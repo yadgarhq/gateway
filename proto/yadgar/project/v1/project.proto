@@ -1,6 +1,9 @@
-// The project registry (D52). A project id is a hierarchical path with meaning
-// (D53), so this module is what says which paths are real and what an
-// unregistered path resolves to.
+// The project registry (D52). A project's id is its URN
+// `yadgar:project:<uuid>`, and every other module stores that id, never the
+// project's name (ADR-1781). A name is a hierarchical path with meaning (D53)
+// and a per-caller label, so this module is what says which names are real,
+// which id each resolves to for a caller, and what an unregistered name
+// resolves to.
 syntax = "proto3";
 
 package yadgar.project.v1;
@@ -28,14 +31,35 @@ enum ProjectStatus {
   PROJECT_STATUS_ARCHIVED = 2;
 }
 
+// The class of a project row (ADR-1781, ADR-1784). COMPUTED BY `project-db` ON
+// EVERY READ AND NEVER STORED: the class is two facts the row already holds,
+// its owner and its name, and a stored copy would be a third that can drift
+// from them (ADR-0569).
+//
+// - ORG: no owner. Written only by the seeder through `SyncProjects`.
+// - PRIVATE: an owner, and a name that does not start `local/` (a git
+//   repository's `<owner>/<repo>`, or `group/sub/repo`).
+// - LOCAL: an owner, and a name `local/<folder>` (a non-git folder).
+//
+// UNSPECIFIED is what a store or relay that predates this enum sends. A
+// reader that gets UNSPECIFIED admits no caller to the row (no owner, no grant).
+enum ProjectKind {
+  PROJECT_KIND_UNSPECIFIED = 0;
+  PROJECT_KIND_ORG = 1;
+  PROJECT_KIND_PRIVATE = 2;
+  PROJECT_KIND_LOCAL = 3;
+}
+
 // WHAT A PROJECT DOES NOT DECLARE, AND WHY THAT IS A DECISION RATHER THAN AN
 // OMISSION (ledger 644). There is no visibility ladder on this message, and its
 // owner arrives through `Meta`, not as a field of its own.
 //
-// `project-db/src/path.rs` describes two classes sharing one namespace and told
-// apart by the FIRST SEGMENT alone: an organisation project `<org>/<repo>`
-// "visible to everyone", and a private one beneath the reserved `local` segment
-// "visible only to the account that owns it". A private row HAS an owner: the
+// The class of a row is `ProjectKind`, computed from the row's owner and its
+// name (ADR-1781), NOT from the first segment or a `local` prefix: an
+// organisation project (no owner) is visible to the callers it grants, and an
+// owned one (PRIVATE or LOCAL) is visible only to the account that owns it.
+// Before ADR-1781, `project-db/src/path.rs` told the two classes apart by the
+// FIRST SEGMENT alone. An owned row HAS an owner: the
 // store carries it as `owner_user_id` (project-db migration 6), and
 // `Meta.owner_user_id` is where this contract reports it. The gateway's
 // membership check (ADR-0947, `plans/project-membership.md`) will enforce it
@@ -68,9 +92,11 @@ enum ProjectStatus {
 message Project {
   yadgar.common.v1.Meta meta = 1;
 
-  // The canonical hierarchical path: "quinyx/forecast", or
-  // "quinyx/qwfm/forecast" for a service inside a monorepo (D53). This is the
-  // value that lands in every other entity's Meta.project_id.
+  // The canonical hierarchical name: "quinyx/forecast", or
+  // "quinyx/qwfm/forecast" for a service inside a monorepo (D53). A label,
+  // unique among org rows and per owner among owned rows (ADR-1781). It does
+  // NOT land in any other entity's `Meta.project_id`: that value is this row's
+  // `meta.id`, the project URN.
   string path = 16;
 
   string display_name = 17;
@@ -88,9 +114,12 @@ message Project {
   // §4). Written only by `SyncProjects` from the GitOps declaration, and
   // relayed by `project` into `RegisteredPath.grants`. NOT INHERITED: a grant
   // on an ancestor is not repeated here, and a reader computes inheritance from
-  // the whole loaded set. EMPTY ON EVERY PRIVATE (`local/...`) ROW, which no
-  // grant can name. A `project-db` that predates grants leaves it empty.
+  // the whole loaded set. EMPTY ON EVERY OWNED (PRIVATE or LOCAL) ROW, which
+  // no grant can name. A `project-db` that predates grants leaves it empty.
   repeated DeclaredGrant grants = 21;
+
+  // Computed by `project-db` on every read; see `ProjectKind`.
+  ProjectKind kind = 22;
 }
 
 message RegisterProjectRequest {
@@ -109,12 +138,13 @@ message RegisterProjectRequest {
   // The repository whose PR flow governs an ORG namespace — NOT `path`,
   // which is a namespace and may name no repository of its own.
   //
-  // REQUIRED for an organisation registration (`<org>/...`) and MUST be
-  // absent for a personal one (`local/...`). `project-db`'s
-  // `ck_project_class` CHECK enforces exactly that at the engine — exactly
-  // one of `source_repo` / `owner_user_id` is non-null — so an org row sent
-  // without this field, or a personal row sent with it, is refused by the
-  // database rather than only by a service-layer guard.
+  // MUST be empty: RegisterProject registers owned rows only; an org row's
+  // repository arrives as DeclaredProject.source_repo through SyncProjects.
+  // `project-db`'s `ck_project_class` CHECK enforces the class split at the
+  // engine — exactly one of `source_repo` / `owner_user_id` is non-null — so
+  // an owned row sent with this field is refused by the database rather than
+  // only by a service-layer guard. The two paragraphs below describe the org
+  // registration this rpc served before ADR-0936 and ADR-1784.
   //
   // THE SINGLE-SEGMENT ORG ROOT sends the seed repository that governs the
   // whole namespace. A root's path (e.g. `yadgarhq`) IS the namespace, not a
@@ -126,9 +156,25 @@ message RegisterProjectRequest {
   // lowercased. Referenced rather than restated here, to keep one
   // definition.
   string source_repo = 5;
+
+  // PRIVATE or LOCAL (ADR-1784). The owner is `scope.user_id`. ORG is refused:
+  // org rows come only from `SyncProjects`. UNSPECIFIED is INVALID_ARGUMENT. A LOCAL name must be
+  // `local/<one segment>`; a PRIVATE name must have two or more segments and
+  // must not start `local/`; otherwise `INVALID_ARGUMENT`. A name whose first
+  // segment is a seeded root, or that equals an org row or an org alias, is
+  // refused with `FAILED_PRECONDITION` and the reason token
+  // `PROJECT_NAMESPACE_RESERVED` (ADR-1781).
+  ProjectKind kind = 6;
 }
 message RegisterProjectResponse {
+  // `meta.id` is the project URN; `meta.owner_user_id` is the caller.
   yadgar.common.v1.Meta meta = 1;
+  // True when the caller already owned a row with this name, under any key:
+  // the answer is that row, unchanged (ADR-1769's repeat rule, kept by
+  // ADR-1784). An archived row is answered too, and is not unarchived.
+  bool existed = 2;
+  // The row's status, so a repeat create of an archived row says so.
+  ProjectStatus status = 3;
 }
 
 // THE load-bearing rpc. Every scoped write resolves its candidate path here
@@ -136,12 +182,17 @@ message RegisterProjectResponse {
 // than an error, so a typo lands in a real parent and a new service directory
 // works before anyone registers it (D52 as amended by D53). Nothing is ever
 // auto-created.
+//
+// PER CALLER (ADR-1781). The candidate set is every org row plus the rows
+// `scope.user_id` owns; another user's rows are never in it, so two users who
+// each own a project with the same name each resolve to their own id. With no
+// Scope (the boot load) only org rows match.
 message ResolveProjectRequest {
   yadgar.common.v1.Scope scope = 1;
   string candidate_path = 2;
 }
 message ResolveProjectResponse {
-  // The path that will actually be stamped on the record.
+  // The resolved row's name. NOT what is stamped on a record: that is `id`.
   string resolved_path = 1;
   // False when candidate_path had no row of its own and an ancestor was used.
   // The caller surfaces this as a D39 notice naming the id to register.
@@ -168,6 +219,11 @@ message ResolveProjectResponse {
   // the column being populated. A caller MUST treat empty as absent and MUST
   // NOT interpolate it into prose.
   string source_repo = 5;
+
+  // The resolved row's project URN, `yadgar:project:<uuid>`: the value the
+  // gateway stamps into `Scope.project_id` (ADR-1781). Relayed unchanged onto
+  // `ProjectServiceResolveProjectResponse.id` (ADR-0676).
+  string id = 6;
 }
 
 message GetProjectRequest {
@@ -200,7 +256,12 @@ message TouchProjectsRequest {
 }
 message TouchProjectsResponse {}
 
-// Adds the old path to aliases and moves the project. Records are untouched.
+// Adds the old name to aliases of the same owner and moves the project.
+// Records are untouched: they carry the id, which a rename does not change.
+// Implemented for owned rows only (ADR-1784): owner = `scope.user_id`,
+// `expect_version` checked (D8), the new name passes the same checks as a
+// `RegisterProject` and keeps the class (`local/` to `local/`, repo to repo).
+// An org row or an archived row answers `FAILED_PRECONDITION`.
 message RenameProjectRequest {
   yadgar.common.v1.Idempotency idempotency = 1;
   yadgar.common.v1.Scope scope = 2;
@@ -212,6 +273,13 @@ message RenameProjectResponse {
   yadgar.common.v1.Meta meta = 1;
 }
 
+// Sets `status` to ARCHIVED and bumps `version`; nothing else changes, and the
+// row's aliases stay (ADR-1785, OQ7). Owned rows only: owner =
+// `scope.user_id`, `expect_version` checked (D8). Idempotent (D9): archiving an
+// archived row answers it unchanged. An org row answers `FAILED_PRECONDITION`,
+// with a message saying that the seeder is the only archiver of org rows
+// (ADR-0934).
+// Another owner's row is not in the caller's set: `NOT_FOUND`.
 message ArchiveProjectRequest {
   yadgar.common.v1.Idempotency idempotency = 1;
   yadgar.common.v1.Scope scope = 2;
@@ -219,6 +287,19 @@ message ArchiveProjectRequest {
   uint64 expect_version = 4;
 }
 message ArchiveProjectResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// The inverse of `ArchiveProject`: sets `status` back to ACTIVE and bumps
+// `version`. Same fields, numbers and rules; unarchiving an active row answers
+// it unchanged.
+message UnarchiveProjectRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string path = 3;
+  uint64 expect_version = 4;
+}
+message UnarchiveProjectResponse {
   yadgar.common.v1.Meta meta = 1;
 }
 
@@ -411,9 +492,16 @@ message SyncProjectsResponse {
 
 // Organisation registration is administrative — GitOps or CLI, like
 // configuration (D43). Agents resolve and read; they never mint an org
-// partition key. The one user-initiated registration is a private row, confined
-// to the caller's own `local/<seg>/` namespace (`RegisterPrivateProject`,
-// ADR-1767).
+// partition key. The one user-initiated registration is an owned (PRIVATE or
+// LOCAL) row, which a human creates through `ProjectService.CreateProject`
+// (ADR-1784).
+//
+// SINCE THE PROJECTS REFACTOR (ADR-1781, ADR-1784) the paragraphs below that
+// speak of `local/<seg>/` paths, ADR-0954's segment check and
+// `ck_project_class_path` describe the store BEFORE it. After it, a name is
+// unique per owner, the class is `ProjectKind`, and `RegisterProject`,
+// `RenameProject`, `ArchiveProject` and `UnarchiveProject` serve owned rows
+// with the owner taken from `scope.user_id`.
 //
 // THE GITOPS HALF OF THAT SENTENCE IS `SyncProjects` (ADR-0705 as amended by
 // ADR-0936). Organisation-class rows are declared in the organisation's GitOps
@@ -428,14 +516,16 @@ message SyncProjectsResponse {
 // (ADR-0954) it also refuses, with `PERMISSION_DENIED`, a `local/<seg>/...` path
 // whose `<seg>` is not the registrant's `scope.user_id` with `yadgar:user:`
 // removed (its lowercase uuidv7). ITS ONE STANDING CALLER IS `project`, for
-// `ProjectService.RegisterPrivateProject` (ADR-1767), and it admits `project`'s
-// leaf only (ADR-1007); every other caller is `PERMISSION_DENIED`. An operator
+// `ProjectService.CreateProject`, `RenameProject`, `ArchiveProject` and
+// `UnarchiveProject` (ADR-1784, ADR-1785), and it admits `project`'s leaf only
+// (ADR-1007); every other caller is `PERMISSION_DENIED`. An operator
 // port-forward to it is break-glass, exempt under ADR-0938 only while a human
 // starts it.
 //
-// `RenameProject` and `ArchiveProject` answer `UNIMPLEMENTED`, and ADR-0705
-// gives them no caller. A sync's archive is a status flip inside
-// `SyncProjects`, not a call to `ArchiveProject`.
+// `RenameProject`, `ArchiveProject` and `UnarchiveProject` are implemented for
+// owned rows only (ADR-1784, ADR-1785); their caller is `project`, for the
+// `ProjectService` verbs of the same names. A sync's archive is a status flip
+// inside `SyncProjects`, not a call to `ArchiveProject`.
 service ProjectDbService {
   // A repeat for the caller's own existing private path returns the existing
   // row's `Meta` (ADR-1767, ruled 2026-12-19). A `project-db` release before
@@ -448,6 +538,7 @@ service ProjectDbService {
   rpc TouchProjects(TouchProjectsRequest) returns (TouchProjectsResponse);
   rpc RenameProject(RenameProjectRequest) returns (RenameProjectResponse);
   rpc ArchiveProject(ArchiveProjectRequest) returns (ArchiveProjectResponse);
+  rpc UnarchiveProject(UnarchiveProjectRequest) returns (UnarchiveProjectResponse);
 
   // Applies the whole declaration in ONE transaction (D5): validate, take the
   // sentinel lock, insert, overwrite, reactivate, archive. The declared list
@@ -526,6 +617,7 @@ service ProjectDbService {
 // echo of the row, so a column added to `Meta` later does not reach every
 // caller of the load before anything rules what it means.
 message RegisteredPath {
+  // The row's name, the label a resolution walk matches.
   string path = 1;
 
   // THE SET IS NOT FILTERED BY STATUS, AND MUST NOT BE. The store's resolution
@@ -549,11 +641,11 @@ message RegisteredPath {
   // `plans/project-membership.md`). This message enforces nothing, and under
   // Counting every caller is still served.
   //
-  // EMPTY ON EVERY ORG ROW, and the class is read from `path`, NOT from this
-  // field. A row is private iff its first segment equals `local` compared
-  // ASCII-case-insensitively — the same fold as
-  // `ProjectServiceListProjectsResponse.paths` — so `LOCAL/x` is private. Any
-  // other first segment is org. Never decide the class by whether this is set.
+  // EMPTY ON EVERY ORG ROW, and the class is read from `kind`, NOT from the
+  // `local/` prefix of `path` and NOT from this field (ADR-1781: a PRIVATE row
+  // has a repo name with no `local/` prefix). A reader that gets UNSPECIFIED
+  // admits no caller to the row (no owner, no grant). Never decide the class
+  // by whether this is set.
   //
   // EMPTY ON A PRIVATE ROW IS A MISSING OWNER, NEVER AN ORG ROW: the `project`
   // or `project-db` serving the load predates relaying it, or the store is
@@ -561,8 +653,10 @@ message RegisteredPath {
   // proto3 gives a bare `string` no presence bit, so empty means absent.
   //
   // The row's stored owner, which `project-db` relays as `Meta.owner_user_id`.
-  // `ck_project_class_path` makes it non-null exactly on `local/%` rows, and
-  // `ck_project_class` makes it and `source_repo` mutually exclusive.
+  // It is non-null exactly on PRIVATE and LOCAL rows, and `ck_project_class`
+  // makes it and `source_repo` mutually exclusive. (Before ADR-1781,
+  // `ck_project_class_path` tied it to `local/%` rows; a PRIVATE row now has a
+  // repo name with no `local/` prefix.)
   //
   // SENT ONLY TO THE GATEWAY. Since `project` v0.4.0 (ledger 1643),
   // `ProjectService.ListProjects` admits one caller: the leaf must name exactly
@@ -578,11 +672,23 @@ message RegisteredPath {
   // row declared it.
   //
   // EMPTY IS NORMAL on an org row that inherits from its root. A reader MUST
-  // IGNORE any grant on a private (`local/...`) row: none can be declared, so
-  // one arriving is a store defect, and private rows stay owner-only
+  // IGNORE any grant on an owned (PRIVATE or LOCAL `kind`) row: none can be
+  // declared, so one arriving is a store defect, and owned rows stay owner-only
   // (ADR-0952). A `project` that predates this field sends none, and a gateway
   // enforcing grants then denies every org row (fail closed).
   repeated DeclaredGrant grants = 5;
+
+  // The row's project URN, `yadgar:project:<uuid>`: the value the gateway
+  // stamps into `Scope.project_id` and expands into `Scope.project_ids`
+  // (ADR-1781, ADR-1785). Relayed from `Project.meta.id`.
+  string id = 6;
+
+  // Relayed from `Project.kind`.
+  ProjectKind kind = 7;
+
+  // Relayed from `Project.meta.version`; the gateway sends it as
+  // `expect_version` on rename, archive and unarchive.
+  uint64 version = 8;
 }
 
 // The registry LOAD: every registered path, so a caller answers "what does this
@@ -596,10 +702,11 @@ message RegisteredPath {
 // one is a contract that caller cannot satisfy.
 //
 // THE STORE DOES NOT DEMAND ONE. `ProjectDbService.ListProjects`,
-// `ResolveProject` and `GetProject` accept an absent Scope, because no read
-// filters, keys or partitions on it (`project-db/src/sql.rs`, `scope_of`'s
-// documentation; pinned by `project-db` `tests/list.rs`,
-// `list_accepts_an_absent_scope`). `RegisterProject` and `TouchProjects` still
+// `ResolveProject` and `GetProject` accept an absent Scope (pinned by
+// `project-db` `tests/list.rs`, `list_accepts_an_absent_scope`).
+// `ListProjects` does not filter on it. `ResolveProject` and `GetProject` read
+// `scope.user_id` to pick the caller's own rows; an absent Scope matches org
+// rows only (ADR-1781). `RegisterProject` and `TouchProjects` still
 // refuse an absent Scope with "scope is required and is attested by the
 // gateway", so this relaxation covers the three reads and nothing else.
 message ProjectServiceListProjectsRequest {
@@ -673,19 +780,25 @@ message ProjectServiceListProjectsResponse {
 // provisional `Scope` literal, which is the thing that invariant exists to
 // prevent.
 //
-// WHAT IT DOES NOT CARRY, stated because the absence is a decision: no caller
-// identity. Resolution today is over ONE global namespace of paths, and no
-// field of this request could change the answer. The private class beneath
-// `local` is what changes who may use a resolved path, and the plan chose to
-// answer that in the gateway, against the loaded set (the owner on
-// `RegisteredPath`, ADR-0947), rather than by sending the caller's identity
-// here. A field nothing reads, that LOOKS like an identity, is read later as a
-// verified one (ADR-0534), so none is declared.
+// THE CALLER, AND WHY IT IS A `user_id` AND NOT A `Scope`. Until ADR-1781
+// this request carried no caller identity: resolution was over ONE global
+// namespace of paths, and a field nothing reads, that LOOKS like an identity,
+// is read later as a verified one (ADR-0534). Since ADR-1781 resolution is PER
+// CALLER (see `ProjectDbService`'s `ResolveProjectRequest`): two users may each
+// own a project with the same name, so the answer depends on who asks, and the
+// field is read. It is the attested user id alone, so the gateway needs no
+// provisional `Scope` literal (the reason above still holds); `project` puts it
+// into the `scope.user_id` it relays to the store.
 message ProjectServiceResolveProjectRequest {
   string candidate_path = 1;
+
+  // The attested caller, `yadgar:user:<uuidv7>`, copied by the gateway from its
+  // attestation, never from the request. The candidate set is every org row
+  // plus the rows this user owns. Empty: org rows only, as for the boot load.
+  string user_id = 2;
 }
 message ProjectServiceResolveProjectResponse {
-  // The path that will actually be stamped on the record.
+  // The resolved row's name. NOT what is stamped on a record: that is `id`.
   string resolved_path = 1;
 
   // False when candidate_path had no row of its own and an ancestor was used.
@@ -709,8 +822,8 @@ message ProjectServiceResolveProjectResponse {
   // necessarily `resolved_path` itself, which may be a namespace anchor and
   // may name no repository of its own (ADR-0673).
   //
-  // Populated for an ORG-class row (`<org>/...`) and EMPTY for a personal one
-  // (`local/...`). `project-db`'s `ck_project_class` CHECK makes those two
+  // Populated for an ORG-class row and EMPTY for an owned (PRIVATE or LOCAL)
+  // one. `project-db`'s `ck_project_class` CHECK makes those two
   // classes mutually exclusive at the engine: exactly one of `source_repo` /
   // `owner_user_id` is non-null on the underlying row, never both and never
   // neither.
@@ -723,6 +836,10 @@ message ProjectServiceResolveProjectResponse {
   // landed on — this field is why a caller reads through it at all: it is
   // what lets a refusal name the repository that would fix it.
   string source_repo = 5;
+
+  // The resolved row's project URN, relayed from
+  // `ResolveProjectResponse.id`: the value stamped into `Scope.project_id`.
+  string id = 6;
 }
 
 // The seeder's half of the sync. Field for field the same as
@@ -796,18 +913,99 @@ message ProjectServiceRegisterPrivateProjectRequest {
 message ProjectServiceRegisterPrivateProjectResponse {
   // `owner_user_id` is the caller.
   yadgar.common.v1.Meta meta = 1;
-  // The registered path, `local/<seg>/<owner>/<repo>`; equal to
-  // `meta.project_id`.
+  // ADR-1767's path, `local/<seg>/<owner>/<repo>`. Superseded by ADR-1784; the
+  // rpc now answers UNIMPLEMENTED.
   string path = 2;
+}
+
+// The logic tier's owned-row verbs (ADR-1784, ADR-1785). A name here is what
+// the store calls a path. Each request numbers `idempotency` 1 and `scope` 2,
+// and each response answers the row in the shape the gateway's
+// `/project/*` routes return: id (`meta.id`), name, kind, status.
+
+message ProjectServiceCreateProjectRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  // Attested by the gateway, never self-declared. The owner is `user_id`.
+  yadgar.common.v1.Scope scope = 2;
+  // PRIVATE or LOCAL; anything else is `INVALID_ARGUMENT`.
+  ProjectKind kind = 3;
+  // PRIVATE: two or more segments of `[a-z0-9._-]`, neither `.` nor `..`,
+  // first segment not `local` (so `group/sub/repo` passes). LOCAL: exactly
+  // `local/<segment>`. Otherwise `INVALID_ARGUMENT` and nothing is sent to the
+  // store.
+  string name = 4;
+  // OPTIONAL. Empty means the last segment of `name`.
+  string display_name = 5;
+}
+message ProjectServiceCreateProjectResponse {
+  // `meta.id` is the project URN; `meta.owner_user_id` is the caller.
+  yadgar.common.v1.Meta meta = 1;
+  string name = 2;
+  ProjectKind kind = 3;
+  ProjectStatus status = 4;
+  // Relayed from `RegisterProjectResponse.existed`.
+  bool existed = 5;
+}
+
+message ProjectServiceRenameProjectRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string from_name = 3;
+  string to_name = 4;
+  uint64 expect_version = 5;
+}
+message ProjectServiceRenameProjectResponse {
+  yadgar.common.v1.Meta meta = 1;
+  // The new name.
+  string name = 2;
+  ProjectKind kind = 3;
+  ProjectStatus status = 4;
+}
+
+message ProjectServiceArchiveProjectRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string name = 3;
+  uint64 expect_version = 4;
+}
+message ProjectServiceArchiveProjectResponse {
+  yadgar.common.v1.Meta meta = 1;
+  string name = 2;
+  ProjectKind kind = 3;
+  ProjectStatus status = 4;
+}
+
+message ProjectServiceUnarchiveProjectRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string name = 3;
+  uint64 expect_version = 4;
+}
+message ProjectServiceUnarchiveProjectResponse {
+  yadgar.common.v1.Meta meta = 1;
+  string name = 2;
+  ProjectKind kind = 3;
+  ProjectStatus status = 4;
 }
 
 // The registry's PUBLIC API — what the gateway calls (D4). Holds no store, and
 // reaches its data ONLY over `ProjectDbService`.
 //
-// FOUR RPCS: three mirror a store verb (`ListProjects`, `ResolveProject`,
-// `SyncProjects`) and `RegisterPrivateProject` relays to the store's
-// `RegisterProject` for private rows only. The other store verbs are absent
-// FOR STATED REASONS rather than pending. A logic tier implements what has a caller; mirroring eight verbs
+// SINCE THE PROJECTS REFACTOR (ADR-1784, ADR-1785) the tier also has
+// `CreateProject`, `RenameProject`, `ArchiveProject` and `UnarchiveProject`,
+// all `gateway-caller` only, relaying to the store's `RegisterProject`,
+// `RenameProject`, `ArchiveProject` and `UnarchiveProject` with the attested
+// scope, for owned rows only. `RegisterPrivateProject` is deprecated and
+// answers UNIMPLEMENTED. Where the paragraphs below say rename and archive are
+// absent or undecided, or describe ADR-1767's `local/<seg>/` path, they
+// describe the contract before that change.
+//
+// EIGHT RPCS: `ListProjects`, `ResolveProject` and `SyncProjects` mirror a
+// store verb; `CreateProject`, `RenameProject`, `ArchiveProject` and
+// `UnarchiveProject` relay to the store's owned-row verbs; and the deprecated
+// `RegisterPrivateProject` answers UNIMPLEMENTED. Before ADR-1784 there were
+// four, and the bullets below give the reasons the other store verbs were
+// absent then. A logic tier implements what has a caller; mirroring eight verbs
 // one-for-one would be a proxy, and a proxy earns nothing over the store it
 // wraps.
 //
@@ -854,13 +1052,17 @@ service ProjectService {
   // opened concludes the other one is inert. Correcting the diagnosis is a
   // one-arm change in an existing match and belongs to that repository rather
   // than to this contract.
+  //
+  // CALLABLE BY THE GATEWAY ONLY (`gateway-caller`) when `user_id` is
+  // non-empty; every other caller is PERMISSION_DENIED. Another user's
+  // projects stay undisclosed: only the gateway, which attests the caller,
+  // may ask for a user's own rows.
   rpc ResolveProject(ProjectServiceResolveProjectRequest) returns (ProjectServiceResolveProjectResponse);
 
   // THE ONE WRITE VERB FOR ORGANISATION ROWS (ADR-0936): the organisation's
   // whole declaration, relayed to `ProjectDbService.SyncProjects` in one call
   // and applied there in one transaction. Not a per-row register, rename or
-  // archive. `RegisterPrivateProject` is the write verb for private rows
-  // (ADR-1767).
+  // archive. `CreateProject` is the write verb for owned rows (ADR-1784).
   //
   // CALLABLE BY THE SEEDER ONLY. `project` admits a call only when the client
   // certificate verifies against the internal CA, AND its identity is the
@@ -924,5 +1126,38 @@ service ProjectService {
   // PRIVATE (`local/`) ROWS ONLY. Organisation rows stay seeder-only through
   // `SyncProjects` (ADR-0705, ADR-0713, amended for `local/` by ADR-1767).
   // Archive and rename are not on this tier.
-  rpc RegisterPrivateProject(ProjectServiceRegisterPrivateProjectRequest) returns (ProjectServiceRegisterPrivateProjectResponse);
+  //
+  // DEPRECATED (ADR-1784): answers UNIMPLEMENTED; use CreateProject. The text
+  // above describes the rpc as ADR-1767 shipped it.
+  rpc RegisterPrivateProject(ProjectServiceRegisterPrivateProjectRequest) returns (ProjectServiceRegisterPrivateProjectResponse) {
+    option deprecated = true;
+  }
+
+  // THE OWNED-ROW CREATE (ADR-1784): only a human, through
+  // `yaadgaar project create` and the gateway's `POST /project/create`, reaches
+  // it. CALLABLE BY THE GATEWAY ONLY (`gateway-caller`); every other caller is
+  // `PERMISSION_DENIED` before the store. `project` checks the name grammar for
+  // `kind`, then relays to `ProjectDbService.RegisterProject` with `path` =
+  // `name`, the same `kind`, `scope` and idempotency key. A repeat by the same
+  // owner answers the existing row with `existed = true`. A name under a seeded
+  // root is refused by the store with `FAILED_PRECONDITION` and the reason
+  // token `PROJECT_NAMESPACE_RESERVED`. The store's refusals are relayed with
+  // their code and message unchanged.
+  rpc CreateProject(ProjectServiceCreateProjectRequest) returns (ProjectServiceCreateProjectResponse);
+
+  // Owner-only rename of an owned row (ADR-1784): the old name stays an alias
+  // of the same owner. CALLABLE BY THE GATEWAY ONLY. Relays to
+  // `ProjectDbService.RenameProject` with the attested scope and
+  // `expect_version`. An org row or an archived row is `FAILED_PRECONDITION`.
+  rpc RenameProject(ProjectServiceRenameProjectRequest) returns (ProjectServiceRenameProjectResponse);
+
+  // Owner-only archive of an owned row (ADR-1785, OQ7). CALLABLE BY THE
+  // GATEWAY ONLY. Relays to `ProjectDbService.ArchiveProject` with `path` =
+  // `name`, the attested scope and `expect_version`. An archived project
+  // answers reads and refuses writes (`PROJECT_ARCHIVED`, ADR-0941).
+  rpc ArchiveProject(ProjectServiceArchiveProjectRequest) returns (ProjectServiceArchiveProjectResponse);
+
+  // The inverse of `ArchiveProject`, with the same rules. Relays to
+  // `ProjectDbService.UnarchiveProject`.
+  rpc UnarchiveProject(ProjectServiceUnarchiveProjectRequest) returns (ProjectServiceUnarchiveProjectResponse);
 }

@@ -115,13 +115,10 @@ pub(super) async fn handle(
         // unrecorded by the same rule as the unknown-method arm above. An unresolved
         // tool name (dispatch.rs:251, from `resolved_tool`) records NOTHING,
         // deliberately: its only label is the caller-invented name, and D67's
-        // cardinality rule forbids minting a Prometheus series from it. The two
-        // tools that name no project leave before attestation through `unscoped`
-        // (dispatch.rs:261), to `listing::list_projects` (dispatch.rs:379) and
-        // `creating::create_project` (dispatch.rs:382); each attests, throttles and
-        // opens its own `Call` in its own file (listing.rs:71, creating.rs:99), and
-        // under TrustedHeaders `create_project` first answers the #1068 refusal,
-        // recorded by its own `Call` (creating.rs:48). An
+        // cardinality rule forbids minting a Prometheus series from it. The one
+        // tool that names no project leaves before attestation through `unscoped`,
+        // to `listing::list_projects`, which attests, throttles and opens its own
+        // `Call` in its own file (listing.rs). An
         // attestation failure (dispatch.rs:300) is recorded by `attest_refusal`
         // (call.rs:16), which opens its own `Call::start(...).fail(...)` because the
         // success path's `Call` cannot open until there is an attested scope to
@@ -328,11 +325,9 @@ pub(super) async fn tools_call(
     let call = Call::start(SERVICE, label, kind, observed(request_id, &scope));
 
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
-    // Set ONLY under enforcement, where `scope.project_id` is the stamped path.
-    let resolution = attested
-        .exact
-        .map(|exact| (scope.project_id.clone(), exact));
-    let outcome = tools::call(&state.task, scope, name, &args).await;
+    // The NAME the claim resolved to, never the id, and the read set.
+    let (resolution, reach) = named(attested.resolution);
+    let outcome = tools::call(&state.task, scope, name, &args, &reach).await;
     let (status, rows, payload) = shape(id, outcome);
     let claimed = header(headers, "x-yadgar-project").unwrap_or_default();
     let payload = with_resolution(payload, claimed, resolution);
@@ -360,11 +355,22 @@ pub(super) async fn tools_call(
         .into_response()
 }
 
-/// The two tools that name no project, answered BEFORE attestation: the
-/// listing (ADR-0963 (8), [`super::listing`]) and the caller's own private
-/// project, which does not exist yet (ADR-1767, [`super::creating`]). Each
-/// attests, throttles and opens its own `Call` in its own file. `None` for
-/// every other tool.
+/// The read set: each project id with the caller's name for it.
+type Reach = Vec<(String, String)>;
+
+/// What a scoped call shows its caller (the resolved NAME and `exact`, never
+/// the id) and the read set its tool result names descendants from.
+fn named(stamp: Option<crate::project::Stamp>) -> (Option<(String, bool)>, Reach) {
+    match stamp {
+        Some(s) => (Some((s.name, s.exact)), s.reach),
+        None => (None, Vec::new()),
+    }
+}
+
+/// The tool that names no project, answered BEFORE attestation: the listing
+/// (ADR-0963 (8), [`super::listing`]), which attests, throttles and opens its
+/// own `Call` in its own file. `None` for every other tool. (`create_project`
+/// is gone: a project is created only through `POST /project/create`, R4.)
 ///
 /// Split out of [`tools_call`] for the function-size ceiling.
 async fn unscoped(
@@ -379,9 +385,6 @@ async fn unscoped(
     Some(match name {
         tools::LIST_PROJECTS => {
             super::listing::list_projects(state, id, params, headers, tool, request_id).await
-        }
-        tools::CREATE_PROJECT => {
-            super::creating::create_project(state, id, params, headers, tool, request_id).await
         }
         _ => return None,
     })

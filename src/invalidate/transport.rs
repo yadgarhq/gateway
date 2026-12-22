@@ -31,6 +31,12 @@ const TLS_PREFIX: &str = "NATS";
 const TLS_DOMAIN: &str = "NATS_TLS_DOMAIN";
 
 impl Broker {
+    /// The broker's URL, for a second consumer that dials the same broker
+    /// with the same credentials and TLS (`crate::registry_broadcast`).
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     /// The broker hop's CA bundle and client identity, or `None` when the hop
     /// is cleartext. `crate::rotate` builds the watch set from this — the
     /// resolved configuration, never a second read of the environment.

@@ -451,20 +451,20 @@ async fn gateway_with(
         },
         // NOT WHAT THIS FILE MEASURES — the shipped value, unused by any assertion here.
         tools_poll_interval: std::time::Duration::from_secs(600),
-        // LEDGER 881'S VALIDATOR, in the SHIPPED configuration: `Mode::Counting`
-        // counts which terminal state a claim reached and serves the call anyway,
-        // and the registry has never loaded — the deployed state until `project`
-        // answers (ADR-0674). So every assertion in this file holds WITH project
-        // validation in the path, which is how the claim that counting mode
-        // changes no existing answer is asserted rather than stated.
+        // LEDGER 881'S VALIDATOR. Name resolution is always enforced (OQ2), so
+        // the registry holds the org rows this file's calls claim.
         projects: std::sync::Arc::new(yadgar_gateway::project::Validator::new(
-            yadgar_gateway::project::Registry::never_loaded(),
-            yadgar_gateway::project::Mode::Counting,
+            yadgar_gateway::project::Registry::loaded_with(
+                ["acme", "acme/demo", "zeta", "zeta/invalidation"]
+                    .iter()
+                    .map(|p| (*p).to_string()),
+            ),
             yadgar_gateway::upstream::Upstream::new(
                 tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
                 std::time::Duration::from_secs(30),
             ),
         )),
+        broadcast: yadgar_gateway::registry_broadcast::Broadcast::disabled(),
     });
     (state, log)
 }

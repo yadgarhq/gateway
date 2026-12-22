@@ -1,7 +1,10 @@
 //! What a refused caller is told, and the ONE round trip composing it costs.
 //!
-//! **THE PROSE IS COMPOSED FROM THE REASON, NEVER FROM THE CLAIM.** No sentence
-//! in this module interpolates the caller's value. `project-db`'s `validate`
+//! **THE PROSE IS COMPOSED FROM THE REASON, AND ECHOES A CLAIM ONLY AFTER THE
+//! GRAMMAR ADMITTED IT.** The one sentence that names the claim is
+//! `PROJECT_UNREGISTERED_PERSONAL`'s (plans/projects-refactor-2026-12-22.md):
+//! its value passed [`super::is_well_formed`], so it is at most 255 characters of
+//! `[A-Za-z0-9._-/]`. No other sentence interpolates the caller's value. `project-db`'s `validate`
 //! refuses an over-long value without echoing it — a refusal that repeats an
 //! unbounded caller string lets the caller decide how large this service's log
 //! lines are — and a grammar failure is by definition a value that may hold
@@ -67,7 +70,10 @@ pub(super) async fn compose(
         // anything.
         return Denied {
             reason: refusal.reason,
-            prose: sentence(refusal.reason, None, None, org_grants),
+            prose: match refusal.name.as_deref() {
+                Some(name) if refusal.reason == Reason::UnregisteredPersonal => unregistered(name),
+                _ => sentence(refusal.reason, None, None, org_grants),
+            },
         };
     };
 
@@ -88,37 +94,40 @@ pub(super) async fn compose(
 
 /// The [`Reason::NotMember`] sentence, by the `orgGrants` knob.
 ///
-/// **UNDER `counting` IT IS THE SENTENCE THIS GATEWAY ANSWERED BEFORE TEAM
-/// GRANTS, BYTE FOR BYTE**, because under `counting` no org row is refused
-/// for a grant and every `PROJECT_NOT_MEMBER` is one the private rule made
-/// (ADR-0952): the shipped value changes no answer
-/// (`http::tests::org_grants_off`). It names neither the claim, the owner nor
-/// which shape it was.
-///
-/// **UNDER `enforcing` ONE SENTENCE ANSWERS EVERY SHAPE**: a personal project
-/// the caller does not own, a project with another account's personal project
-/// beneath it, and an organisation project none of the caller's teams is
-/// granted (ADR-0962). Byte-identical across all of them on purpose (team
-/// access red 2), so a non-member learns nothing about which shape it met or
-/// about the row's archive state (ADR-0963 (2)).
+/// Under `counting` no org row is refused for a grant, so the only
+/// `PROJECT_NOT_MEMBER` is a row whose kind admits nobody. Under `enforcing`
+/// ONE SENTENCE answers both shapes, so a non-member learns nothing about
+/// which it met or about the row's archive state (ADR-0963 (2)). Another
+/// user's owned rows never reach this: they are not candidates, so their
+/// names answer `PROJECT_UNREGISTERED_PERSONAL` (ADR-1781).
 fn not_member(org_grants: OrgGrants) -> &'static str {
     match org_grants {
         OrgGrants::Counting => {
-            "this call would reach a personal project that belongs to another account. A \
-             personal project, and everything beneath it, is reachable only by the account \
-             that registered it. Use your own local/<your-user-uuid>/... project, where \
-             <your-user-uuid> is your user id without its yadgar:user: prefix (ADR-0954)."
+            "this call would reach a project that admits no caller: its kind is not one this \
+             gateway recognises, so nobody is admitted to it (fail closed). Tell your operator."
         }
         OrgGrants::Enforcing => {
-            "this call would reach a project your account may not reach. A personal project, \
-             and everything beneath it, is reachable only by the account that registered it: \
-             use your own local/<your-user-uuid>/... project, where <your-user-uuid> is your \
-             user id without its yadgar:user: prefix (ADR-0954). An organisation project is \
-             reachable only through a team grant declared in your organisation's GitOps \
-             repository (ADR-0962): ask an administrator."
+            "this call would reach a project your account may not reach. An organisation \
+             project is reachable only through a team grant declared in your organisation's \
+             GitOps repository (ADR-0962): ask an administrator."
         }
     }
 }
+
+/// `PROJECT_UNREGISTERED_PERSONAL`'s sentence, which names the claim and the
+/// command (plans/projects-refactor-2026-12-22.md, "Resolution in the
+/// gateway"). It starts with its reason token, as the cross-module reason list
+/// asks of a tokened message.
+pub(super) fn unregistered(name: &str) -> String {
+    format!(
+        "PROJECT_UNREGISTERED_PERSONAL: no project named \"{name}\" is registered for you. Run \
+         `yaadgaar project create` in this repository or folder."
+    )
+}
+
+/// `PROJECT_AMBIGUOUS`'s sentence: the gateway never picks one of two rows.
+const AMBIGUOUS: &str = "this name matches more than one project; tell the operator. The \
+                         gateway never picks one of two projects for a name.";
 
 /// What the resolver said, with proto3's empty strings already read as absence.
 ///
@@ -186,6 +195,9 @@ async fn resolve(
     ));
     let request = ProjectServiceResolveProjectRequest {
         candidate_path: anchor.to_string(),
+        // EMPTY: the org-only resolve any caller may ask (project v0.6.0). An
+        // anchor is an org row, so no user's own rows are needed to find it.
+        user_id: String::new(),
     };
     // Also SENT, as `grpc-timeout` = FALLBACK_DEADLINE - 50 ms (ADR-1019).
     match project
@@ -268,14 +280,7 @@ pub(super) fn sentence(
         // ADR-1767 ruling Q1: the client keeps a repository-to-project map, so
         // no committed `.yadgar/project-id` marker is needed; the two routes
         // that register the row are named instead.
-        Reason::UnregisteredPersonal => "this private workspace is not registered. Register it \
-                                         with the create_project tool, or run `yaadgaar \
-                                         project create` (ADR-1767) — private projects are the \
-                                         one namespace a caller may create in (ADR-0605). Spell \
-                                         the path in lowercase as local/<your-user-uuid>/..., \
-                                         where <your-user-uuid> is your user id without its \
-                                         yadgar:user: prefix (ADR-0954)."
-            .to_string(),
+        Reason::UnregisteredPersonal => unregistered("this name"),
 
         // NO REMEDIATION. Everything this gateway could suggest here ends in a
         // mutation, and the failure mode of guessing wrong is a write into a
@@ -311,6 +316,8 @@ pub(super) fn sentence(
         // NOT ABOUT THE CALLER AT ALL (ADR-0674), and the sentence says so
         // plainly: an operator reading this next to the four above must not have
         // to guess which of the two conditions they are in.
+        Reason::Ambiguous => AMBIGUOUS.to_string(),
+
         Reason::RegistryUnavailable => "this gateway has not loaded the project registry yet, so \
                                         it cannot check which project this call names. Nothing \
                                         is wrong with the workspace or the credential. Retry; if \

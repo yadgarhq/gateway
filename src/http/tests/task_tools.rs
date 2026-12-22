@@ -284,7 +284,7 @@ fn sorted(paths: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn tools_list_advertises_the_five_task_tools_and_the_two_project_tools() {
+async fn tools_list_advertises_the_five_task_tools_and_list_projects_but_no_create_project() {
     let (status, body) = rpc("tools/list", Some(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let mut names: Vec<&str> = body["result"]["tools"]
@@ -297,7 +297,6 @@ async fn tools_list_advertises_the_five_task_tools_and_the_two_project_tools() {
     assert_eq!(
         names,
         [
-            "create_project",
             "create_task",
             "edit_task",
             "find_tasks",
@@ -305,6 +304,10 @@ async fn tools_list_advertises_the_five_task_tools_and_the_two_project_tools() {
             "read_task",
             "transition_task"
         ]
+    );
+    assert!(
+        !names.contains(&"create_project"),
+        "a project is created only through POST /project/create (R4)"
     );
 }
 
@@ -348,7 +351,7 @@ async fn edit_task_reaches_task_with_the_callers_fields_and_the_attested_user() 
         "ADR-0488: the user is the one `iam` resolved, never `x-yadgar-user`"
     );
     assert_ne!(scope.user_id, FORGED_USER);
-    assert_eq!(scope.project_id, "acme/sentinel-project");
+    assert_eq!(scope.project_id, "yadgar:project:acme/sentinel-project");
 
     assert_eq!(
         body["result"]["structuredContent"],
@@ -414,7 +417,7 @@ async fn transition_task_reaches_task_with_the_target_and_the_attested_user() {
     assert!(!req.idempotency.as_ref().expect("a key").key.is_empty());
     let scope = req.scope.as_ref().expect("a scope");
     assert_eq!(scope.user_id, "u-that-iam-resolved", "ADR-0488");
-    assert_eq!(scope.project_id, "acme/sentinel-project");
+    assert_eq!(scope.project_id, "yadgar:project:acme/sentinel-project");
 
     assert_eq!(
         body["result"]["structuredContent"],
@@ -647,7 +650,7 @@ async fn edit_and_transition_by_number_reach_task_as_a_number() {
     assert_eq!(edits[0].id, "", "a call by number sends no id");
     assert_eq!(
         edits[0].scope.as_ref().expect("a scope").project_id,
-        "acme/sentinel-project"
+        "yadgar:project:acme/sentinel-project"
     );
     let transitions = seen.transitions.lock().unwrap();
     assert_eq!(transitions[0].number, 397);

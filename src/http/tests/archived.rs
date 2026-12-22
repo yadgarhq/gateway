@@ -15,31 +15,30 @@ use super::{post, send, state_with};
 use crate::attest::Attestation;
 use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
 use crate::pb::yadgar::project::v1::{ProjectStatus, RegisteredPath};
-use crate::project::{Mode, Registry, Validator};
+use crate::project::{Registry, Validator};
 
 /// The archived repository every call below names.
 const ARCHIVED: &str = "yadgarhq/old";
 
-/// A registry with one live and one archived project, under `mode`.
-fn state_archiving(mode: Mode) -> std::sync::Arc<crate::http::AppState> {
+/// A registry with one live and one archived org project.
+fn state_archiving() -> std::sync::Arc<crate::http::AppState> {
     let rows = [
         ("yadgarhq", ProjectStatus::Active),
         ("yadgarhq/docs", ProjectStatus::Active),
         (ARCHIVED, ProjectStatus::Archived),
     ]
     .map(|(path, status)| RegisteredPath {
+        id: format!("yadgar:project:{path}"),
         path: path.to_string(),
         status: status as i32,
-        aliases: Vec::new(),
-        owner_user_id: String::new(),
-        grants: Vec::new(),
+        kind: crate::pb::yadgar::project::v1::ProjectKind::Org as i32,
+        ..RegisteredPath::default()
     });
     let mut state = state_with(Attestation::TrustedHeaders, Vec::new());
     std::sync::Arc::get_mut(&mut state)
         .expect("the state is not shared yet")
         .projects = std::sync::Arc::new(Validator::new(
         Registry::loaded_from(rows.into_iter().collect()),
-        mode,
         crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
@@ -52,7 +51,7 @@ fn state_archiving(mode: Mode) -> std::sync::Arc<crate::http::AppState> {
 ///
 /// `create_task` carries a title so a refusal can only come from attestation;
 /// the dead `task` channel behind `state_with` answers whatever reaches it.
-async fn call(mode: Mode, tool: &str) -> (StatusCode, Value) {
+async fn call(tool: &str) -> (StatusCode, Value) {
     let arguments = if tool == "create_task" {
         json!({ "title": "t" })
     } else {
@@ -77,7 +76,7 @@ async fn call(mode: Mode, tool: &str) -> (StatusCode, Value) {
         .header("x-yadgar-instance", "i-1")
         .body(Body::from(body.to_string()))
         .expect("request");
-    send(state_archiving(mode), req).await
+    send(state_archiving(), req).await
 }
 
 /// Under enforcement every WRITE tool is refused: 400, the archived token.
@@ -87,7 +86,7 @@ async fn call(mode: Mode, tool: &str) -> (StatusCode, Value) {
 #[tokio::test]
 async fn under_enforcement_a_write_tool_to_an_archived_project_is_refused() {
     for tool in ["create_task", "edit_task", "transition_task"] {
-        let (status, body) = call(Mode::Enforcing, tool).await;
+        let (status, body) = call(tool).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{tool}: {body}");
         assert_eq!(
             body.pointer("/error/data/reason"),
@@ -104,7 +103,7 @@ async fn under_enforcement_a_write_tool_to_an_archived_project_is_refused() {
 #[tokio::test]
 async fn under_enforcement_a_read_tool_to_an_archived_project_is_served() {
     for tool in ["find_tasks", "read_task"] {
-        let (status, body) = call(Mode::Enforcing, tool).await;
+        let (status, body) = call(tool).await;
         assert_ne!(status, StatusCode::BAD_REQUEST, "{tool}: {body}");
         assert_eq!(
             body.pointer("/error/data/reason"),
@@ -112,13 +111,4 @@ async fn under_enforcement_a_read_tool_to_an_archived_project_is_served() {
             "{tool}: nothing about the project reaches a reader: {body}"
         );
     }
-}
-
-/// Under counting the archived write is served, like every other would-be
-/// refusal in this release.
-#[tokio::test]
-async fn under_counting_a_write_to_an_archived_project_is_served() {
-    let (status, body) = call(Mode::Counting, "create_task").await;
-    assert_ne!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body.pointer("/error/data/reason"), None, "{body}");
 }

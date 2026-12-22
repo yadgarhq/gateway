@@ -7,10 +7,9 @@
 //! CALLER is told, and the caller being told is the whole justification D52
 //! gives for landing on an ancestor rather than refusing.
 //!
-//! **THE COUNTING CASE IS A BYTE COMPARISON AGAINST A GOLDEN.** The golden is
-//! the body `origin/main` (b1ef90c) answered for the same request, captured
-//! before this change. A "no `_meta` key" assertion alone would pass a
-//! counting gateway that changed the body in any other way.
+//! **THE STAMP IS AN ID; WHAT THE CALLER IS SHOWN IS A NAME (ADR-1781).** The
+//! scope carries `yadgar:project:<...>`; the resolution note and `_meta` name
+//! the row, and no id ever reaches the body.
 
 use axum::body::{to_bytes, Body};
 use axum::http::StatusCode;
@@ -20,8 +19,7 @@ use tower::ServiceExt;
 use super::{post, state_with};
 use crate::attest::Attestation;
 use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
-use crate::pb::yadgar::project::v1::{ProjectStatus, RegisteredPath};
-use crate::project::{Mode, Registry, Validator};
+use crate::project::{Registry, Validator};
 
 /// A registered repository. Its anchor is `yadgarhq`.
 const ROW: &str = "yadgarhq/docs";
@@ -32,32 +30,16 @@ const SUBPATH: &str = "yadgarhq/docs/services/api";
 /// The `_meta` key the resolution rides under.
 const KEY: &str = "io.yadgarhq/projectResolution";
 
-/// What `origin/main` answered a COUNTING `find_tasks` claiming [`SUBPATH`],
-/// byte for byte. The dead `task` channel makes it a tool-level failure.
-/// Recaptured by yaadgaar #452: the text was tonic's rendering of the Linux
-/// refusal of a connect to port 1, address and OS error included, and is now
-/// the code and `tools::reason::TRANSPORT_FAILED`.
-const GOLDEN_COUNTING: &str = r#"{"id":1,"jsonrpc":"2.0","result":{"content":[{"text":"code: 'The service is currently unavailable', message: \"the call to the upstream failed below gRPC; the detail is in the gateway's log\"","type":"text"}],"isError":true,"resultType":"complete"}}"#;
+/// An `nobody/x` claim's refusal: the caller's own namespace, naming the CLI.
+const REFUSED_PROSE: &str = "PROJECT_UNREGISTERED_PERSONAL: no project named \"nobody/x\" is registered for you. Run `yaadgaar project create` in this repository or folder.";
 
-/// What `origin/main` answered an ENFORCING `find_tasks` claiming
-/// `nobody/x`, byte for byte: a refusal, which stamping must not touch.
-const GOLDEN_REFUSED: &str = r#"{"error":{"code":-32600,"data":{"reason":"PROJECT_UNRESOLVABLE"},"message":"the workspace named in x-yadgar-project resolves to no registered project and to no registered namespace. Nothing is created automatically. Ask your operator which project this checkout should be registered as."},"id":1,"jsonrpc":"2.0"}"#;
-
-/// A registry holding the anchor and [`ROW`], under `mode`.
-fn state_stamping(mode: Mode) -> std::sync::Arc<crate::http::AppState> {
-    let rows = ["yadgarhq", ROW].map(|path| RegisteredPath {
-        path: path.to_string(),
-        status: ProjectStatus::Active as i32,
-        aliases: Vec::new(),
-        owner_user_id: String::new(),
-        grants: Vec::new(),
-    });
+/// A registry holding the anchor and [`ROW`], as org rows.
+fn state_stamping() -> std::sync::Arc<crate::http::AppState> {
     let mut state = state_with(Attestation::TrustedHeaders, Vec::new());
     std::sync::Arc::get_mut(&mut state)
         .expect("the state is not shared yet")
         .projects = std::sync::Arc::new(Validator::new(
-        Registry::loaded_from(rows.into_iter().collect()),
-        mode,
+        Registry::loaded_with(["yadgarhq", ROW].map(str::to_string)),
         crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
@@ -67,7 +49,7 @@ fn state_stamping(mode: Mode) -> std::sync::Arc<crate::http::AppState> {
 }
 
 /// One `find_tasks` claiming `claimed`, answered as raw bytes.
-async fn call(mode: Mode, claimed: &str) -> (StatusCode, String) {
+async fn call(claimed: &str) -> (StatusCode, String) {
     let body = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
@@ -87,7 +69,7 @@ async fn call(mode: Mode, claimed: &str) -> (StatusCode, String) {
         .header("x-yadgar-instance", "i-1")
         .body(Body::from(body.to_string()))
         .expect("request");
-    let resp = crate::http::router(state_stamping(mode))
+    let resp = crate::http::router(state_stamping())
         .oneshot(req)
         .await
         .expect("the router answers");
@@ -103,19 +85,6 @@ async fn call(mode: Mode, claimed: &str) -> (StatusCode, String) {
 
 fn parsed(body: &str) -> Value {
     serde_json::from_str(body).expect("the body is JSON")
-}
-
-/// MUTATION THIS CATCHES: stamping, or emitting the resolution, under
-/// counting. The claim lands on an ancestor, so a stamping mutant has a
-/// different path to write and the body moves.
-#[tokio::test]
-async fn under_counting_the_body_is_byte_identical_to_before() {
-    let (status, body) = call(Mode::Counting, SUBPATH).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body, GOLDEN_COUNTING,
-        "counting changes no byte of the answer"
-    );
 }
 
 /// The resolution entry under `_meta`, if any.
@@ -145,7 +114,7 @@ fn note(claimed: &str) -> String {
 /// content note.
 #[tokio::test]
 async fn under_enforcement_a_subpath_claim_lands_at_its_ancestor_with_exact_false() {
-    let (status, body) = call(Mode::Enforcing, SUBPATH).await;
+    let (status, body) = call(SUBPATH).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         resolution(&body),
@@ -153,6 +122,10 @@ async fn under_enforcement_a_subpath_claim_lands_at_its_ancestor_with_exact_fals
         "{body}"
     );
     assert_eq!(last_text(&body), Some(note(SUBPATH)), "{body}");
+    assert!(
+        !body.contains("yadgar:project:"),
+        "the id never reaches the caller: {body}"
+    );
 }
 
 /// A case-folded claim is exact, but the caller is still told: the stamped
@@ -162,7 +135,7 @@ async fn under_enforcement_a_subpath_claim_lands_at_its_ancestor_with_exact_fals
 #[tokio::test]
 async fn under_enforcement_a_case_folded_claim_is_told_its_registered_spelling() {
     let folded = "YadgarHQ/Docs";
-    let (status, body) = call(Mode::Enforcing, folded).await;
+    let (status, body) = call(folded).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(
         resolution(&body),
@@ -178,7 +151,7 @@ async fn under_enforcement_a_case_folded_claim_is_told_its_registered_spelling()
 /// MUTATION THIS CATCHES: emitting on every resolution.
 #[tokio::test]
 async fn under_enforcement_a_byte_identical_claim_is_told_nothing() {
-    let (status, body) = call(Mode::Enforcing, ROW).await;
+    let (status, body) = call(ROW).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(resolution(&body), None, "{body}");
     assert_eq!(parsed(&body).pointer("/result/_meta"), None, "{body}");
@@ -192,12 +165,18 @@ async fn under_enforcement_a_byte_identical_claim_is_told_nothing() {
     );
 }
 
-/// A refusal under enforcement is the same bytes it was before stamping.
+/// A name no row the caller may reach holds: the caller's own namespace, and
+/// the command that creates it (R4), never `PROJECT_UNRESOLVABLE`.
 #[tokio::test]
-async fn under_enforcement_a_refusal_is_byte_identical_to_before() {
-    let (status, body) = call(Mode::Enforcing, "nobody/x").await;
+async fn an_unregistered_name_is_refused_personal_naming_the_cli() {
+    let (status, body) = call("nobody/x").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert_eq!(body, GOLDEN_REFUSED, "a refusal is unchanged by stamping");
+    let v = parsed(&body);
+    assert_eq!(
+        v.pointer("/error/data/reason"),
+        Some(&json!("PROJECT_UNREGISTERED_PERSONAL"))
+    );
+    assert_eq!(v.pointer("/error/message"), Some(&json!(REFUSED_PROSE)));
 }
 
 /// The resolution MERGES into a result `_meta` that already holds keys, and the

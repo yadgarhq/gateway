@@ -10,7 +10,7 @@ use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 
 use super::super::registry::install;
 use super::*;
-use crate::pb::yadgar::project::v1::{DeclaredGrant, GrantLevel};
+use crate::pb::yadgar::project::v1::{DeclaredGrant, GrantLevel, ProjectKind};
 use crate::test_accounts::{id, path};
 
 const REFUSED: &str = "yadgar_gateway_project_refusal_total";
@@ -36,7 +36,15 @@ fn wire(
     aliases: &[&str],
     grants: Vec<DeclaredGrant>,
 ) -> RegisteredPath {
+    let kind = if p.starts_with("local/") {
+        ProjectKind::Local
+    } else {
+        ProjectKind::Org
+    };
     RegisteredPath {
+        id: format!("yadgar:project:{p}"),
+        kind: kind as i32,
+        version: 1,
         path: path(p),
         status: status as i32,
         aliases: aliases.iter().map(|a| path(a)).collect(),
@@ -127,14 +135,10 @@ fn call(
     let teams: Vec<String> = teams.iter().map(|t| (*t).to_string()).collect();
     let answer = metrics::with_local_recorder(&recorder, || {
         rt.block_on(async {
-            Validator::new(
-                Registry::loaded_from(rows()),
-                Mode::Enforcing,
-                dead_channel(),
-            )
-            .with_org_grants(org_grants)
-            .check(&path(claimed), access, &id(user), &teams, "a-request-id")
-            .await
+            Validator::new(Registry::loaded_from(rows()), dead_channel())
+                .with_org_grants(org_grants)
+                .check(&path(claimed), access, &id(user), &teams, "a-request-id")
+                .await
         })
     });
     (answer, counted(&snapshotter))
@@ -271,12 +275,13 @@ fn red_10_the_highest_level_the_callers_teams_hold_wins() {
 #[test]
 fn red_11_a_grant_on_a_private_row_is_ignored() {
     for knob in [Counting, Enforcing] {
+        // Not bob's row, so not in his candidate set, whatever grant it holds.
         let (answer, counts) = call(knob, Read, "bob", &[ADMINS], "local/alice/solo");
-        assert_eq!(token(answer), "PROJECT_NOT_MEMBER", "{knob:?}");
+        assert_eq!(token(answer), "PROJECT_UNREGISTERED_PERSONAL", "{knob:?}");
         assert_eq!(
             counts,
-            vec![one(REFUSED, "PROJECT_NOT_MEMBER")],
-            "{knob:?}: no shadow count on a private row"
+            vec![one(REFUSED, "PROJECT_UNREGISTERED_PERSONAL")],
+            "{knob:?}: no shadow count on an owned row"
         );
         let (answer, counts) = call(knob, Write, "alice", &[], "local/alice/solo");
         assert!(answer.is_ok(), "{knob:?}: the owner: {:?}", answer.err());
@@ -305,7 +310,10 @@ fn red_12_an_org_row_with_no_effective_grant_is_denied_and_moves_the_gauge() {
 
     let recorder = DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
-    metrics::with_local_recorder(&recorder, || install(&Registry::never_loaded(), rows()));
+    metrics::with_local_recorder(&recorder, || {
+        let registry = Registry::never_loaded();
+        install(&registry, registry.begin(), rows())
+    });
     let gauge = snapshotter
         .snapshot()
         .into_vec()
@@ -331,7 +339,7 @@ fn the_registry_path_count_is_a_gauge_set_on_every_load() {
     let smaller = all[..2].to_vec();
     let mut sizes = Vec::new();
     for set in [all, smaller] {
-        metrics::with_local_recorder(&recorder, || install(&registry, set));
+        metrics::with_local_recorder(&recorder, || install(&registry, registry.begin(), set));
         let size = registry.loaded().expect("a loaded set").len();
         let gauge = snapshotter
             .snapshot()

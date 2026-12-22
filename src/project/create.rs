@@ -1,160 +1,313 @@
-//! `create_project`'s call to `project` (ADR-1767): the caller's own private
-//! row, registered through `ProjectService.RegisterPrivateProject`, then this
-//! replica's registry reloaded.
+//! The four owned-row verbs behind `POST /project/{create,rename,archive,
+//! unarchive}` (ADR-1784, ADR-1785 OQ7), relayed to `ProjectService`.
 //!
-//! Split out of [`super`] for the file-size ceiling. A child module, so it
-//! reads the validator's private `project` channel and `registry` without
-//! either being widened.
+//! **ONLY A HUMAN CREATES (R4).** The `create_project` MCP tool is gone; the
+//! CLI reaches these through attested HTTP routes (`crate::http`), so no
+//! agent's tool catalogue names them.
 //!
-//! **THE PATH IS NEVER SENT.** `project` builds `local/<seg>/<repo>` from
-//! `scope.user_id`. Under `Attestation::Iam` that id is the one `iam`
-//! resolved from the bearer token, so the caller cannot name another
-//! account's segment. Under `Attestation::TrustedHeaders` (development only)
-//! the gateway never reaches this call: `create_project` answers a fixed
-//! refusal first (yaadgaar #1068).
+//! **THE STORE DECIDES; THE GATEWAY RELAYS.** `project` checks the name grammar
+//! for the kind, and project-db enforces R2 (`PROJECT_NAMESPACE_RESERVED`), the
+//! owner rule and the seeder-only archive of org rows. Their refusals reach the
+//! caller unchanged ([`crate::http`] maps the code). The gateway resolves the
+//! NAME of an existing row in the caller's candidate set so it can send the
+//! row's version as `expect_version`.
+//!
+//! **A CHANGE RELOADS THIS REPLICA** with the poll's own load, bounded by the
+//! verb's deadline, so the serving replica resolves the new state at once. The
+//! broadcast to the other replicas is the caller's (`crate::registry_broadcast`).
+//! A create that answers `existed: true` changed nothing and reloads nothing.
 
-use crate::pb::yadgar::common::v1::{Idempotency, Scope};
+use crate::pb::yadgar::common::v1::{Idempotency, Meta, Scope};
 use crate::pb::yadgar::project::v1::{
-    project_service_client::ProjectServiceClient, ProjectServiceRegisterPrivateProjectRequest,
+    project_service_client::ProjectServiceClient, ProjectKind, ProjectServiceArchiveProjectRequest,
+    ProjectServiceCreateProjectRequest, ProjectServiceRenameProjectRequest,
+    ProjectServiceUnarchiveProjectRequest, ProjectStatus,
 };
-use crate::upstream::CallError;
+use crate::upstream::{request_id::Carrying, CallError};
 
-use super::registry::{install, load};
-use super::{Listed, Validator};
+use super::registry::{install, load, Class};
+use super::{classify, Denied, Outcome, Reason, Refusal, Validator};
+
+/// The kind a create asks for. Org rows are the seeder's (ADR-0936).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Private,
+    Local,
+}
+
+/// A verb on an existing owned row, named by the caller's name for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OwnedVerb {
+    Rename { to: String },
+    Archive,
+    Unarchive,
+}
+
+/// The row a verb answered, in the shape every route answers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Changed {
+    pub id: String,
+    pub name: String,
+    pub kind: &'static str,
+    pub status: &'static str,
+    /// Only a create answers it; `true` means nothing changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existed: Option<bool>,
+}
+
+impl Changed {
+    /// Whether the store changed a row, so this replica reloaded and the
+    /// change is broadcast. A repeat create changed nothing.
+    pub fn changed(&self) -> bool {
+        self.existed != Some(true)
+    }
+
+    fn of(meta: Option<Meta>, name: String, kind: i32, status: i32) -> Self {
+        Self {
+            id: meta.map(|m| m.id).unwrap_or_default(),
+            name,
+            kind: match ProjectKind::try_from(kind) {
+                Ok(ProjectKind::Private) => "private",
+                Ok(ProjectKind::Local) => "local",
+                Ok(ProjectKind::Org) => "org",
+                Ok(ProjectKind::Unspecified) | Err(_) => "unspecified",
+            },
+            status: if status == ProjectStatus::Archived as i32 {
+                "archived"
+            } else {
+                "active"
+            },
+            existed: None,
+        }
+    }
+}
+
+/// Why a verb did not answer a row.
+#[derive(Debug)]
+pub enum ChangeError {
+    /// The name did not resolve to a row the caller may act on.
+    Denied(Denied),
+    /// `project` (or the store behind it) refused or failed.
+    Upstream(tonic::Status),
+}
+
+impl From<tonic::Status> for ChangeError {
+    fn from(status: tonic::Status) -> Self {
+        Self::Upstream(status)
+    }
+}
+
+fn idempotency() -> Option<Idempotency> {
+    Some(Idempotency {
+        key: crate::idempotency_key(),
+    })
+}
 
 impl Validator {
-    /// Register the caller's own private project for `repo`, and answer its
-    /// row in the `list_projects` shape.
-    ///
-    /// **A KEY PER CALL, minted here, and none from the caller.** A repeat by
-    /// the same owner for an existing own path answers that row under any key
-    /// (ADR-1767 Q2), so a retry is safe without one, and a client key would
-    /// only add a way to be refused.
-    ///
-    /// **ONE DEADLINE FOR THE WHOLE CALL: the chart's
-    /// `project.requestTimeoutSeconds`** ([`crate::upstream::Upstream::timeout`]),
-    /// taken once at the start. The register is sent under it, with
-    /// `grpc-timeout` stated and cut at, as every other upstream call is
-    /// (ADR-1019). The reload gets only the time the register left: its pages
-    /// keep their own page deadline, and the whole load is cut at the same end.
-    ///
-    /// **ON SUCCESS THIS REPLICA RELOADS**, with the poll's own `load` and
-    /// `install`, so `list_projects` and a scoped call here see the row at
-    /// once. A reload that fails or runs out of time is logged at warn and
-    /// does NOT fail the create: the row is registered, and the poll converges
-    /// within `projectValidation.registryPollSeconds`, as it does on every
-    /// other replica. A poll that STARTED before the create and finishes after
-    /// this reload can briefly reinstall the older set; the next poll puts the
-    /// row back.
+    /// `POST /project/create`: relay `CreateProject` with the attested scope.
     ///
     /// # Errors
     ///
-    /// `project`'s refusal, unchanged — `INVALID_ARGUMENT` for a repo that is
-    /// not canonical `<owner>/<repo>`, `PERMISSION_DENIED` for a wiring fault
-    /// — `DEADLINE_EXCEEDED` naming `project` when the gateway's own deadline
-    /// ran out before the register answered, or `INTERNAL` when an OK answer
-    /// has no `path` or no `meta`, which breaks `project`'s contract.
-    pub async fn register_private(
+    /// `project`'s refusal or failure, unchanged.
+    pub async fn create(
         &self,
         scope: &Scope,
-        repo: &str,
+        kind: Kind,
+        name: &str,
         display_name: &str,
-        request_id: &str,
-    ) -> Result<Listed, tonic::Status> {
-        let request = ProjectServiceRegisterPrivateProjectRequest {
-            idempotency: Some(Idempotency {
-                key: crate::idempotency_key(),
-            }),
+    ) -> Result<Changed, ChangeError> {
+        let request = ProjectServiceCreateProjectRequest {
+            idempotency: idempotency(),
             scope: Some(scope.clone()),
-            repo: repo.to_string(),
+            kind: match kind {
+                Kind::Private => ProjectKind::Private,
+                Kind::Local => ProjectKind::Local,
+            } as i32,
+            name: name.to_string(),
             display_name: display_name.to_string(),
         };
-        let mut client = ProjectServiceClient::new(crate::upstream::request_id::carrying(
-            self.project.channel(),
-            request_id,
-        ));
-        let timeout = self.project.timeout();
-        let end = tokio::time::Instant::now() + timeout;
+        let end = self.end();
+        let mut client = self.client(&scope.request_id);
         let answer = self
-            .project
-            .call(yadgar_dial::Deadline::after(timeout), request, |r| {
-                client.register_private_project(r)
-            })
-            .await
-            .map_err(|e| match e {
-                CallError::Expired => tonic::Status::deadline_exceeded(format!(
-                    "project did not answer within {}s",
-                    timeout.as_secs()
-                )),
-                CallError::Answered(status) => {
-                    // THE ONLY PLACE A TRANSPORT FAILURE'S DETAIL IS WRITTEN
-                    // DOWN (yaadgaar #452), as `tools::bounded` does for `task`:
-                    // the caller reads `reason::TRANSPORT_FAILED`.
-                    if std::error::Error::source(&status).is_some() {
-                        tracing::warn!(
-                            request_id,
-                            tool = "create_project",
-                            error = ?status,
-                            "a project call failed below gRPC"
-                        );
-                    }
-                    status
-                }
-            })?
-            .into_inner();
-        // AN OK ANSWER CARRIES BOTH, by project's contract; one without either is a
-        // `project` defect, never a success the caller could build on.
-        if answer.path.is_empty() || answer.meta.is_none() {
-            return Err(tonic::Status::internal(
-                "project answered RegisterPrivateProject OK with no path or no meta, which \
-                 breaks project's contract",
-            ));
-        }
-        self.reload(request_id, end).await;
-        Ok(self.row(answer.path, &scope.user_id))
+            .relay(&scope.request_id, request, |r| client.create_project(r))
+            .await?;
+        let mut changed = Changed::of(answer.meta, answer.name, answer.kind, answer.status);
+        changed.existed = Some(answer.existed);
+        self.after(&changed, &scope.request_id, end).await?;
+        Ok(changed)
     }
 
-    /// Load the registry and install it on THIS replica, cut at `end`; a
-    /// failure or a cut is a warn.
-    async fn reload(&self, request_id: &str, end: tokio::time::Instant) {
+    /// `POST /project/{rename,archive,unarchive}`: resolve `name` EXACTLY in
+    /// the caller's candidate set, then relay with the row's version.
+    ///
+    /// # Errors
+    ///
+    /// [`ChangeError::Denied`] when the name names no row the caller may act
+    /// on; otherwise `project`'s refusal or failure, unchanged.
+    pub async fn change(
+        &self,
+        scope: &Scope,
+        name: &str,
+        verb: OwnedVerb,
+    ) -> Result<Changed, ChangeError> {
+        let (row_name, version) = self.exact_row(scope, name).await?;
+        let (idempotency, end) = (idempotency(), self.end());
+        let mut client = self.client(&scope.request_id);
+        let request_id = scope.request_id.as_str();
+        let scope = Some(scope.clone());
+        let changed = match verb {
+            OwnedVerb::Rename { to } => {
+                let request = ProjectServiceRenameProjectRequest {
+                    idempotency,
+                    scope,
+                    from_name: row_name,
+                    to_name: to,
+                    expect_version: version,
+                };
+                let a = self
+                    .relay(request_id, request, |r| client.rename_project(r))
+                    .await?;
+                Changed::of(a.meta, a.name, a.kind, a.status)
+            }
+            OwnedVerb::Archive => {
+                let request = ProjectServiceArchiveProjectRequest {
+                    idempotency,
+                    scope,
+                    name: row_name,
+                    expect_version: version,
+                };
+                let a = self
+                    .relay(request_id, request, |r| client.archive_project(r))
+                    .await?;
+                Changed::of(a.meta, a.name, a.kind, a.status)
+            }
+            OwnedVerb::Unarchive => {
+                let request = ProjectServiceUnarchiveProjectRequest {
+                    idempotency,
+                    scope,
+                    name: row_name,
+                    expect_version: version,
+                };
+                let a = self
+                    .relay(request_id, request, |r| client.unarchive_project(r))
+                    .await?;
+                Changed::of(a.meta, a.name, a.kind, a.status)
+            }
+        };
+        self.after(&changed, request_id, end).await?;
+        Ok(changed)
+    }
+
+    /// Reload this replica's registry once, bounded by `project`'s timeout.
+    ///
+    /// The broadcast subscriber's reload (`crate::registry_broadcast`). A
+    /// failed reload keeps the previous set and logs; the poll retries.
+    pub async fn reload(&self, request_id: &str) {
+        self.reload_until(request_id, self.end()).await;
+    }
+
+    /// The row the caller names EXACTLY (no soft landing: a verb acts on the
+    /// row named, never on an ancestor), and its version.
+    async fn exact_row(&self, scope: &Scope, name: &str) -> Result<(String, u64), ChangeError> {
+        let request_id = &scope.request_id;
+        let Some(loaded) = self.registry.loaded() else {
+            let refusal = Refusal::bare(Reason::RegistryUnavailable);
+            return Err(ChangeError::Denied(self.refuse(refusal, request_id).await));
+        };
+        let refusal = match classify(&loaded, name, &scope.user_id) {
+            Outcome::Resolved { at, exact: true } => {
+                let row = loaded.row(at);
+                if row.class != Class::Unspecified {
+                    return Ok((row.name.clone(), row.version));
+                }
+                Refusal::bare(Reason::NotMember)
+            }
+            Outcome::Resolved { exact: false, .. } => Refusal::unregistered(name),
+            Outcome::Refused(refusal) => refusal,
+        };
+        Err(ChangeError::Denied(self.refuse(refusal, request_id).await))
+    }
+
+    fn end(&self) -> tokio::time::Instant {
+        tokio::time::Instant::now() + self.project.timeout()
+    }
+
+    fn client(&self, request_id: &str) -> ProjectServiceClient<Carrying> {
+        ProjectServiceClient::new(crate::upstream::request_id::carrying(
+            self.project.channel(),
+            request_id,
+        ))
+    }
+
+    /// One bounded call to `project`, its failure as a `tonic::Status`.
+    async fn relay<M, T, F, Fut>(
+        &self,
+        request_id: &str,
+        request: M,
+        rpc: F,
+    ) -> Result<T, tonic::Status>
+    where
+        F: FnOnce(tonic::Request<M>) -> Fut,
+        Fut: std::future::Future<Output = Result<tonic::Response<T>, tonic::Status>>,
+    {
+        let timeout = self.project.timeout();
+        let deadline = yadgar_dial::Deadline::after(timeout);
+        match self.project.call(deadline, request, rpc).await {
+            Ok(answer) => Ok(answer.into_inner()),
+            Err(CallError::Expired) => Err(tonic::Status::deadline_exceeded(format!(
+                "project did not answer within {}s",
+                timeout.as_secs()
+            ))),
+            Err(CallError::Answered(status)) => {
+                if std::error::Error::source(&status).is_some() {
+                    tracing::warn!(request_id, error = ?status, "a project call failed below gRPC");
+                }
+                Err(status)
+            }
+        }
+    }
+
+    /// After a verb answered: refuse an answer with no id (a broken
+    /// contract), and reload this replica when the row changed.
+    async fn after(
+        &self,
+        changed: &Changed,
+        request_id: &str,
+        end: tokio::time::Instant,
+    ) -> Result<(), tonic::Status> {
+        if changed.id.is_empty() {
+            return Err(tonic::Status::internal(
+                "project answered OK with no row id, which breaks project's contract",
+            ));
+        }
+        if changed.changed() {
+            self.reload_until(request_id, end).await;
+        }
+        Ok(())
+    }
+
+    async fn reload_until(&self, request_id: &str, end: tokio::time::Instant) {
+        let ticket = self.registry.begin();
         let loaded = tokio::time::timeout_at(end, load(&self.project))
             .await
             .unwrap_or_else(|_| {
                 Err(tonic::Status::deadline_exceeded(
-                    "the reload did not finish within the create's deadline",
+                    "the reload did not finish within the deadline",
                 ))
             });
         match loaded {
-            Ok(rows) => install(&self.registry, rows),
+            Ok(rows) => install(&self.registry, ticket, rows),
             Err(e) => tracing::warn!(
                 error = %e,
                 request_id,
-                // The id the failed LOAD sent, which `load` leaves on the status.
                 load_request_id = e
                     .metadata()
                     .get(crate::upstream::request_id::HEADER)
                     .and_then(|v| v.to_str().ok())
                     .unwrap_or_default(),
-                "a private project was registered, but this replica could not reload the \
-                 registry; the poll will pick the row up"
+                "this replica could not reload the project registry; the previous set stays in \
+                 force and the poll will pick the change up"
             ),
         }
-    }
-
-    /// The created row as `list_projects` lists it. The response carries no
-    /// status, so it is read from the reloaded set when that holds the row,
-    /// and is `active` otherwise: a fresh private row is active, and nothing
-    /// archives a private row today (ADR-1767 leaves archive undecided).
-    fn row(&self, path: String, user_id: &str) -> Listed {
-        let reloaded = self.listing(user_id, &[]).and_then(|rows| {
-            rows.into_iter()
-                .find(|r| r.path.eq_ignore_ascii_case(&path))
-        });
-        reloaded.unwrap_or(Listed {
-            path,
-            status: "active",
-            kind: "private",
-            access: "owner",
-        })
     }
 }

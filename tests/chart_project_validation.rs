@@ -1,25 +1,14 @@
-//! The chart ships `counting`, and this is where that stops being a comment.
+//! The chart's project-validation knobs, read as text.
 //!
-//! **THE VALUE IN `chart/values.yaml` IS THE WHOLE OF WHAT PROTECTS THE ESTATE
-//! IN THIS RELEASE.** `crate::project::Mode` has no compiled-in default
-//! (ADR-0569), so the mode is whatever the chart renders — and ledger 829 records
-//! 18 of 19 repositories unregistered, so a chart that rendered `enforcing`
-//! refuses essentially every call in the estate. Nothing in the Rust tests can
-//! see that edit: every one of them names its mode explicitly, which is correct
-//! for what they assert and is exactly why the shipped VALUE needs its own
-//! assertion.
+//! **`projectValidation.mode` IS REMOVED (OQ2, plans/projects-refactor-
+//! 2026-12-22.md).** Name resolution is always enforced. `values.yaml` keeps the
+//! key with no value, so the closed schema still names it, and
+//! `templates/render-checks.yaml` fails a render that sets it, naming the plan.
+//! The render itself is asserted by hand with `helm template` in the PR (no
+//! Rust test here runs helm, and `scripts/tests/` is hook surface); this file
+//! pins both halves as text.
 //!
-//! **THE FLIP IS MEANT TO BE A ONE-LINE CHANGE, and this test is the line that
-//! argues with it.** Reddening here is the intended behaviour of a deliberate
-//! flip: whoever performs it reads the gate in `plans/project-validation.md`,
-//! changes the value, and changes this literal in the same pull request. What the
-//! test prevents is the flip arriving as a side effect of something else — a
-//! values reshuffle, a merge resolution, a copied block.
-//!
-//! **THE LITERAL IS SPELLED HERE (ADR-0599).** Comparing the chart against
-//! `crate::project::Mode::Counting`'s own parse would pass through any rename of
-//! the word, and the word is an interface: the deployment renders it and the
-//! binary parses it.
+//! **THE LITERALS ARE SPELLED HERE (ADR-0599).**
 
 use std::path::PathBuf;
 
@@ -77,23 +66,36 @@ fn nested_scalar(parent: &str, key: &str) -> String {
     found.remove(0)
 }
 
-/// **THE SHIPPED MODE IS `counting`, WHICH REFUSES NOBODY.**
-///
-/// If this reds and you did not mean to flip enforcement, the chart has been
-/// changed under you. If you DID mean to flip it: read
-/// `plans/project-validation.md`'s three-legged gate first — one probe per reason
-/// class observed to move its own counter before the window opens, then a window
-/// over which `yadgar_gateway_project_refusal_total` increases by zero while
-/// `yadgar_gateway_project_resolution_total` increases by more than zero — and
-/// change this literal in the same pull request that changes the value.
+/// The removed knob ships with no value, and any value a values file sets
+/// fails the render with a message naming the plan.
 #[test]
-fn the_chart_ships_the_counting_mode_and_refuses_nobody() {
+fn the_removed_mode_ships_null_and_a_set_value_fails_the_render_naming_the_plan() {
     assert_eq!(
         nested_scalar("projectValidation", "mode"),
-        "counting",
-        "the chart's project-validation mode moved. `counting` is the only value that refuses \
-         nobody, and with the registry as seeded today `enforcing` refuses essentially every \
-         call in the estate (ledger 829)"
+        "null",
+        "projectValidation.mode is removed; the key stays only so the closed schema names it"
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/templates/render-checks.yaml");
+    let checks = std::fs::read_to_string(&path).expect("render-checks.yaml is readable");
+    let guard = r#"{{- if not (kindIs "invalid" .Values.projectValidation.mode) }}"#;
+    let at = checks
+        .find(guard)
+        .expect("render-checks.yaml fails a render that sets projectValidation.mode");
+    let block = &checks[at..];
+    let end = block.find("{{- end }}").expect("the guard closes");
+    let block = &block[..end];
+    assert!(block.contains("{{- fail"), "{block}");
+    assert!(
+        block.contains("plans/projects-refactor-2026-12-22.md"),
+        "the failure names the plan: {block}"
+    );
+    let deployment = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/templates/deployment.yaml"),
+    )
+    .expect("deployment.yaml is readable");
+    assert!(
+        !deployment.contains("YADGAR_PROJECT_VALIDATION_MODE"),
+        "the binary no longer reads the mode, so the chart no longer renders it"
     );
 }
 

@@ -52,12 +52,10 @@ pub async fn attest(
 ) -> Result<Attested, AttestError> {
     let access = claimed.access;
     let mut attested = attested(how, iam, cache, credential, claimed, request_id).await?;
-    // COUNTED ALWAYS, REFUSED AND STAMPED ONLY WHERE THE DEPLOYMENT SAYS SO.
-    // In the shipped `counting` mode this answers `Ok(None)` for every claim,
-    // having recorded which terminal state it reached, and the scope keeps the
-    // claim. Under `enforcing` a resolution answers the registered path the
-    // claim landed on, and that path REPLACES the claim — by assignment, so the
-    // only `Scope { … }` literal stays in [`scope`].
+    // THE NAME BECOMES AN ID (ADR-1781), always: a refusal is answered (OQ2),
+    // and a resolution REPLACES the claim with the row's id — by assignment, so
+    // the only `Scope { … }` literal stays in [`scope`]. A read also carries the
+    // read set (OQ1); a write carries none.
     let stamp = projects
         .resolve(
             &attested.scope.project_id,
@@ -68,10 +66,9 @@ pub async fn attest(
         )
         .await
         .map_err(AttestError::Project)?;
-    if let Some(stamp) = stamp {
-        attested.scope.project_id = stamp.path;
-        attested.exact = Some(stamp.exact);
-    }
+    attested.scope.project_id = stamp.id.clone();
+    attested.scope.project_ids = stamp.project_ids(access);
+    attested.resolution = Some(stamp);
     Ok(attested)
 }
 
@@ -151,7 +148,7 @@ async fn attested(
     match how {
         Attestation::TrustedHeaders => Ok(Attested {
             // Nothing is resolved yet: `attest` sets it under enforcement.
-            exact: None,
+            resolution: None,
             limits: Overrides::default(),
             // FALSE, and the field's own comment carries the argument: no
             // credential was resolved here, so there is nothing that could have
@@ -298,7 +295,7 @@ pub(super) fn from_resolved(
     }
     Ok(Attested {
         // Nothing is resolved yet: `attest` sets it under enforcement.
-        exact: None,
+        resolution: None,
         limits: overrides_from(resolved.rate_limit_overrides)?,
         // D73'S FLAG, ARRIVING AT LAST. It has been on the wire since
         // `ResolveCredentialResponse` grew it and was discarded here, so the
@@ -430,6 +427,8 @@ pub(super) fn scope(
         // ADR-0522's shipped default here would state a policy the deployment
         // never wrote, in a message that looks exactly like one it did.
         owner_reads_own_record,
+        // Filled only by [`attest`], after resolution: the claim is a name here.
+        project_ids: Vec::new(),
     }
 }
 
