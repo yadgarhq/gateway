@@ -151,6 +151,7 @@ nil here and is refused too.
       (dict "key" "task.port" "value" .Values.task.port "min" 1 "max" 65535)
       (dict "key" "iam.port" "value" .Values.iam.port "min" 1 "max" 65535)
       (dict "key" "project.port" "value" .Values.project.port "min" 1 "max" 65535)
+      (dict "key" "tag.port" "value" .Values.tag.port "min" 1 "max" 65535)
       (dict "key" "service.port" "value" .Values.service.port "min" 1 "max" 65535)
       (dict "key" "projectValidation.registryPollSeconds" "value" .Values.projectValidation.registryPollSeconds)
       (dict "key" "credentialCache.ttlSeconds" "value" .Values.credentialCache.ttlSeconds)

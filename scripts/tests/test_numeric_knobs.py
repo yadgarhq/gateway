@@ -151,6 +151,7 @@ PORT_KNOBS = [
     ("task.port", "TASK_PORT"),
     ("iam.port", "IAM_PORT"),
     ("project.port", "PROJECT_PORT"),
+    ("tag.port", "TAG_PORT"),
 ]
 BAD_WHOLE = [1.5, 0.5, -1, "-1", "1.5", "abc", "", "0123", "08", "1e3", "1" * 19, 1e18, 1e20,
              True, [], {}, None]

@@ -628,3 +628,11 @@ message Idempotency {
 //                               organisation namespace the seeder declares,
 //                               so no user may create or rename a project
 //                               into it (ADR-1781).
+//   UNKNOWN_TAG                 NOT_FOUND: a tag curation RPC's id, or
+//                               AliasTag's canonical_urn, names no tag row
+//                               (yadgar.tag.v1; ADR-1795).
+//   VERSION_MISMATCH            FAILED_PRECONDITION: the row as read is not
+//                               at expect_version. ADR-1042's token, defined
+//                               on yadgar.taskapi.v1.EditTaskRequest and not
+//                               a new one; yadgar.tag.v1's curation RPCs
+//                               emit it too (ADR-1795).

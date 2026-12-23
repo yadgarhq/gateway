@@ -5,9 +5,9 @@
 # over `chart/values.yaml` before it runs, with `-f chart/ci/values.yaml`.
 #
 # WHY THIS FILE EXISTS (ADR-0845, ledger 965, 1278). `task.tls.enabled`,
-# `iam.tls.enabled` and `project.tls.enabled` are each `required` in
-# `values.schema.json` with NO chart default: `chart/values.yaml` declares no
-# value for any of the three, by design, so a bare `helm lint --strict` or
+# `iam.tls.enabled`, `project.tls.enabled` and `tag.tls.enabled` are each
+# `required` in `values.schema.json` with NO chart default: `chart/values.yaml`
+# declares no value for any of the four, by design, so a bare `helm lint --strict` or
 # `helm template` with no values file refuses on the missing key. An
 # adopter — argocd's `applications/yadgar.yaml`, or any other values file —
 # supplies the real value; this file is what lets the chart's OWN offline
@@ -30,8 +30,6 @@ project:
   tls:
     enabled: true
 
-# Tag S8's K-8 expand: `tag.tls.enabled` is declared and optional in this chart
-# version, stated here at the value the contract will require.
 tag:
   tls:
     enabled: true

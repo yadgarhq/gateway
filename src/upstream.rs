@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use tonic::transport::Channel;
 
-pub use tls::{TlsConfigError, UpstreamTls, IAM, PROJECT, TASK};
+pub use tls::{TlsConfigError, UpstreamTls, IAM, PROJECT, TAG, TASK};
 
 mod tls;
 
@@ -33,7 +33,7 @@ mod tls;
 /// `call` and not by `dial`. A separate field on the state would let the
 /// ceiling and the dialled value drift.
 ///
-/// ONE type for all three upstreams, named three ways below, because the three
+/// ONE type for all four upstreams, named four ways below, because the four
 /// carry the same pair for the same reason.
 ///
 /// No `From<Channel>` and no default: the value comes from the chart (ADR-0569).
@@ -132,6 +132,9 @@ pub type IamUpstream = Upstream;
 
 /// The `project` upstream.
 pub type ProjectUpstream = Upstream;
+
+/// The `tag` upstream (tag S8).
+pub type TagUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -295,7 +298,23 @@ pub async fn connect_project(
     dial(host, port, tls, timeout).await
 }
 
-/// The one dial all three `connect_*` share: `tls` picks the transport and
+/// Connect to `tag`, the tag module's logic tier (tag S8).
+///
+/// **LAZY, FOR `project`'s REASON**: an absent `tag` must cost the four
+/// `/admin/*-tag` routes a 503, never a gateway that does not boot. Nothing
+/// else in this process calls `tag`. What fails the boot is what fails it for
+/// the other three: a host that is not a URI authority, and material that
+/// cannot be used.
+pub async fn connect_tag(
+    host: &str,
+    port: u16,
+    tls: Option<&UpstreamTls>,
+    timeout: Duration,
+) -> Result<Channel, yadgar_dial::BalanceError> {
+    dial(host, port, tls, timeout).await
+}
+
+/// The one dial all four `connect_*` share: `tls` picks the transport and
 /// `timeout` is the per-request bound [`request_timeout`] read.
 async fn dial(
     host: &str,
@@ -320,7 +339,7 @@ async fn dial(
 /// vanished peer, and at 60 or above the ingress has already given up.
 ///
 /// The variable and the chart key are both built from `prefix`, the same way
-/// [`UpstreamTls::from_lookup`] builds its names, so the three hops cannot
+/// [`UpstreamTls::from_lookup`] builds its names, so the four hops cannot
 /// drift apart. The error is rendered with its whole `source()` chain: the
 /// parse reason of a non-numeric value sits one layer below the head.
 pub fn request_timeout(

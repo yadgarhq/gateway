@@ -29,7 +29,7 @@ from test_render_checks import CHART, objects, render
 
 # `nats` since B-N3, `valkey` since B-V3 (ADR-0852): the broker and cache
 # hops present the same leaf.
-EXPECTED_UPSTREAMS = {"task", "iam", "project", "nats", "valkey"}
+EXPECTED_UPSTREAMS = {"task", "iam", "project", "tag", "nats", "valkey"}
 SECRET = "gateway-client-tls-m-agahi"
 IDENTITY = (
     "--set", f"clientCertificate.secret={SECRET}",
@@ -118,7 +118,7 @@ def test_one_upstream_alone_presents_a_mounted_identity(upstream: str) -> None:
 
 def test_no_upstream_on_mounts_no_private_key() -> None:
     # EVERY DIAL EXPLICITLY OFF: `chart/ci/values.yaml` (C-A2, ADR-0845) sets
-    # all three `tls.enabled` to `true` so a bare render satisfies the
+    # all four `tls.enabled` to `true` so a bare render satisfies the
     # schema's `required`; this case is about the all-cleartext state, so it
     # overrides every one of them back to `false` rather than relying on a
     # chart default that no longer exists.
@@ -126,6 +126,7 @@ def test_no_upstream_on_mounts_no_private_key() -> None:
         "--set", "task.tls.enabled=false",
         "--set", "iam.tls.enabled=false",
         "--set", "project.tls.enabled=false",
+        "--set", "tag.tls.enabled=false",
         "--set", "nats.tls.enabled=false",
         "--set", "valkey.tls.enabled=false",
     )

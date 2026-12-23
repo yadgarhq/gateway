@@ -16,7 +16,7 @@ mod support;
 
 use std::process::Command;
 
-use support::{cleartext_env, run_to_exit, BIN};
+use support::{cleartext_env, run_to_exit, Booted, BIN, BOOT_DEADLINE};
 
 /// The `Error: ` line from a refused boot, held to plain Display.
 fn refusal_line(status: std::process::ExitStatus, stderr: &str) -> String {
@@ -158,7 +158,7 @@ fn an_unparsable_iam_or_project_port_names_the_variable() {
 /// ADR-0925 Q-C1: each upstream's request timeout has no compiled-in default
 /// (ADR-0569). Read inside `upstreams()`, after both mounted documents, so
 /// this needs the mount namespace. Each case drops ONE variable and leaves
-/// the other two valid, so the refusal is known to name THAT variable.
+/// the other three valid, so the refusal is known to name THAT variable.
 #[test]
 fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
     for (var, key) in [
@@ -168,6 +168,7 @@ fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
             "PROJECT_REQUEST_TIMEOUT_SECONDS",
             "project.requestTimeoutSeconds",
         ),
+        ("TAG_REQUEST_TIMEOUT_SECONDS", "tag.requestTimeoutSeconds"),
     ] {
         let mut vars = cleartext_env();
         vars.retain(|(k, _)| *k != var);
@@ -180,7 +181,80 @@ fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
     }
 }
 
-/// `LISTEN` is parsed last, inside `boot::serve`, after the three dials and the
+/// Tag S8: `TAG_HOST` and `TAG_PORT` are `env_required` exactly as
+/// `PROJECT_HOST` and `PROJECT_PORT` are. Each case drops ONE variable and
+/// leaves every other valid, so the refusal is known to name THAT variable.
+#[test]
+fn an_absent_tag_host_or_port_refuses_boot_naming_the_variable() {
+    for var in ["TAG_HOST", "TAG_PORT"] {
+        let mut vars = cleartext_env();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(
+            line.contains(var) && line.contains("NOT SET"),
+            "the refusal must name {var}: {line}"
+        );
+    }
+}
+
+/// `TAG_PORT` is the fourth port parsed in the same `upstreams()`.
+#[test]
+fn an_unparsable_tag_port_names_the_variable() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "TAG_PORT");
+    vars.push(("TAG_PORT", "abc"));
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("TAG_PORT is not a port number"),
+        "the refusal must name the variable: {line}"
+    );
+}
+
+/// Tag S8, #727 item 3: 13 and 60 are each one step outside `yadgar_dial`'s
+/// 14..=59, and each refuses the boot naming `TAG_REQUEST_TIMEOUT_SECONDS`.
+/// The accepted value is the boot every other case here makes: `cleartext_env`
+/// carries 30, and `a_tag_that_nothing_answers_does_not_stop_the_boot` below
+/// boots on it.
+#[test]
+fn a_tag_request_timeout_outside_the_range_refuses_boot_naming_the_variable() {
+    for value in ["13", "60"] {
+        let mut vars = cleartext_env();
+        vars.retain(|(k, _)| *k != "TAG_REQUEST_TIMEOUT_SECONDS");
+        vars.push(("TAG_REQUEST_TIMEOUT_SECONDS", value));
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(
+            line.contains("TAG_REQUEST_TIMEOUT_SECONDS"),
+            "{value} must refuse naming the variable: {line}"
+        );
+    }
+}
+
+/// Tag S8: `TAG_HOST` and `TAG_PORT` name an address where nothing listens,
+/// and the boot still reaches the listener. The dial is lazy (ADR-0532), so an
+/// absent `tag` costs the four `/admin/*-tag` routes a 503 and never the boot.
+/// The boot line names the hop and the timeout it was dialled with.
+#[test]
+fn a_tag_that_nothing_answers_does_not_stop_the_boot() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "TAG_PORT");
+    // Port 1: nothing listens there, and a refusal is immediate.
+    vars.push(("TAG_PORT", "1"));
+    let mut gateway = Booted::start(&vars);
+    let line = gateway.wait_for_line("the tag channel line", BOOT_DEADLINE, |l| {
+        l.contains("tag channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":30"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
+/// `LISTEN` is parsed last, inside `boot::serve`, after the four dials and the
 /// project registry's own knobs resolve — so this also needs the mount
 /// namespace.
 #[test]

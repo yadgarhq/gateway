@@ -208,6 +208,25 @@ fn the_bootstrap_token_never_lists_or_revokes_one_credential() {
     }
 }
 
+/// Tag S8: the four curation verbs are for an attested administrator only.
+/// Both `Ask` values, for the reason the test above gives.
+#[test]
+fn the_bootstrap_token_never_reaches_a_tag_verb() {
+    for verb in [
+        Verb::ListTags,
+        Verb::PromoteTag,
+        Verb::AliasTag,
+        Verb::RetireTag,
+    ] {
+        for pre_minted_id in [true, false] {
+            assert!(
+                !verb.accepts_bootstrap(Ask { pre_minted_id }),
+                "the bootstrap token must never reach {verb:?}"
+            );
+        }
+    }
+}
+
 /// §6, and the row §9 names: assert ABSENCE, not an empty string.
 #[test]
 fn the_bootstrap_path_stamps_no_actor_at_all() {

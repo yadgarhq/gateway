@@ -72,6 +72,10 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        tag: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         // ONE CACHE PER STATE, for the same reason there is one limiter per state:
         // a shared one would make what a test observes depend on which test ran
         // first, which is the failure the comment above describes.
@@ -1824,6 +1828,10 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
         attestation: Attestation::Iam,
         task: crate::upstream::TaskUpstream::new(task, std::time::Duration::from_secs(1)),
         iam: crate::upstream::Upstream::new(iam, std::time::Duration::from_secs(30)),
+        tag: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         credentials: crate::attest::Credentials::new(ttl),
         // GENEROUS, unlike the shared `state_with` above, and it is load-bearing.
         // Valkey is unreachable here so D74 falls back to its local floor of
@@ -3240,3 +3248,7 @@ mod project_routes;
 /// Stage 5's stamping through the router: the resolved path and `exact` under
 /// enforcement, and the counting body byte-identical to before.
 mod stamping;
+
+/// Tag S8: the four `/admin/*-tag` curation routes against a `tag` that
+/// answers, and the ADR-1645 refusal mapping.
+mod tag_admin;

@@ -186,7 +186,7 @@ async fn an_unreachable_broker_reports_that_it_is_not_consuming() {
 // ── B-N3: TLS on the broker hop (ADR-0852, ADR-0845) ────────────────────────
 //
 // THE SWITCH IS REQUIRED WHENEVER A BROKER IS CONFIGURED, with no default in
-// the binary or the chart, and it is read through the SAME parser the three gRPC
+// the binary or the chart, and it is read through the SAME parser the four gRPC
 // hops use (`UpstreamTls::from_lookup` with prefix `NATS`), so the variable
 // names and the refusal sentences are those hops' own. What happens on the wire
 // is `tests/nats_tls.rs`, against a real TLS nats-server.

@@ -41,3 +41,15 @@ yadgar/iam/v1
 # is `iam`'s — and `buf export` copies whole files, so the store half arrives in
 # the vendored copy and is deliberately not compiled into a client.
 yadgar/project/v1
+
+# The tag module's logic tier (tag S8). This gateway is a CLIENT of
+# `TagService`, and only of its four curation RPCs: `ListTags`, `PromoteTag`,
+# `AliasTag` and `RetireTag`, called from the `/admin/*-tag` routes. Listed for
+# the reason the paths above are: an import closure brings only the messages a
+# proto references, never a service. The closure brings `yadgar/tag/v1`, whose
+# `Tag`, `TagStatus` and `ResolvedTag` the requests and responses reuse.
+#
+# NOTHING HERE REACHES `TagDbService`, which `yadgar/tag/v1` declares. That is
+# `tag`'s own upstream, exactly as `yadgar/iamdb/v1` is `iam`'s; `buf export`
+# copies the whole file, and build.rs compiles it for the messages only.
+yadgar/tagapi/v1

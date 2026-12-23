@@ -53,7 +53,7 @@ pub(crate) const TRANSPORT_FAILED: &str =
 /// listed there carries no token, so a token-shaped prefix that is not on this
 /// list is prose and keeps tonic's rendering. When a proto bump adds a token,
 /// extend this list in the same change.
-const REASON_TOKENS: [&str; 6] = [
+const REASON_TOKENS: [&str; 7] = [
     "VERSION_MISMATCH",
     "PATCH_COUNT_MISMATCH",
     "PATCH_RESULT_TOO_LARGE",
@@ -61,10 +61,16 @@ const REASON_TOKENS: [&str; 6] = [
     "PATCH_NEW_SHA256_MISMATCH",
     // The cross-module reason list (proto v2.0.0 `common.proto`, ADR-1786).
     "PROJECT_NAMESPACE_RESERVED",
+    // The tag curation RPCs' NOT_FOUND (proto v4.0.1 `common.proto`, ADR-1625,
+    // ADR-1795). The `/admin/*-tag` routes answer it as 404 (ADR-1645).
+    "UNKNOWN_TAG",
 ];
 
 /// Whether `message` starts with one of [`REASON_TOKENS`] and a colon.
-pub(super) fn has_reason_token(message: &str) -> bool {
+///
+/// `pub(crate)` for the `/admin/*-tag` routes (tag S8), which read the same
+/// list to tell a tokened refusal from an outage (ADR-1645).
+pub(crate) fn has_reason_token(message: &str) -> bool {
     message
         .split_once(':')
         .is_some_and(|(token, _)| REASON_TOKENS.contains(&token))

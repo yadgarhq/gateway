@@ -100,6 +100,10 @@ fn state_with_admin(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        tag: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         credentials: Credentials::new(Duration::from_secs(30)),
         limiter: Limiter::new(
             // Nothing listens on port 1, so every call degrades onto the local

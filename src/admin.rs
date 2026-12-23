@@ -1,7 +1,7 @@
 //! The administrative surface's decisions, apart from its plumbing (ADR-0492,
 //! D73, ledger 638).
 //!
-//! `http.rs` owns the five handlers — the routes, the bodies, the upstream
+//! `http.rs` owns the nine handlers — the routes, the bodies, the upstream
 //! calls. **This module owns everything about them that can be got wrong without
 //! failing**, because every one of those decisions is a per-handler function call
 //! in a language whose compiler cannot notice one is missing. Put here, each is a
@@ -102,12 +102,12 @@ use crate::pb::yadgar::common::v1::UnverifiedActor;
 /// what decides the shape of `deploy`'s alerting rule.
 pub const ACCEPTED: &str = "yadgar_gateway_bootstrap_accepted_total";
 
-/// The five administrative verbs `/admin` serves.
+/// The nine administrative verbs `/admin` serves.
 ///
 /// **A CLOSED ENUM RATHER THAN A STRING**, for `tools::SERVED`'s reason one
 /// module over: the set has to be stated once so that widening it is an edit to
 /// the set rather than an arm added somewhere nobody is looking. Every rule below
-/// matches on it exhaustively, so a sixth verb does not compile until each rule
+/// matches on it exhaustively, so a tenth verb does not compile until each rule
 /// has said what it means for it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
@@ -129,6 +129,14 @@ pub enum Verb {
     /// `iam.RevokeCredential`, one credential of a named user (ADR-0972 (2)).
     /// Never the bootstrap token.
     RevokeCredential,
+    /// `tag.ListTags` (tag S8). Never the bootstrap token.
+    ListTags,
+    /// `tag.PromoteTag` (tag S8). Never the bootstrap token.
+    PromoteTag,
+    /// `tag.AliasTag` (tag S8). Never the bootstrap token.
+    AliasTag,
+    /// `tag.RetireTag` (tag S8). Never the bootstrap token.
+    RetireTag,
 }
 
 /// What one administrative request asks for, as far as the bootstrap rule
@@ -243,6 +251,9 @@ impl Verb {
             // NEVER (ADR-0972 (2)): an attested administrator only, and no
             // owner self-service either.
             Verb::ListCredentials | Verb::RevokeCredential => false,
+            // NEVER (tag S8): curating the estate vocabulary is an attested
+            // administrator's work, and `tag` does not decide who that is.
+            Verb::ListTags | Verb::PromoteTag | Verb::AliasTag | Verb::RetireTag => false,
         }
     }
 }

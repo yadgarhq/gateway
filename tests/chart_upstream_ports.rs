@@ -106,7 +106,7 @@ fn upstreams() -> BTreeMap<String, (String, String)> {
         .collect()
 }
 
-/// **THE THREE KNOWN UPSTREAMS ARE FOUND, so nothing below passes vacuously.**
+/// **THE FOUR KNOWN UPSTREAMS ARE FOUND, so nothing below passes vacuously.**
 ///
 /// A parser that matched no block would make every assertion in this file true of
 /// an empty set — "passed, having checked nothing", which is the failure the
@@ -116,7 +116,8 @@ fn upstreams() -> BTreeMap<String, (String, String)> {
 #[test]
 fn every_upstream_this_chart_dials_is_discovered() {
     let found = upstreams();
-    for expected in ["task", "iam", "project"] {
+    // `tag` since tag S8: the fourth hop, and a module port like the other three.
+    for expected in ["task", "iam", "project", "tag"] {
         assert!(
             found.contains_key(expected),
             "`{expected}:` is no longer a top-level block with a `host:` and a `port:` in \
