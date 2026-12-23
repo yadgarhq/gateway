@@ -16,10 +16,14 @@ with no chart default (ADR-0845), as `project.tls.enabled` is. A values file
 that does not set it fails `helm template` with
 `tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED`.
 
+- **This is the K-8 contract.** The expand (gateway#262) declares the key as
+  optional; it must be released and pinned first, because the parent cannot
+  state a key the pinned chart does not declare.
 - **Set `tag.tls.enabled` BEFORE the pin moves**, in each place that renders
   this chart:
   1. `yadgarhq/chart` `chart/ci/values.yaml`, under `gateway:` beside
-     `project: { tls: { enabled: true } }`. Without it the parent chart's own
+     `project: { tls: { enabled: true } }`, and the `example/` values that
+     state `gateway.project.tls.enabled`. Without it the parent chart's own
      CI render fails on the first gateway pin that carries this release.
   2. `yadgarhq/argocd` `applications/yadgar.yaml`, under the gateway values
      beside `project: { tls: { enabled: true } }`. Use `true` when `tag` serves
@@ -31,8 +35,10 @@ that does not set it fails `helm template` with
   resolves.
 - **With `tag.tls.enabled: true`, the `tag-tls` Secret must exist in the
   gateway's namespace** with the CA bundle under `ca.crt` (`tag.tls.caSecret`,
-  `tag.tls.caSecretKey`). The mount is `optional: true`, so a missing Secret
-  boots and then fails each tag call; it never fails the boot.
+  `tag.tls.caSecretKey`). The mount is `optional: true`, as for every other
+  hop, so a missing Secret mounts an empty directory and the gateway EXITS at
+  boot naming `TAG_TLS_CA_FILE`'s path: the bundle is read at boot even though
+  the dial is lazy. If `tag-tls` does not exist yet, state `false`.
 - **`tag`'s own chart must admit this gateway on its ingress** NetworkPolicy
   (port 50052) when that policy is on. This chart declares no egress policy
   (`templates/networkpolicy.yaml`), so nothing changes on this side.
