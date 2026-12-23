@@ -19,10 +19,13 @@ binary is unchanged.
 It exists so the next two steps can land in order (K-8):
 
 1. After this release is pinned into `yadgarhq/chart`, state
-   `gateway.tag.tls.enabled: true` in the parent fixture
-   (`chart/ci/values.yaml`, and the `example/` values that set
-   `gateway.project.tls.enabled`), and in `yadgarhq/argocd`
-   `applications/yadgar.yaml` beside `project: { tls: { enabled: true } }`.
+   `gateway.tag.tls.enabled` in the parent fixture (`chart/ci/values.yaml`,
+   and the `example/` values that set `gateway.project.tls.enabled`), and in
+   `yadgarhq/argocd` `applications/yadgar.yaml` beside
+   `project: { tls: { enabled: true } }`. **In argocd, state `false` until
+   `platform` mints `tag-tls`** (it does not yet: `chart/values.yaml` lists no
+   `tag-tls` leaf). Under the contract, `true` with no `tag-tls` Secret in the
+   gateway's namespace exits the gateway at boot, taking MCP and login with it.
 2. Then the tag S8 contract (gateway#261) makes the key required with no
    default (ADR-0845) and dials `tag`.
 
