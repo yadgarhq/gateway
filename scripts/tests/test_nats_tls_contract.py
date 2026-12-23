@@ -40,7 +40,7 @@ SECRET = "gateway-client-tls"
 # B-V3 made its switch required too (see `test_valkey_tls_contract.py`); it is
 # under test nowhere in this file, so it is always satisfied the same way the
 # three gRPC dials are.
-DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "valkey")}
+DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "valkey")}
 NATS_VARIABLES = (
     "NATS_TLS_ENABLED",
     "NATS_TLS_CA_FILE",

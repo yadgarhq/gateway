@@ -13,24 +13,12 @@
 {{- if not (and (kindIs "map" .Values.task.tls) (hasKey .Values.task.tls "enabled") (kindIs "bool" .Values.task.tls.enabled)) }}{{ fail "task.tls.enabled must be set to true or false; it renders TASK_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.iam.tls) (hasKey .Values.iam.tls "enabled") (kindIs "bool" .Values.iam.tls.enabled)) }}{{ fail "iam.tls.enabled must be set to true or false; it renders IAM_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.project.tls) (hasKey .Values.project.tls "enabled") (kindIs "bool" .Values.project.tls.enabled)) }}{{ fail "project.tls.enabled must be set to true or false; it renders PROJECT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{/*
-  TAG S8, THE K-8 EXPAND FOR THE TAG HOP (ADR-0845). `tag.tls.enabled` is
-  OPTIONAL in this chart version and `values.yaml` declares no `tag` block, so
-  `default dict` stands in for an absent one. Nothing renders from it yet: the
-  binary does not dial `tag` until the contract, which makes the key required
-  (no default) and renders TAG_TLS_ENABLED. Stated, it must be a bool, the
-  same check the schema makes, kept here for a render that skips the schema.
-  Both values are accepted, so the parent fixture can state the value the
-  contract will use.
-*/}}
-{{- $tag := .Values.tag | default dict -}}
-{{- $tagTlsStated := and (kindIs "map" $tag) (kindIs "map" $tag.tls) (hasKey $tag.tls "enabled") -}}
-{{- if and $tagTlsStated (not (kindIs "bool" $tag.tls.enabled)) }}{{ fail "tag.tls.enabled must be true or false when it is set; the tag S8 contract renders TAG_TLS_ENABLED from it (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if not (and (kindIs "map" .Values.tag.tls) (hasKey .Values.tag.tls "enabled") (kindIs "bool" .Values.tag.tls.enabled)) }}{{ fail "tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
-  `hasKey` / `kindIs "bool"` guard as the three dials above — `required` in the
+  `hasKey` / `kindIs "bool"` guard as the four dials above — `required` in the
   schema cannot see `tls: null`, which helm coalesces away — and `true` is a
   real value: the binary dials the broker over TLS from this release.
 */}}
@@ -55,7 +43,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, THREE UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, FOUR UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -72,18 +60,18 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS A FOURTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
-  `nats.tls.enabled` joins the three dials here. Without it, the B-N4.2 shape —
+  THE BROKER HOP IS A FIFTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  `nats.tls.enabled` joins the four dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
 
-  THE CACHE HOP IS A FIFTH (B-V3, ADR-0852), for the same reason:
+  THE CACHE HOP IS A SIXTH (B-V3, ADR-0852), for the same reason:
   `valkey.tls.enabled` joins the others here, or the B-V4.2 shape — valkey
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -366,8 +354,8 @@ spec:
             #
             # THE SAME TWO PATHS FOR EVERY UPSTREAM, because there is ONE client
             # leaf: `gateway-client-tls` is this process's identity rather than a
-            # property of a hop. One volume below, three prefixes here (`task`,
-            # `iam`, `project`).
+            # property of a hop. One volume below, four prefixes here (`task`,
+            # `iam`, `project`, `tag`).
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -420,7 +408,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, three upstreams.
+            # one leaf, one mount, four upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -460,7 +448,7 @@ spec:
             - name: PROJECT_REQUEST_TIMEOUT_SECONDS
               value: {{ .Values.project.requestTimeoutSeconds | quote }}
             # RENDERED UNCONDITIONALLY (ADR-0845), the same as the two above:
-            # the third hop, configured independently of them so the three can
+            # the third hop, configured independently of them so each can
             # be cut over one at a time.
             - name: PROJECT_TLS_ENABLED
               value: {{ ternary "1" "0" .Values.project.tls.enabled | quote }}
@@ -469,7 +457,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, three upstreams — see the `iam` block above.
+            # One leaf, one mount, four upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -478,6 +466,40 @@ spec:
             {{- if .Values.project.tls.domain }}
             - name: PROJECT_TLS_DOMAIN
               value: {{ .Values.project.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            # THE TAG MODULE'S LOGIC TIER (tag S8), the fourth hop: where the four
+            # `/admin/*-tag` curation routes are sent, and nothing else. The pair
+            # matches PROJECT_HOST / PROJECT_PORT deliberately. A name that does
+            # not resolve still starts this pod: the dial is lazy (ADR-0532), so
+            # an absent `tag` costs those four routes a 503. See values.yaml.
+            - name: TAG_HOST
+              value: {{ .Values.tag.host | quote }}
+            - name: TAG_PORT
+              value: {{ .Values.tag.port | int64 | quote }}
+            # The per-request bound on this hop (ADR-0925 Q-C1), and the
+            # `grpc-timeout` tag is told (ADR-1019). Required by the binary with
+            # no default; the schema holds the range. See values.yaml.
+            - name: TAG_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.tag.requestTimeoutSeconds | quote }}
+            # RENDERED UNCONDITIONALLY (ADR-0845), the same as the other hops,
+            # and configured independently of them.
+            - name: TAG_TLS_ENABLED
+              value: {{ ternary "1" "0" .Values.tag.tls.enabled | quote }}
+            {{- if .Values.tag.tls.enabled }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: TAG_TLS_CA_FILE
+              value: /var/run/config/tag-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, four upstreams — see the `iam` block above.
+            - name: TAG_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: TAG_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if .Values.tag.tls.domain }}
+            - name: TAG_TLS_DOMAIN
+              value: {{ .Values.tag.tls.domain | quote }}
             {{- end }}
             {{- end }}
             # The team-grant rule on organisation projects (plans/team-access.md
@@ -518,7 +540,7 @@ spec:
             # See values.yaml.
             - name: NATS_URL
               value: {{ .Values.nats.url | quote }}
-            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the three
+            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the four
             # dials' switches: the binary requires it whenever NATS_URL is set
             # and refuses to boot without it. `nats.tls.enabled` is guarded at
             # the top of this file, so this ternary never sees anything else.
@@ -955,12 +977,20 @@ spec:
               readOnly: true
             {{- end }}
             {{- if .Values.project.tls.enabled }}
-            # SEPARATE AGAIN, for the reason iam's is separate from task's: three
-            # upstreams may be issued by three authorities, and one bundle that
+            # SEPARATE AGAIN, for the reason iam's is separate from task's: each
+            # upstream may be issued by its own authority, and one bundle that
             # trusted them all would make each hop's trust depend on the others'
             # rotation.
             - name: project-ca
               mountPath: /var/run/config/project-ca
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tag.tls.enabled }}
+            # SEPARATE AGAIN, for project's reason: one bundle trusting several
+            # authorities would make each hop's trust depend on the others'
+            # rotation.
+            - name: tag-ca
+              mountPath: /var/run/config/tag-ca
               readOnly: true
             {{- end }}
             {{- if .Values.nats.tls.enabled }}
@@ -984,11 +1014,11 @@ spec:
             # expensive to break. A subPath mount is a one-time copy kubelet
             # never refreshes, so a renewed CLIENT certificate would never reach
             # this process; ADR-0516 makes that an expired leaf that STOPS the
-            # hop to `task`, `iam` or `project` rather than one that merely
+            # hop to `task`, `iam`, `project` or `tag` rather than one that merely
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL THREE UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL FOUR UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1174,6 +1204,16 @@ spec:
             optional: true
             items:
               - key: {{ required "project.tls.caSecretKey names the key inside project.tls.caSecret that holds the CA bundle and must be set whenever project.tls.enabled is; see the chart's values.yaml" .Values.project.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if .Values.tag.tls.enabled }}
+        - name: tag-ca
+          secret:
+            secretName: {{ required "tag.tls.caSecret holds the CA bundle tag is verified against and must be set whenever tag.tls.enabled is; see the chart's values.yaml" .Values.tag.tls.caSecret }}
+            # Optional and single-key for the same two reasons as task's above.
+            optional: true
+            items:
+              - key: {{ required "tag.tls.caSecretKey names the key inside tag.tls.caSecret that holds the CA bundle and must be set whenever tag.tls.enabled is; see the chart's values.yaml" .Values.tag.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

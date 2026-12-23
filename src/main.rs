@@ -145,6 +145,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tools_poll_interval,
         task,
         iam,
+        tag,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
@@ -170,6 +171,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         attestation,
         task,
         iam,
+        tag,
         credentials,
         limiter,
         allowed_origins,

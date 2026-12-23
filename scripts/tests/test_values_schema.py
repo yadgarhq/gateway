@@ -81,11 +81,6 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
-    # Tag S8's K-8 expand: the template's type guard reads it, and
-    # `values.yaml` declares no `tag` block until the contract.
-    "tag",
-    "tag.tls",
-    "tag.tls.enabled",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -101,6 +96,7 @@ REQUIRED_NO_DEFAULT = (
     "task.tls.enabled",
     "iam.tls.enabled",
     "project.tls.enabled",
+    "tag.tls.enabled",
     "nats.tls.enabled",
     "valkey.tls.enabled",
 )
@@ -531,6 +527,7 @@ def test_the_argocd_gateway_section_still_renders(tmp_path):
         },
         "project": {"tls": {"enabled": True}},
         "sourceAddress": {"trustedProxyHops": ""},
+        "tag": {"tls": {"enabled": True}},
         "task": {"tls": {"enabled": True}},
     }
     result = render_with_overlay(CHART, body, tmp_path, *KEDA)
@@ -601,6 +598,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "iam.tls.enabled": {"type": "boolean"},
     "project.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 59},
     "project.tls.enabled": {"type": "boolean"},
+    "tag.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 59},
     "tag.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -622,6 +620,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "iam.tls": {"required": ["enabled"]},
     "project": {"required": ["requestTimeoutSeconds"]},
     "project.tls": {"required": ["enabled"]},
+    "tag": {"required": ["requestTimeoutSeconds"]},
+    "tag.tls": {"required": ["enabled"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

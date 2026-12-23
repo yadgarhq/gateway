@@ -426,6 +426,10 @@ async fn gateway_with(
             std::time::Duration::from_secs(1),
         ),
         iam: yadgar_gateway::upstream::Upstream::new(iam, std::time::Duration::from_secs(30)),
+        tag: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         // SHORT, AND NOT ZERO. Each test builds its own gateway, so nothing here
         // depends on a cached answer — but a zero would disable the cache and
         // make this suite exercise a path the deployment does not run.

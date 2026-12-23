@@ -43,7 +43,7 @@ SECRET = "gateway-client-tls"
 
 # The dials every render needs (ADR-0845), cleartext, so the cache hop is the
 # ONLY place a client identity could be presented.
-DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "nats")}
+DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "nats")}
 VALKEY_VARIABLES = (
     "VALKEY_TLS_ENABLED",
     "VALKEY_TLS_CA_FILE",

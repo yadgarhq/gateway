@@ -75,8 +75,8 @@ const AUTH_ENROL: &str = "auth/enrol";
 /// same for both and splitting it would halve every count.
 const AUTH_MODULE: &str = "auth";
 
-/// The five administrative endpoints' labels (ADR-0492, D73, ledger 638,
-/// ADR-0945, ADR-0972 (2)).
+/// The nine administrative endpoints' labels (ADR-0492, D73, ledger 638,
+/// ADR-0945, ADR-0972 (2), tag S8).
 ///
 /// PATHS rather than MCP methods, for [`AUTH_LOGIN`]'s reason — that is what they
 /// are — and `&'static` and closed for D67's.
@@ -91,6 +91,11 @@ const ADMIN_ISSUE_ENROLMENT: &str = "admin/issue-enrolment";
 const ADMIN_REVOKE_CREDENTIALS: &str = "admin/revoke-credentials";
 const ADMIN_LIST_CREDENTIALS: &str = "admin/list-credentials";
 const ADMIN_REVOKE_CREDENTIAL: &str = "admin/revoke-credential";
+// Tag S8: the four curation routes, one throttle key each for the reason above.
+const ADMIN_LIST_TAGS: &str = "admin/list-tags";
+const ADMIN_PROMOTE_TAG: &str = "admin/promote-tag";
+const ADMIN_ALIAS_TAG: &str = "admin/alias-tag";
+const ADMIN_RETIRE_TAG: &str = "admin/retire-tag";
 
 /// Where a caller presents D73's bootstrap token.
 ///
@@ -182,6 +187,10 @@ pub struct AppState {
     /// second address for one service, which is the confusion the deleted
     /// `YADGAR_IAM_ADDR` was.
     pub iam: crate::upstream::IamUpstream,
+    /// The `tag` logic service (tag S8). Reached ONLY by the four
+    /// `/admin/*-tag` curation routes, behind an attested administrator; no MCP
+    /// tool calls it (D73, ADR-0492).
+    pub tag: crate::upstream::TagUpstream,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

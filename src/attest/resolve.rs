@@ -383,6 +383,27 @@ pub(super) fn overrides_from(list: Vec<RateLimitOverride>) -> Result<Overrides, 
     Overrides::from_pairs(pairs)
 }
 
+/// The scope an `/admin/*-tag` route sends `tag` (tag S8).
+///
+/// `user_id` is the ATTESTED administrator: `authorise` resolved it through
+/// `iam` and admitted it as an administrator before this is called, and no
+/// caller value reaches it. `project_id`, `instance_id` and `team_ids` are
+/// empty on purpose: the tag vocabulary is estate-wide, a curation call is
+/// about no project, and an administrator's teams are not an input to it. No
+/// `owner_reads_own_record`: no record is read.
+///
+/// Through [`scope`], so `grep 'Scope {' src/` still returns one hit.
+pub fn administrator_scope(user_id: String, request_id: String) -> Scope {
+    scope(
+        user_id,
+        String::new(),
+        String::new(),
+        Vec::new(),
+        request_id,
+        None,
+    )
+}
+
 /// The ONE place a [`Scope`] is constructed.
 ///
 /// Private, and it takes strings rather than headers or a response: everything

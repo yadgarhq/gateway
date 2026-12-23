@@ -8,8 +8,8 @@
 //! reds here.
 //!
 //! `task`'s maximum is deliberately BELOW the crate's: the ledger 1284
-//! ordering, pinned in `src/http/tests/request_deadlines.rs`. `iam` and
-//! `project` take the crate's whole range.
+//! ordering, pinned in `src/http/tests/request_deadlines.rs`. `iam`,
+//! `project` and `tag` (tag S8) take the crate's whole range.
 
 use std::path::PathBuf;
 
@@ -29,7 +29,7 @@ fn knob(schema: &Value, upstream: &str) -> Value {
 #[test]
 fn every_upstream_requires_an_integer_request_timeout() {
     let schema = schema();
-    for upstream in ["task", "iam", "project"] {
+    for upstream in ["task", "iam", "project", "tag"] {
         let block = &schema["properties"][upstream];
         let required = block["required"].as_array().cloned().unwrap_or_default();
         assert!(
@@ -44,7 +44,7 @@ fn every_upstream_requires_an_integer_request_timeout() {
 fn every_schema_minimum_is_the_crates_minimum() {
     let schema = schema();
     let min = yadgar_dial::min_request_timeout().as_secs();
-    for upstream in ["task", "iam", "project"] {
+    for upstream in ["task", "iam", "project", "tag"] {
         assert_eq!(
             knob(&schema, upstream)["minimum"].as_u64(),
             Some(min),
@@ -54,10 +54,10 @@ fn every_schema_minimum_is_the_crates_minimum() {
 }
 
 #[test]
-fn iam_and_project_take_the_crates_maximum() {
+fn iam_project_and_tag_take_the_crates_maximum() {
     let schema = schema();
     let max = yadgar_dial::max_request_timeout().as_secs();
-    for upstream in ["iam", "project"] {
+    for upstream in ["iam", "project", "tag"] {
         assert_eq!(
             knob(&schema, upstream)["maximum"].as_u64(),
             Some(max),
@@ -78,4 +78,28 @@ fn the_task_maximum_sits_inside_the_crates_range() {
             .contains(&task_max),
         "a task maximum the binary refuses would make the chart's top value crash-loop"
     );
+}
+
+/// Tag S8: `chart/values.yaml` ships `tag.requestTimeoutSeconds: 30`, a value
+/// inside the crate's range, so the chart's own default boots.
+#[test]
+fn the_chart_ships_tag_request_timeout_30() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let block: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "tag:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .collect();
+    assert!(
+        !block.is_empty(),
+        "chart/values.yaml must carry a top-level `tag:` block"
+    );
+    let set: Vec<&str> = block
+        .iter()
+        .filter_map(|l| l.strip_prefix("  requestTimeoutSeconds:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(set, ["30"], "tag.requestTimeoutSeconds must be 30");
 }

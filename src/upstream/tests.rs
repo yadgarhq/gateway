@@ -35,7 +35,7 @@ fn absent_tls_enabled_refuses_boot() {
 }
 
 /// THE DISPLAY TEXT ITSELF must name both the variable and the chart key, for
-/// every one of the three prefixes — a mutation that deletes `{1}` from
+/// every one of the prefixes — a mutation that deletes `{1}` from
 /// `MissingEnabled`'s format string, or `{2}` from `InvalidEnabled`'s, passes
 /// every `matches!` check elsewhere in this file, because those destructure
 /// the FIELDS rather than read what `Display` renders from them.
@@ -212,10 +212,11 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// THREE UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// FOUR UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the three prefixes; `project` has a prefix of its own on the same rule.
+/// the four prefixes; `project` and `tag` each have a prefix of their own on
+/// the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -494,7 +495,7 @@ fn gauge_for(emitted: &[Emitted], upstream: &str, want: f64) -> bool {
 
 /// ADR-0925 Q-C1: the per-request bound has NO compiled-in default (ADR-0569).
 /// An unset variable refuses the boot, and the refusal names BOTH the variable
-/// and the chart key that renders it, for each of the three upstreams.
+/// and the chart key that renders it, for each of the four upstreams.
 #[test]
 fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
     for (prefix, var, key) in [
@@ -512,6 +513,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             PROJECT,
             "PROJECT_REQUEST_TIMEOUT_SECONDS",
             "project.requestTimeoutSeconds",
+        ),
+        (
+            TAG,
+            "TAG_REQUEST_TIMEOUT_SECONDS",
+            "tag.requestTimeoutSeconds",
         ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
@@ -537,6 +543,27 @@ fn an_out_of_range_request_timeout_refuses_naming_the_variable() {
             "{value}: the refusal must name the variable and the chart key: {refusal}"
         );
     }
+}
+
+/// Tag S8 (#727 item 3): `TAG_REQUEST_TIMEOUT_SECONDS` takes the same range.
+/// 13 and 60 refuse naming the variable and `tag.requestTimeoutSeconds`; 30,
+/// the chart's value, is accepted as 30 s.
+#[test]
+fn the_tag_request_timeout_takes_the_same_range() {
+    for value in ["13", "60"] {
+        let pairs = [("TAG_REQUEST_TIMEOUT_SECONDS", value)];
+        let refusal = request_timeout(TAG, lookup(&pairs)).expect_err("outside 14..=59");
+        assert!(
+            refusal.contains("TAG_REQUEST_TIMEOUT_SECONDS")
+                && refusal.contains("tag.requestTimeoutSeconds"),
+            "{value}: the refusal must name the variable and the chart key: {refusal}"
+        );
+    }
+    let pairs = [("TAG_REQUEST_TIMEOUT_SECONDS", "30")];
+    assert_eq!(
+        request_timeout(TAG, lookup(&pairs)),
+        Ok(std::time::Duration::from_secs(30))
+    );
 }
 
 /// A value that is not a whole number keeps its parse reason, which sits one

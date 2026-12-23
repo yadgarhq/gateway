@@ -49,7 +49,7 @@ import yaml
 
 from test_render_checks import CHART, CHART_NAME, helm, objects, render
 
-UPSTREAMS = ("task", "iam", "project")
+UPSTREAMS = ("task", "iam", "project", "tag")
 
 # The one sentence stable across helm 3.18.4, 3.20.2 and 4.3.0 for every
 # schema violation this file provokes (coordinator ruling, 2026-10-07).

@@ -1,10 +1,11 @@
-//! The five administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2)).
+//! The nine administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2),
+//! tag S8).
 //!
 //! Split out of [`super`] for the file-size ceiling; the first,
 //! `create-user`, lives in [`create_user`] for the same reason, the third,
 //! `revoke-credentials`, in [`revoke`], and the
 //! fourth and fifth, `list-credentials` and `revoke-credential`, in
-//! [`credentials`]. `set-user-admin` is retired (team access stage 10): admin
+//! [`credentials`], and the four tag curation routes in [`tags`]. `set-user-admin` is retired (team access stage 10): admin
 //! is membership of the declared `administrators` team (ADR-0962), so the
 //! route is gone and the path answers the router's 404. WHO is allowed to reach
 //! them is [`super::authority`]'s, and the split is deliberate in that
@@ -20,6 +21,7 @@ use crate::upstream::CallError;
 pub(in crate::http) mod create_user;
 pub(in crate::http) mod credentials;
 pub(in crate::http) mod revoke;
+pub(in crate::http) mod tags;
 
 /// This module's routes. See [`super::dispatch::routes`] for why each set is
 /// registered beside its own handlers.
@@ -62,6 +64,24 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route(
             "/admin/revoke-credential",
             post(credentials::admin_revoke_credential).fallback(method_not_allowed),
+        )
+        // Tag S8: the four curation routes, `tag`'s only callers here. Above
+        // the layer and out of `tools::SERVED`, like the five above them.
+        .route(
+            "/admin/list-tags",
+            post(tags::admin_list_tags).fallback(method_not_allowed),
+        )
+        .route(
+            "/admin/promote-tag",
+            post(tags::admin_promote_tag).fallback(method_not_allowed),
+        )
+        .route(
+            "/admin/alias-tag",
+            post(tags::admin_alias_tag).fallback(method_not_allowed),
+        )
+        .route(
+            "/admin/retire-tag",
+            post(tags::admin_retire_tag).fallback(method_not_allowed),
         )
 }
 

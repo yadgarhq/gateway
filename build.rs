@@ -131,6 +131,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // splitting the contract to avoid it is the breaking change
                 // D16's gate refuses.
                 "proto/yadgar/project/v1/project.proto",
+                // THE TAG MODULE (tag S8). `tag.proto` is compiled for the
+                // `Tag`, `TagStatus` and `ResolvedTag` messages `tagapi.proto`
+                // reuses; its `TagDbService` client goes unused for the reason
+                // given on `project.proto` above. `tagapi.proto` is the
+                // `TagService` the four `/admin/*-tag` routes call.
+                "proto/yadgar/tag/v1/tag.proto",
+                "proto/yadgar/tagapi/v1/tagapi.proto",
             ],
             &includes[..],
         )?;

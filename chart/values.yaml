@@ -217,7 +217,7 @@ project:
   requestTimeoutSeconds: 30
 
   # The TRANSPORT to that service. Same shape as `task.tls` and `iam.tls`, and
-  # configured independently of both so the three can be cut over one at a time.
+  # configured independently of both so each can be cut over one at a time.
   tls:
     # REQUIRED, WITH NO CHART DEFAULT (ADR-0845). This key is deliberately
     # ABSENT here, the same as `task.tls.enabled` and `iam.tls.enabled` above.
@@ -230,6 +230,39 @@ project:
     caSecretKey: ca.crt
     # The name project's certificate is verified against, when it is NOT
     # `project.host`.
+    domain: ""
+
+# TAG S8: the tag module's logic tier, the FOURTH gRPC upstream. The four
+# `/admin/*-tag` curation routes are its only callers here; no MCP tool and no
+# login path reaches it. LAZY, like the other hops: a `tag` that is not
+# deployed costs those four routes a 503 and nothing else, never the boot.
+tag:
+  host: tag
+  # 50052, THE MODULE PORT, as on `task`, `iam` and `project`. `tag-db` serves
+  # 50051; `tests/chart_upstream_ports.rs` asserts the rule over all four.
+  port: 50052
+
+  # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
+  # TAG_REQUEST_TIMEOUT_SECONDS. No binary default (ADR-0569); 14..=59, pinned
+  # to `yadgar_dial` by `tests/chart_request_timeout.rs`. It is both the wait
+  # and the `grpc-timeout` `tag` is told (ADR-1019). 30, the `project` value:
+  # a curation call is an administrator at a terminal, never a client's path.
+  requestTimeoutSeconds: 30
+
+  # The TRANSPORT to that service. Same shape as `project.tls`, and configured
+  # independently of it so the four can be cut over one at a time.
+  tls:
+    # REQUIRED, WITH NO CHART DEFAULT (ADR-0845). This key is deliberately
+    # ABSENT here, the same as `project.tls.enabled` above: every consumer
+    # must set `tag.tls.enabled` explicitly. `tag` serves TLS from its
+    # `tag-tls` leaf.
+    #
+    # The Secret holding the authority that signed tag's certificate.
+    caSecret: tag-tls
+    # The key inside that Secret which holds the bundle, mounted as `ca.pem`.
+    caSecretKey: ca.crt
+    # The name tag's certificate is verified against, when it is NOT
+    # `tag.host`.
     domain: ""
 
 # LEDGER 881: what happens to a call whose claimed workspace resolves to nothing.
@@ -296,11 +329,12 @@ projectValidation:
 # (ADR-0516).
 #
 # A THIRD DIRECTION, and it is not either of the two above. `task.tls.caSecret`,
-# `iam.tls.caSecret` and `project.tls.caSecret` are how this gateway VERIFIES the
+# `iam.tls.caSecret`, `project.tls.caSecret` and `tag.tls.caSecret` are how this
+# gateway VERIFIES the
 # servers it reaches. This is what it PRESENTS to them, so they can authenticate
 # the caller rather than accepting anything that reaches the port.
 #
-# ONE LEAF FOR ALL THREE UPSTREAMS, and that is why it lives here rather than
+# ONE LEAF FOR ALL FOUR UPSTREAMS, and that is why it lives here rather than
 # inside each `tls` block. `gateway-client-tls` is this process's identity, not a
 # property of the hop, so it is mounted once and every hop is pointed at the
 # same two files. The per-upstream flags still decide WHICH hops present it —
@@ -386,7 +420,7 @@ clientCertificate:
 # process would go on using its day-0 material until something restarted it
 # (ADR-0523).
 #
-# So the gateway hashes the TLS files it read at boot — the five CA bundles, and
+# So the gateway hashes the TLS files it read at boot — the six CA bundles, and
 # the client certificate and key it presents to its peers — and when one of
 # them changes it logs which, and the old and new fingerprint, waits out this
 # pod's splay, drains, and exits 0. Kubelet restarts the container and the new

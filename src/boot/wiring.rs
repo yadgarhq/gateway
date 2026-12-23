@@ -14,9 +14,11 @@ use yadgar_gateway::admin::BootstrapToken;
 use yadgar_gateway::http::{router, AppState};
 use yadgar_gateway::invalidate::Broker;
 use yadgar_gateway::rotate;
-use yadgar_gateway::upstream::{self, IamUpstream, ProjectUpstream, TaskUpstream, Upstream};
+use yadgar_gateway::upstream::{self, IamUpstream, ProjectUpstream, TagUpstream, TaskUpstream};
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
+
+mod upstreams;
 
 type Boxed = Box<dyn std::error::Error>;
 
@@ -31,6 +33,9 @@ pub struct Wiring {
     pub tools_poll_interval: std::time::Duration,
     pub task: TaskUpstream,
     pub iam: IamUpstream,
+    /// The tag module's logic tier (tag S8), called only from the four
+    /// `/admin/*-tag` routes.
+    pub tag: TagUpstream,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -42,18 +47,18 @@ pub struct Wiring {
     pub projects: Arc<yadgar_gateway::project::Validator>,
 }
 
-/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the three dials.
+/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the four dials.
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
-/// than re-read (ADR-0523). All three dials are lazy (ADR-0532), so none gates the
+/// than re-read (ADR-0523). All four dials are lazy (ADR-0532), so none gates the
 /// boot; the `?`s above them are the permanent-gap failures that do.
 pub async fn wiring(
     broker: &Option<Broker>,
     valkey_password: &Option<(String, PathBuf)>,
     valkey_tls: Option<&upstream::UpstreamTls>,
 ) -> Result<Wiring, Boxed> {
-    let (task_tls, iam_tls, project_tls) = transports()?;
+    let tls = upstreams::transports()?;
 
     // STEP 2A OF THE ROTATION-KNOB CUT-OVER (ADR-0569, ADR-0570). The document
     // `yadgarhq/config` renders into the `shared` ConfigMap, mounted at
@@ -87,9 +92,9 @@ pub async fn wiring(
     // becomes the baseline, and the real rotation would never be noticed.
     //
     // EVERY PEER, AND ONE CLIENT LEAF BETWEEN THEM. `gateway-client-tls` goes to
-    // `task`, `iam`, `project`, broker and cache, so the same paths arrive up to 5x; the
-    // fold de-duplicates, so the pair is hashed once and named once in the line
-    // that reports a change.
+    // `task`, `iam`, `project`, `tag`, broker and cache, so the same paths arrive
+    // up to 6x; the fold de-duplicates, so the pair is hashed once and named once
+    // in the line that reports a change.
     //
     // AND THE TWO PASSWORDS, WHICH ARE NOT TRANSPORT. The broker password and
     // the cache password are files this process read at boot and is about to
@@ -130,9 +135,10 @@ pub async fn wiring(
     }
 
     let watch_inputs = rotate::watch_set(
-        task_tls.as_ref(),
-        iam_tls.as_ref(),
-        project_tls.as_ref(),
+        tls.task.as_ref(),
+        tls.iam.as_ref(),
+        tls.project.as_ref(),
+        tls.tag.as_ref(),
         broker.as_ref(),
         valkey_tls,
         valkey_password.as_ref().map(|(_, file)| file.as_path()),
@@ -149,50 +155,20 @@ pub async fn wiring(
     // cut-over.
     let schedule = config.schedule().map_err(|e| e.to_string())?;
 
-    let (task, iam, project) =
-        upstreams(task_tls.as_ref(), iam_tls.as_ref(), project_tls.as_ref()).await?;
+    let dialled = upstreams::upstreams(&tls).await?;
 
-    let projects = validation(project)?;
+    let projects = validation(dialled.project)?;
 
     Ok(Wiring {
         bootstrap,
         watch_inputs,
         schedule,
         tools_poll_interval,
-        task,
-        iam,
+        task: dialled.task,
+        iam: dialled.iam,
+        tag: dialled.tag,
         projects,
     })
-}
-
-/// What transport each of the three hops uses, as this deployment configured it.
-///
-/// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
-/// three can be cut over one at a time.** Nothing configured means the cleartext
-/// dial this gateway has always done — no module serves TLS yet, so the cut-over
-/// is a later change that can be reverted on its own, one hop at a time.
-///
-/// `.to_string()` on the way out. It dates from when `main` returned `Result`
-/// and Rust printed a bare `?` here with Debug, as `NoCaFile("TASK")`. `main`
-/// prints Display now (ledger 1258), so the conversion no longer changes what
-/// the operator reads; it stays as the sentence it always produced.
-///
-/// Its own function since ledger 881 made it three reads rather than two, which
-/// took [`wiring`] past the function-length ceiling. The seam is the one the
-/// ceiling pointed at: these three are configuration, and everything after them
-/// is a resource.
-type Transports = (
-    Option<upstream::UpstreamTls>,
-    Option<upstream::UpstreamTls>,
-    Option<upstream::UpstreamTls>,
-);
-
-fn transports() -> Result<Transports, Boxed> {
-    Ok((
-        upstream::UpstreamTls::from_env(upstream::TASK).map_err(|e| e.to_string())?,
-        upstream::UpstreamTls::from_env(upstream::IAM).map_err(|e| e.to_string())?,
-        upstream::UpstreamTls::from_env(upstream::PROJECT).map_err(|e| e.to_string())?,
-    ))
 }
 
 /// Ledger 881's two knobs, and the registry load they start.
@@ -370,126 +346,4 @@ pub async fn serve(
         ),
     }
     Ok(())
-}
-
-/// The three gRPC upstreams: `task`, `iam` and `project`.
-///
-/// Its own function because it is the one part of [`wiring`] that DIALS, and
-/// the reasoning for why all three dials are lazy — and for what the `?`s on them
-/// still cover — is the comment inside it.
-async fn upstreams(
-    task_tls: Option<&upstream::UpstreamTls>,
-    iam_tls: Option<&upstream::UpstreamTls>,
-    project_tls: Option<&upstream::UpstreamTls>,
-) -> Result<(TaskUpstream, IamUpstream, ProjectUpstream), Boxed> {
-    let task_host = env_required("TASK_HOST")?;
-    let task_port: u16 = env_required("TASK_PORT")?
-        .parse()
-        .map_err(|e| format!("TASK_PORT is not a port number: {e}"))?;
-    // THE PER-REQUEST BOUND, read beside the host it bounds (ADR-0925 Q-C1).
-    // No fallback: unset or outside 14..=59 refuses the boot naming the
-    // variable and the chart key (ADR-0569), the class D69 says fails boot.
-    let task_timeout = upstream::request_timeout(upstream::TASK, |n| std::env::var(n).ok())?;
-    let task = upstream::connect_task_bounded(&task_host, task_port, task_tls, task_timeout)
-        .await
-        // Same reasoning: `BalanceError`'s messages are paragraphs explaining
-        // that an empty bundle trusts nobody and that a missing one is not a
-        // reason to connect in cleartext.
-        //
-        // `refusal` RATHER THAN `to_string()`, and see its own note for why this
-        // site takes it and the other four do not: `BalanceError::Tls` is the one
-        // error reaching `main` that hides its reason a layer down.
-        .map_err(|e| refusal(&e))?;
-    tracing::info!(
-        host = %task_host,
-        port = task_port,
-        tls = task_tls.is_some(),
-        request_timeout_secs = task_timeout.as_secs(),
-        "connected to task"
-    );
-
-    // The upstream for BOTH halves of the credential lifecycle: POST /auth/login
-    // and POST /auth/enrol issue a token through this channel (D75, D73), and
-    // `attest` resolves one through it on every tools/call.
-    //
-    // **ONE pair, IAM_HOST/IAM_PORT, matching TASK_HOST/TASK_PORT.** There used to
-    // be a second variable, YADGAR_IAM_ADDR, reserving the identity half — and it
-    // was a boot-killer, because that half was unimplemented. Both halves are this
-    // channel now, so the reservation is deleted rather than honoured: two
-    // settings that both read as "where iam is" is one too many, and the one that
-    // named a service nothing could reach is the one to lose.
-    //
-    // LAZY — and no longer the ONLY place this file's opening claim is true.
-    // `connect_task` above used to resolve DNS eagerly, with `?` turning a name
-    // that did not resolve into a failed boot, so the module comment's "the
-    // upstream connection is NOT gated" did not hold for `task`. `dial` v0.2.0
-    // makes that dial lazy too (ADR-0532), so EVERY upstream now costs a bounded
-    // failure per request rather than a pod that never starts, and the claim
-    // holds for the first time since it was written.
-    //
-    // **`iam` IS NO LONGER A SECONDARY UPSTREAM, and this comment used to say it
-    // was.** It said an absent `iam` cost "a 503 on /auth/login and nothing at all
-    // on /", which was true while identity came from headers. Attestation resolves
-    // the bearer token through this channel now, so an `iam` outage degrades ALL
-    // MCP traffic, not one endpoint. Staying lazy is still right — a pod stuck in
-    // startup is one D68's autoscaler cannot help, and a per-request failure is
-    // recoverable where a refusal to boot is not — but the cost of the outage it
-    // survives is larger than it was, and `attest::Credentials` above is what
-    // brings it back down: D72's "on a cache miss, never per request", so an `iam`
-    // outage now costs the callers whose entries expire during it rather than
-    // every call in flight.
-    //
-    // `?` still stands on all three lines, and what it now covers is configuration
-    // rather than reachability: a port that is not a number, a host string that
-    // cannot form a URI, and a CA bundle that cannot be used. Those are
-    // deployment mistakes, which is exactly the class D69 says should fail boot.
-    //
-    // **THE CA BUNDLE IS READ HERE even though the channel is lazy**, and the
-    // two are not in tension: what stays lazy is the part that depends on `iam`
-    // EXISTING. A bundle depends only on the deployment that wrote it, so
-    // deferring the read would turn an operator's mistake into a per-request
-    // failure found under traffic rather than a refusal to boot.
-    let iam_host = env_required("IAM_HOST")?;
-    let iam_port: u16 = env_required("IAM_PORT")?
-        .parse()
-        .map_err(|e| format!("IAM_PORT is not a port number: {e}"))?;
-    let iam_timeout = upstream::request_timeout(upstream::IAM, |n| std::env::var(n).ok())?;
-    let iam = upstream::connect_iam(&iam_host, iam_port, iam_tls, iam_timeout)
-        .await
-        // `refusal`, for the reason `connect_task` above gives.
-        .map_err(|e| refusal(&e))?;
-    tracing::info!(
-        host = %iam_host,
-        port = iam_port,
-        tls = iam_tls.is_some(),
-        request_timeout_secs = iam_timeout.as_secs(),
-        "iam channel ready (connects on first use)"
-    );
-    // THE REGISTRY'S LOGIC TIER (ledger 881), lazy for the reason the two above
-    // are and for one more: `project` is the newest service in the estate, so a
-    // cluster without it is the ordinary case rather than the exceptional one,
-    // and ADR-0674 rules that its absence must cost a degraded window rather
-    // than a front door that never opens.
-    let project_host = env_required("PROJECT_HOST")?;
-    let project_port: u16 = env_required("PROJECT_PORT")?
-        .parse()
-        .map_err(|e| format!("PROJECT_PORT is not a port number: {e}"))?;
-    let project_timeout = upstream::request_timeout(upstream::PROJECT, |n| std::env::var(n).ok())?;
-    let project =
-        upstream::connect_project(&project_host, project_port, project_tls, project_timeout)
-            .await
-            .map_err(|e| refusal(&e))?;
-    tracing::info!(
-        host = %project_host,
-        port = project_port,
-        tls = project_tls.is_some(),
-        request_timeout_secs = project_timeout.as_secs(),
-        "project channel ready (connects on first use)"
-    );
-    // Each keeps the value it was dialled with as its ceiling (ADR-1019).
-    Ok((
-        task,
-        Upstream::new(iam, iam_timeout),
-        Upstream::new(project, project_timeout),
-    ))
 }

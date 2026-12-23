@@ -9,28 +9,44 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
-## `tag.tls.enabled` is declared, optional (tag S8, K-8 expand)
+## The `tag` upstream and four `/admin/*-tag` routes (tag S8, yaadgaar #724)
 
-**Not breaking.** This chart version declares `tag.tls.enabled` as an
-optional boolean, and `tag` / `tag.tls` as closed blocks. Absent, `true` and
-`false` render the same manifest; no `TAG_*` variable is rendered and the
-binary is unchanged.
+**Breaking for every values file.** `tag.tls.enabled` is schema-`required`
+with no chart default (ADR-0845), as `project.tls.enabled` is. A values file
+that does not set it fails `helm template` with
+`tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED`.
 
-It exists so the next two steps can land in order (K-8):
-
-1. After this release is pinned into `yadgarhq/chart`, state
-   `gateway.tag.tls.enabled` in the parent fixture (`chart/ci/values.yaml`,
-   and the `example/` values that set `gateway.project.tls.enabled`), and in
-   `yadgarhq/argocd` `applications/yadgar.yaml` beside
-   `project: { tls: { enabled: true } }`. **In argocd, state `false` until
-   `platform` mints `tag-tls`** (it does not yet: `chart/values.yaml` lists no
-   `tag-tls` leaf). Under the contract, `true` with no `tag-tls` Secret in the
-   gateway's namespace exits the gateway at boot, taking MCP and login with it.
-2. Then the tag S8 contract (gateway#261) makes the key required with no
-   default (ADR-0845) and dials `tag`.
-
-Before this release, a values file that states `gateway.tag` is refused
-(`additional properties 'tag' not allowed`).
+- **Set `tag.tls.enabled` BEFORE the pin moves**, in each place that renders
+  this chart:
+  1. `yadgarhq/chart` `chart/ci/values.yaml`, under `gateway:` beside
+     `project: { tls: { enabled: true } }`. Without it the parent chart's own
+     CI render fails on the first gateway pin that carries this release.
+  2. `yadgarhq/argocd` `applications/yadgar.yaml`, under the gateway values
+     beside `project: { tls: { enabled: true } }`. Use `true` when `tag` serves
+     TLS from its `tag-tls` leaf, `false` otherwise.
+- **`tag` does not have to be deployed.** The dial is lazy (ADR-0532): an
+  absent or unreachable `tag` costs the four `/admin/*-tag` routes a `503`, and
+  nothing else. Login, enrolment, whoami and every MCP tool are unaffected.
+  `yadgar_dial_upstream_never_resolved{upstream="tag"}` reads `1` until `tag`
+  resolves.
+- **With `tag.tls.enabled: true`, the `tag-tls` Secret must exist in the
+  gateway's namespace** with the CA bundle under `ca.crt` (`tag.tls.caSecret`,
+  `tag.tls.caSecretKey`). The mount is `optional: true`, so a missing Secret
+  boots and then fails each tag call; it never fails the boot.
+- **`tag`'s own chart must admit this gateway on its ingress** NetworkPolicy
+  (port 50052) when that policy is on. This chart declares no egress policy
+  (`templates/networkpolicy.yaml`), so nothing changes on this side.
+- **New environment variables**, all rendered by the chart: `TAG_HOST`,
+  `TAG_PORT` (`50052`), `TAG_REQUEST_TIMEOUT_SECONDS` (`30`, 14..=59, no binary
+  default), `TAG_TLS_ENABLED` (no default), and with TLS on `TAG_TLS_CA_FILE`,
+  `TAG_TLS_DOMAIN` and the client pair. An image run outside this chart must
+  set the first four, or the boot refuses naming the missing one.
+- **`tag` must serve proto v4.0.1 `yadgar.tagapi.v1.TagService`** for the
+  routes to answer `200`. An older `tag` answers `UNIMPLEMENTED`, which these
+  routes render as the opaque `503`.
+- **Merging this is a deploy to kind-yadgar** (ADR-0722 auto-pin). Both
+  values files above must carry `tag.tls.enabled` before the merge. To pause
+  the deploy, open an `auto-pin-hold` issue in `yadgarhq/argocd` first.
 
 ## Names to ids, CLI-only create, registry broadcast (projects refactor PX6, yaadgaar #1078)
 

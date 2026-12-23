@@ -1094,6 +1094,12 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         ("PATCH_NEW_SHA256_MISMATCH:x", true),
         // proto v2.0.0's cross-module reason list (ADR-1786).
         ("PROJECT_NAMESPACE_RESERVED: \"quinyx\" is declared", true),
+        // proto v4.0.1: the tag curation RPCs' NOT_FOUND (ADR-1625).
+        (
+            "UNKNOWN_TAG: yadgar:tag:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6",
+            true,
+        ),
+        ("UNKNOWN_TAGS: x", false),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
