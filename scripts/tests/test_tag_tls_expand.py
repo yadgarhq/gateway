@@ -17,6 +17,7 @@ Run: python3 -m pytest scripts/tests/ -q
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -60,20 +61,23 @@ def test_the_ci_values_render_no_tag_variable() -> None:
     assert "TAG_" not in result.stdout
 
 
+# Helm 3 names the path `tag.tls.enabled`, helm 4 `/tag/tls/enabled`: the
+# patterns accept both, so the suite holds on CI's pin and on a newer helm.
 @pytest.mark.parametrize(
-    "arguments,where",
+    "arguments,where,word",
     [
-        (("--set-string", "tag.tls.enabled=true"), "/tag/tls/enabled"),
-        (("--set", "tag.tls.caSecret=x"), "/tag/tls"),
-        (("--set", "tag.host=x"), "/tag"),
+        (("--set-string", "tag.tls.enabled=true"), r"tag[./]tls[./]enabled", "boolean"),
+        (("--set", "tag.tls.caSecret=x"), r"tag[./]tls", "caSecret"),
+        (("--set", "tag.host=x"), r"\btag\b", "host"),
     ],
 )
 def test_the_schema_refuses_a_wrong_type_or_an_unknown_key(
-    arguments: tuple[str, ...], where: str, tmp_path: Path
+    arguments: tuple[str, ...], where: str, word: str, tmp_path: Path
 ) -> None:
     result = template(ci_values_without_tag(tmp_path), *arguments)
     assert result.returncode != 0, result.stdout
-    assert where in result.stderr, result.stderr
+    assert re.search(where, result.stderr), result.stderr
+    assert word in result.stderr, result.stderr
 
 
 def test_the_template_guard_refuses_a_string_when_the_schema_is_skipped(tmp_path: Path) -> None:
