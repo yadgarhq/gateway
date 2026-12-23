@@ -34,14 +34,20 @@ FILES = [
     "chart/templates/deployment.yaml",
     "chart/values.yaml",
     "scripts/tests/test_adr_0845_tls_required.py",
+    "scripts/tests/test_nats_tls_contract.py",
     "src/boot/wiring.rs",
+    "src/http.rs",
+    "src/http/gate.rs",
     "src/http/tests.rs",
+    "src/invalidate/tests.rs",
+    "src/invalidate/transport.rs",
     "src/main.rs",
     "src/rotate.rs",
     "src/upstream/tests.rs",
     "src/upstream/tls.rs",
     "tests/assembly.rs",
     "tests/boot_message.rs",
+    "tests/chart_upstream_ports.rs",
     "tests/iam_tls.rs",
     "tests/support/mod.rs",
     "tests/upstream_absence.rs",
@@ -51,10 +57,18 @@ FILES = [
 # so "two gRPC upstreams" matches. "both" also covers hops and dials, and "two"
 # also covers dials, but "two hops" does not: README.md says "the two hops
 # above" for task and iam, which is
-# true where it stands (the registry hop is the third).
+# true where it stands (the registry hop is the third). "three gRPC hops" is
+# stale since tag S8, so "three" covers hops too.
+#
+# THE ADMINISTRATIVE VERBS ARE COUNTED THE SAME WAY: tag S8 made them nine, so
+# "five administrative endpoints" or "the five `POST /admin/*` verbs" is stale.
+# "the four curation verbs" stays legal: it counts the tag verbs alone.
 COUNT = re.compile(
     r"\b(?:both\s+(?:\w+\s+)?(?:upstreams?|hops|dials)"
     r"|(?:two|three)\s+(?:\w+\s+)?(?:upstreams?|dials)"
+    r"|three\s+(?:\w+\s+)?hops"
+    r"|(?:four|five|six|seven|eight)\s+(?:\w+\s+)?administrative"
+    r"|(?:four|five|six|seven|eight)\s+`?(?:POST\s+)?/admin/\*`?\s+verbs"
     r"|(?:two|five)\s+CA\s+bundles"
     r"|five\s+peers"
     r"|presen(?:ts|ted)\s+(?:\w+\s+)?to\s+both)\b",
@@ -62,7 +76,7 @@ COUNT = re.compile(
 )
 # History is allowed: "once served two upstreams, now five peers" says what WAS true.
 HISTORY = re.compile(r"\b(?:once|used to|until|formerly|originally)\b[^.]{0,40}$", re.IGNORECASE)
-# The CA bundles verify five peers, not the first two.
+# The CA bundles verify six peers, not the first two.
 CA_PAIR = re.compile(
     r"CA bundles[^.]{0,40}\biam`? and `?task\b|CA bundles[^.]{0,40}\btask`? and `?iam\b",
     re.IGNORECASE,
@@ -102,6 +116,15 @@ def count_hits(text: str) -> list[str]:
         ("the three gRPC upstreams", True),
         ("it verifies five peers", True),
         ("all four upstreams and every dial", False),
+        ("the SAME parser the three gRPC hops use", True),
+        ("THE THREE KNOWN UPSTREAMS ARE FOUND", True),
+        ("the two credential endpoints, the five administrative ones", True),
+        ("the five `POST /admin/*` verbs are the non-MCP paths", True),
+        ("for the five `/admin/*` verbs, per client address", True),
+        ("the four administrative endpoints", True),
+        ("the nine administrative endpoints are nine labels", False),
+        ("the nine `POST /admin/*` verbs", False),
+        ("the four curation verbs", False),
     ],
 )
 def test_count_matcher(text: str, flagged: bool) -> None:
@@ -112,7 +135,7 @@ def test_count_matcher(text: str, flagged: bool) -> None:
 @pytest.mark.parametrize("name", FILES)
 def test_no_two_upstream_count(name: str) -> None:
     hits = count_hits(prose(name))
-    assert not hits, f"{name} miscounts the upstreams: {hits}. There are four gRPC upstreams."
+    assert not hits, f"{name} miscounts the upstreams: {hits}. There are four gRPC upstreams and nine administrative verbs."
 
 
 @pytest.mark.parametrize("name", ["README.md", "src/rotate.rs"])

@@ -16,18 +16,28 @@ with no chart default (ADR-0845), as `project.tls.enabled` is. A values file
 that does not set it fails `helm template` with
 `tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED`.
 
-- **This is the K-8 contract.** The expand (gateway#262) declares the key as
-  optional; it must be released and pinned first, because the parent cannot
-  state a key the pinned chart does not declare.
+- **This is the K-8 contract.** The expand (gateway#262, released as 0.17.1
+  and pinned into `yadgarhq/chart` by 58421f3) declares the key as optional;
+  it had to be released and pinned first, because the parent cannot state a
+  key the pinned chart does not declare.
+- **HELD UNMERGED until `tag` joins the parent chart (tag P6).** Merging this
+  makes the gateway dial `tag`. Until `tag` is a dependency of
+  `yadgarhq/chart`, nothing in kind-yadgar answers at `tag:50052`, so
+  `yadgar_dial_upstream_never_resolved{upstream="tag"}` stays `1` and
+  `deploy`'s `DialUpstreamNeverResolved{upstream="tag"}` alert fires on
+  kind-yadgar. Nothing else breaks (the dial is lazy), but an alert that
+  fires by design is noise that hides a real one.
 - **Set `tag.tls.enabled` BEFORE the pin moves**, in each place that renders
   this chart:
   1. `yadgarhq/chart` `chart/ci/values.yaml`, under `gateway:` beside
      `project: { tls: { enabled: true } }`, and the `example/` values that
-     state `gateway.project.tls.enabled`. Without it the parent chart's own
-     CI render fails on the first gateway pin that carries this release.
+     state `gateway.project.tls.enabled` (yadgarhq/chart#122 states `false`).
+     Without it the parent chart's own CI render fails on the first gateway
+     pin that carries this release.
   2. `yadgarhq/argocd` `applications/yadgar.yaml`, under the gateway values
-     beside `project: { tls: { enabled: true } }`. Use `true` when `tag` serves
-     TLS from its `tag-tls` leaf, `false` otherwise.
+     beside `project: { tls: { enabled: true } }` (yadgarhq/argocd#288 states
+     `false`). **State `false` until `platform` mints `tag-tls`**: it does not
+     yet, and `true` without that Secret exits the gateway at boot (below).
 - **`tag` does not have to be deployed.** The dial is lazy (ADR-0532): an
   absent or unreachable `tag` costs the four `/admin/*-tag` routes a `503`, and
   nothing else. Login, enrolment, whoami and every MCP tool are unaffected.
@@ -51,7 +61,8 @@ that does not set it fails `helm template` with
   routes to answer `200`. An older `tag` answers `UNIMPLEMENTED`, which these
   routes render as the opaque `503`.
 - **Merging this is a deploy to kind-yadgar** (ADR-0722 auto-pin). Both
-  values files above must carry `tag.tls.enabled` before the merge. To pause
+  values files above must carry `tag.tls.enabled` before the merge, and `tag`
+  must be in the parent chart (the hold above). To pause
   the deploy, open an `auto-pin-hold` issue in `yadgarhq/argocd` first.
 
 ## Names to ids, CLI-only create, registry broadcast (projects refactor PX6, yaadgaar #1078)

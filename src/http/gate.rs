@@ -280,7 +280,7 @@ pub(super) async fn guard(
 
 /// The 429 every endpoint behind [`guard`] answers with.
 ///
-/// **EIGHT, NOT TWO** — the two credential endpoints, the five administrative
+/// **TWELVE, NOT TWO** — the two credential endpoints, the nine administrative
 /// ones and `/auth/whoami`. See [`guard`] for why the count is spelled out rather than left as
 /// "both".
 ///

@@ -106,7 +106,7 @@ fn upstreams() -> BTreeMap<String, (String, String)> {
         .collect()
 }
 
-/// **THE THREE KNOWN UPSTREAMS ARE FOUND, so nothing below passes vacuously.**
+/// **THE FOUR KNOWN UPSTREAMS ARE FOUND, so nothing below passes vacuously.**
 ///
 /// A parser that matched no block would make every assertion in this file true of
 /// an empty set — "passed, having checked nothing", which is the failure the

@@ -19,7 +19,7 @@ use crate::upstream::UpstreamTls;
 /// `NATS_TLS_ENABLED`, `NATS_TLS_CA_FILE`, `NATS_TLS_CLIENT_CERT_FILE` and
 /// `NATS_TLS_CLIENT_KEY_FILE`.
 ///
-/// **THE SAME PARSER THE THREE gRPC HOPS USE**, [`UpstreamTls::from_lookup`],
+/// **THE SAME PARSER THE FOUR gRPC HOPS USE**, [`UpstreamTls::from_lookup`],
 /// rather than a fourth copy of it. So the switch has the same contract as
 /// theirs (ADR-0845: exactly `"1"` or `"0"`, absence refuses the boot naming
 /// the variable and `nats.tls.enabled`), the identity is both-or-neither, and

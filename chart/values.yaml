@@ -1003,7 +1003,7 @@ credentialLimits:
 # force spend a bucket an operator watching a dashboard reads as login pressure.
 #
 # EACH VERB KEYS ITS OWN BUCKET within these numbers: the key is
-# (source address, endpoint), and the five administrative endpoints are five labels — so
+# (source address, endpoint), and the nine administrative endpoints are nine labels — so
 # emptying one verb's budget does not refuse another.
 #
 # `<rate>:<burst>`, the same spelling rateLimit and credentialLimits use.

@@ -54,6 +54,8 @@ enum Received {
 enum Answer {
     Serve,
     Refuse(tonic::Code, &'static str),
+    /// Answer only after this long: a `tag` that has stopped answering.
+    Stall(Duration),
 }
 
 #[derive(Default)]
@@ -70,14 +72,24 @@ struct FakeTag {
 }
 
 impl FakeTag {
-    fn record<M>(&self, req: &tonic::Request<M>, received: Received) -> Result<(), tonic::Status> {
-        let mut log = self.log.lock().expect("not poisoned");
-        log.timeouts
-            .push(yadgar_dial::Deadline::from_metadata(req.metadata()).remaining());
-        log.received.push(received);
+    async fn record<M>(
+        &self,
+        req: &tonic::Request<M>,
+        received: Received,
+    ) -> Result<(), tonic::Status> {
+        {
+            let mut log = self.log.lock().expect("not poisoned");
+            log.timeouts
+                .push(yadgar_dial::Deadline::from_metadata(req.metadata()).remaining());
+            log.received.push(received);
+        }
         match self.answer {
             Answer::Serve => Ok(()),
             Answer::Refuse(code, message) => Err(tonic::Status::new(code, message)),
+            Answer::Stall(pause) => {
+                tokio::time::sleep(pause).await;
+                Ok(())
+            }
         }
     }
 }
@@ -119,7 +131,7 @@ impl TagService for FakeTag {
         req: tonic::Request<ListTagsRequest>,
     ) -> Result<tonic::Response<ListTagsResponse>, tonic::Status> {
         let inner = req.get_ref().clone();
-        self.record(&req, Received::List(inner))?;
+        self.record(&req, Received::List(inner)).await?;
         Ok(tonic::Response::new(ListTagsResponse {
             tags: vec![Tag {
                 meta: meta(3),
@@ -137,7 +149,7 @@ impl TagService for FakeTag {
         req: tonic::Request<PromoteTagRequest>,
     ) -> Result<tonic::Response<PromoteTagResponse>, tonic::Status> {
         let inner = req.get_ref().clone();
-        self.record(&req, Received::Promote(inner))?;
+        self.record(&req, Received::Promote(inner)).await?;
         Ok(tonic::Response::new(PromoteTagResponse { meta: meta(2) }))
     }
 
@@ -146,7 +158,7 @@ impl TagService for FakeTag {
         req: tonic::Request<AliasTagRequest>,
     ) -> Result<tonic::Response<AliasTagResponse>, tonic::Status> {
         let inner = req.get_ref().clone();
-        self.record(&req, Received::Alias(inner))?;
+        self.record(&req, Received::Alias(inner)).await?;
         Ok(tonic::Response::new(AliasTagResponse { meta: meta(5) }))
     }
 
@@ -155,7 +167,7 @@ impl TagService for FakeTag {
         req: tonic::Request<RetireTagRequest>,
     ) -> Result<tonic::Response<RetireTagResponse>, tonic::Status> {
         let inner = req.get_ref().clone();
-        self.record(&req, Received::Retire(inner))?;
+        self.record(&req, Received::Retire(inner)).await?;
         Ok(tonic::Response::new(RetireTagResponse { meta: meta(5) }))
     }
 }
@@ -623,6 +635,59 @@ async fn list_tags_states_a_grpc_timeout_of_at_most_the_tag_ceiling() {
         *stated >= Duration::from_secs(18),
         "stated {stated:?}, far below 20 s"
     );
+}
+
+/// `list-tags` with no filter is `{}`, not an empty body: every curation body
+/// is a JSON object (the README states this for S9's caller).
+#[tokio::test]
+async fn list_tags_takes_an_empty_object_and_refuses_an_empty_body() {
+    for refused in ["", "null"] {
+        let (state, log) = gateway(true, Answer::Serve).await;
+        let (status, answer) = admin_post(state, LIST, refused, &as_admin()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused:?}: {answer}");
+        assert_eq!(answer, json!({ "error": "the body must be a JSON object" }));
+        assert!(log.lock().expect("not poisoned").received.is_empty());
+    }
+    let (state, _) = gateway(true, Answer::Serve).await;
+    let (status, answer) = admin_post(state, LIST, "{}", &as_admin()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+/// ADR-0927's mapping is kept, not replaced (ADR-1645: other failures keep
+/// the existing mapping): `UNAUTHENTICATED` from `tag` is `401 refused`, with
+/// `tag`'s message withheld, on every route.
+#[tokio::test]
+async fn an_unauthenticated_tag_answers_401_refused_on_every_route() {
+    for (path, body) in routes() {
+        let refusal = Answer::Refuse(tonic::Code::Unauthenticated, "no scope");
+        let (state, _) = gateway(true, refusal).await;
+        let (status, answer) = admin_post(state, path, &body, &as_admin()).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}: {answer}");
+        assert_eq!(answer, json!({ "error": "refused" }), "{path}");
+    }
+}
+
+/// A `tag` that stops answering costs the caller the ceiling and no more, and
+/// the answer is ADR-0927's opaque 503: no `reason`, nothing from `tag`.
+#[tokio::test]
+async fn a_tag_that_stalls_past_the_ceiling_answers_the_opaque_503_on_every_route() {
+    for (path, body) in routes() {
+        let stall = Answer::Stall(Duration::from_secs(30));
+        let (state, _) = gateway_with(true, stall, Duration::from_millis(300)).await;
+        let started = std::time::Instant::now();
+        let (status, answer) = admin_post(state, path, &body, &as_admin()).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{path} waited {:?}, past the 300 ms ceiling",
+            started.elapsed()
+        );
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}: {answer}");
+        assert_eq!(
+            answer,
+            json!({ "error": "the administrative service is unavailable" }),
+            "{path}: opaque, with no reason token"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

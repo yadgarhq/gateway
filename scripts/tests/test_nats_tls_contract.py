@@ -6,7 +6,7 @@ parent fixture (yadgarhq/chart B-P2) now states `false`. This step:
 
   - makes `enabled` REQUIRED with no chart default — the schema's `required`
     plus the template's map / `hasKey` / `kindIs "bool"` guard, the same pair
-    the three dials carry (`test_adr_0845_tls_required.py`);
+    the four dials carry (`test_adr_0845_tls_required.py`);
   - renders `NATS_TLS_ENABLED` unconditionally, so `false` is the literal "0"
     and NOTHING ELSE — the acceptance line: a parent that states `false`
     renders exactly what it rendered against the expand;
@@ -39,7 +39,7 @@ SECRET = "gateway-client-tls"
 # ONLY place a client identity could be presented. `valkey` joins them since
 # B-V3 made its switch required too (see `test_valkey_tls_contract.py`); it is
 # under test nowhere in this file, so it is always satisfied the same way the
-# three gRPC dials are.
+# four gRPC dials are.
 DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "valkey")}
 NATS_VARIABLES = (
     "NATS_TLS_ENABLED",

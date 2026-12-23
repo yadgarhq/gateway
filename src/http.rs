@@ -209,7 +209,7 @@ pub struct AppState {
     /// What bounds the two unauthenticated endpoints (task 497). See
     /// [`CredentialLimits`].
     pub credential_limits: CredentialLimits,
-    /// What bounds the four administrative endpoints (§3.2).
+    /// What bounds the nine administrative endpoints (§3.2).
     ///
     /// **A THIRD AND FOURTH BUCKET RATHER THAN A SHARE OF
     /// [`Self::credential_limits`].** Sharing login's would make an
