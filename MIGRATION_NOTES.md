@@ -9,6 +9,29 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `tag.tls.enabled` is declared, optional (tag S8, K-8 expand)
+
+**Not breaking.** This chart version declares `tag.tls.enabled` as an
+optional boolean, and `tag` / `tag.tls` as closed blocks. Absent, `true` and
+`false` render the same manifest; no `TAG_*` variable is rendered and the
+binary is unchanged.
+
+It exists so the next two steps can land in order (K-8):
+
+1. After this release is pinned into `yadgarhq/chart`, state
+   `gateway.tag.tls.enabled` in the parent fixture (`chart/ci/values.yaml`,
+   and the `example/` values that set `gateway.project.tls.enabled`), and in
+   `yadgarhq/argocd` `applications/yadgar.yaml` beside
+   `project: { tls: { enabled: true } }`. **In argocd, state `false` until
+   `platform` mints `tag-tls`** (it does not yet: `chart/values.yaml` lists no
+   `tag-tls` leaf). Under the contract, `true` with no `tag-tls` Secret in the
+   gateway's namespace exits the gateway at boot, taking MCP and login with it.
+2. Then the tag S8 contract (gateway#261) makes the key required with no
+   default (ADR-0845) and dials `tag`.
+
+Before this release, a values file that states `gateway.tag` is refused
+(`additional properties 'tag' not allowed`).
+
 ## Names to ids, CLI-only create, registry broadcast (projects refactor PX6, yaadgaar #1078)
 
 **Breaking.** Release target v0.17.0.
