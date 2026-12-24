@@ -9,6 +9,30 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `memory.host`, `memory.tls.enabled` and `memory.tls.caSecret` are declared, optional (memory M6, K-8 expand)
+
+**Not breaking.** This chart version declares `memory.host`,
+`memory.tls.enabled` (an optional boolean) and `memory.tls.caSecret`, under
+closed `memory` and `memory.tls` blocks. Absent and stated render the same
+manifest; no `MEMORY_*` variable or `memory-ca` mount is rendered, and the
+binary is unchanged.
+
+It exists so the next two steps can land in order (K-8):
+
+1. After this release is pinned into `yadgarhq/chart`, state
+   `gateway.memory: { host: memory, tls: { enabled: <bool>, caSecret:
+memory-tls } }` in the parent fixture (`chart/ci/values.yaml` and the
+   `example/` values that set `gateway.tag.tls.enabled`), and in
+   `yadgarhq/argocd` `applications/yadgar.yaml`. **In argocd, state
+   `enabled: false` until `platform` mints `memory-tls`**: under the
+   contract, `true` with no `memory-tls` Secret exits the gateway at boot.
+2. Then the memory M6 contract (gateway#267) makes `memory.tls.enabled`
+   required and `memory.host` and `memory.tls.caSecret` template-required,
+   all with no chart default, and dials `memory`.
+
+Before this release, a values file that states `gateway.memory` is refused
+(`additional properties 'memory' not allowed`).
+
 ## The `tag` upstream and four `/admin/*-tag` routes (tag S8, yaadgaar #724)
 
 **Breaking for every values file.** `tag.tls.enabled` is schema-`required`
