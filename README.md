@@ -74,6 +74,38 @@ holds the schemas. Three behaviours a caller cannot read off a schema:
   caller-supplied reference, not a parent link. It is 1 to 255 characters and
   must contain a non-whitespace character. No tool edits links after creation.
 
+### The memory tools (memory M6)
+
+`create_memory`, `read_memory`, `find_memories`, `edit_memory` and
+`remove_memory` reach `memory`'s `MemoryService` and nothing else. The names
+are ruled (ADR-1640): there is no `memorize`, `forget`, `memory_get` or
+`memory_update`, and a call of one is the unknown-tool error. Reads spend
+`memory.read` and writes `memory.write` (D74), never `task`'s buckets. Four
+behaviours a caller cannot read off a schema:
+
+- **`create_memory` is synchronous** (MO4 (a)): it answers with `id`,
+  `version`, `project_id` and each tag as resolved, with its `status`. A tag
+  name new to the vocabulary is `proposed`; on a PRIVATE or TEAM memory,
+  administrators see that name and never the memory (ADR-1639 MQ4).
+- **`edit_memory`'s update mask is the set of fields the call names.** A
+  field not sent is never written. `null` on `source_path`,
+  `provenance_agent`, `anchor_reason` or `valid_until` names the field with no
+  value, which clears it; `null` on `content`, `tags` or `is_anchor` is
+  refused.
+- **`read_memory` takes `id` or `ids` (1 to 500), never both**, and calls
+  `ReadMemory` or `BatchReadMemories`. Tags are shown as names from the
+  answer's tag rows, an alias as its target's name; when the module could not
+  read tag names, the ids are shown and `warnings` says so (MO18).
+- **`find_memories` rows carry `id`, `version`, `tags`, `is_anchor` and
+  `updated_at`, never `content`**, and the answer carries the `project_id` it
+  lists (#687, option A).
+
+Every tool refuses an argument its schema does not name. A refusal with a
+reason token passes through byte for byte, including memory's
+`SECRET_DETECTED:` (INVALID_ARGUMENT) and `SECRET_SCAN_INCOMPLETE:`
+(RESOURCE_EXHAUSTED) (ADR-1625). An absent `memory` costs these five tools a
+tool error and nothing else.
+
 ### `list_projects`
 
 The one tool that needs no `x-yadgar-project` header (ADR-0963 (8)); a header
@@ -512,11 +544,14 @@ so it never spends login's budget.
 | `IAM_HOST` / `IAM_PORT`                                                                                                            | required — from `iam.host` / `iam.port`                                                                                                                                            | the whole credential lifecycle: `/auth/login`, `/auth/enrol` and attestation                                                                                                                                                                                                                              |
 | `PROJECT_HOST` / `PROJECT_PORT`                                                                                                    | required — from `project.host` / `project.port`                                                                                                                                    | the registry's logic tier: the set is LOADED from `ListProjects`, and the refusal path dials `ResolveProject`. Absent or unreachable does NOT fail the boot (ADR-0674)                                                                                                                                    |
 | `TAG_HOST` / `TAG_PORT`                                                                                                            | required — from `tag.host` / `tag.port`                                                                                                                                            | the tag module's logic tier (tag S8), called only by the four `/admin/*-tag` curation routes. Absent or unreachable does NOT fail the boot: those four routes answer `503`                                                                                                                                |
+| `MEMORY_HOST` / `MEMORY_PORT`                                                                                                      | required — from `memory.host` (no chart default) / `memory.port` (`50052`)                                                                                                         | the memory module's logic tier (memory M6), called only by the five memory tools. Absent or unreachable does NOT fail the boot: those tools answer a tool error                                                                                                                                           |
+| `MEMORY_REQUEST_TIMEOUT_SECONDS`                                                                                                   | required — from `memory.requestTimeoutSeconds` (`16`, schema `14..=18`)                                                                                                            | the bound on every memory RPC and its `grpc-timeout` (ADR-1019), capped as `task`'s for the ledger 1284 ordering                                                                                                                                                                                          |
 | `TASK_REQUEST_TIMEOUT_SECONDS` / `IAM_REQUEST_TIMEOUT_SECONDS` / `PROJECT_REQUEST_TIMEOUT_SECONDS` / `TAG_REQUEST_TIMEOUT_SECONDS` | required — from `task.requestTimeoutSeconds` (`16`, schema max `18`), `iam.requestTimeoutSeconds` / `project.requestTimeoutSeconds` / `tag.requestTimeoutSeconds` (`30`, max `59`) | the per-request bound `yadgar-dial` applies on that hop (ADR-0925 Q-C1), and the `grpc-timeout` ceiling each call states (ADR-1019). No compiled-in default; absent, non-numeric or outside `14..=59` EXITS at boot (ADR-0569). `task`'s lower cap keeps the ledger 1284 ordering under the client's 30 s |
 | `YADGAR_PROJECT_VALIDATION_ORG_GRANTS`                                                                                             | required — from `projectValidation.orgGrants`, shipped as `counting`                                                                                                               | `counting` counts org-project team-grant misses on `yadgar_gateway_project_grant_shadow_total` and serves them; `enforcing` refuses them. No compiled-in default; absent or misspelled EXITS at boot (ADR-0569), and `enforcing` EXITS while headers are trusted                                          |
 | `YADGAR_PROJECT_REGISTRY_POLL_SECONDS`                                                                                             | required — from `projectValidation.registryPollSeconds`                                                                                                                            | how often the registered set is loaded — the retry after a failure and the refresh after a success. Absent, empty, non-numeric or `0` EXITS at boot (ADR-0569)                                                                                                                                            |
 | `PROJECT_TLS_CLIENT_CERT_FILE` / `PROJECT_TLS_CLIENT_KEY_FILE`                                                                     | unset                                                                                                                                                                              | the same as the two hops above, for the registry hop. One prefix per hop so each can be cut over one at a time                                                                                                                                                                                            |
 | `TAG_TLS_ENABLED` / `TAG_TLS_CA_FILE` / `TAG_TLS_DOMAIN` / `TAG_TLS_CLIENT_CERT_FILE` / `TAG_TLS_CLIENT_KEY_FILE`                  | `TAG_TLS_ENABLED` required UNCONDITIONALLY — from `tag.tls.enabled`, no default (ADR-0845); the rest as for `project`                                                              | the same shape as the `project` hop, for the tag hop (tag S8)                                                                                                                                                                                                                                             |
+| `MEMORY_TLS_ENABLED` / `MEMORY_TLS_CA_FILE` / `MEMORY_TLS_DOMAIN` / `MEMORY_TLS_CLIENT_CERT_FILE` / `MEMORY_TLS_CLIENT_KEY_FILE`   | `MEMORY_TLS_ENABLED` required UNCONDITIONALLY — from `memory.tls.enabled`, no default (ADR-0845); the CA bundle from `memory.tls.caSecret`, no default; the rest as for `project`  | the same shape as the `project` hop, for the memory hop (memory M6)                                                                                                                                                                                                                                       |
 | `YADGAR_TRUST_UNAUTHENTICATED_HEADERS`                                                                                             | unset                                                                                                                                                                              | `1` trusts caller identity — development only. Unset resolves the bearer token against `iam`                                                                                                                                                                                                              |
 | `YADGAR_ALLOWED_ORIGINS`                                                                                                           | required — empty when `cors.enabled` is false (false wins over both keys below), else from `cors.allowedOrigins`, else `https://` + `global.hostname`; EMPTY is a real answer      | comma-separated browser origins for the Origin check (not CORS). Empty rejects every browser origin. A wildcard, an `http://` entry without the switch below, and any entry a browser could never send (uppercase, a path or trailing slash, a default port) refuse the boot                              |
 | `YADGAR_ALLOWED_ORIGINS_ALLOW_HTTP`                                                                                                | required — from `cors.allowHttpOrigins`, exactly `1` or `0`, no default (ADR-0569)                                                                                                 | `1` admits `http://` entries in `YADGAR_ALLOWED_ORIGINS`. Development only                                                                                                                                                                                                                                |
@@ -763,7 +798,7 @@ bucket" instead of becoming a refusal.
 ## Mutual TLS, and a renewed certificate arriving by restart
 
 **This gateway serves no certificate**, so unlike every other module the material
-it holds is entirely inbound-facing: the CA bundles it verifies `task`, `iam`, `project`, `tag`, NATS and Valkey
+it holds is entirely inbound-facing: the CA bundles it verifies `task`, `iam`, `project`, `tag`, `memory`, NATS and Valkey
 against, and — once ADR-0516's cut-over runs — the client certificate it presents
 to its peers. TLS at the edge is terminated by the ingress in front of it (D71, D80),
 and `gateway-tls` is never read by this process.
@@ -839,7 +874,7 @@ lives in `yadgar-dial`, shared with `task` rather than copied, because two
 services holding their own copy is how they come to disagree about how they find
 their peers.
 
-**ALL FOUR gRPC upstreams — `task`, `iam`, `project` and `tag` — go through that
+**ALL FIVE gRPC upstreams — `task`, `iam`, `project`, `tag` and `memory` — go through that
 crate.** The `iam` hop used to build its own
 `Endpoint`, because `iam`'s Service was a ClusterIP rather than headless at the
 time. That made no difference to the balancing — a ClusterIP resolves to one address, so
@@ -863,8 +898,8 @@ attestation. Routing `iam` through `yadgar_dial` is what closes that.
 CLOSED THE GAP.** CoreDNS answers a ClusterIP Service's A record from
 `spec.clusterIP` alone; it consults that Service's EndpointSlices for nothing.
 For a headless Service it answers with the ready endpoint addresses instead, and
-NXDOMAIN when there are none. `iam` was a ClusterIP — the only one among the four
-upstreams `DialUpstreamNeverResolved` covers, `task`, `task-db` and `iam-db` all
+NXDOMAIN when there are none. `iam` was a ClusterIP — the only one among the
+upstreams `DialUpstreamNeverResolved` then covered, `task`, `task-db` and `iam-db` all
 being headless. Scaling it to zero, or crash-looping every replica, left the
 Service object answering its virtual IP: the dial resolved, and the gauge was
 written `0` while every login, enrolment and attestation failed. A gateway that
@@ -873,7 +908,7 @@ RESTARTED into that outage published `0` as well.
 **`iam`'s Service IS HEADLESS NOW** — `clusterIP: None` in its chart, shipped as
 ledger 615. So that outage answers NXDOMAIN, a gateway starting during it
 publishes `1`, and `DialUpstreamNeverResolved` fires for `iam` exactly as it does
-for the other three. All four upstreams the rule covers are headless, and the
+for the others. Every upstream the rule covered then is headless, and the
 gauge means one thing on every hop. **This section previously said the alert
 could not fire for `iam` and that the fix was outstanding; both statements are
 now wrong, and an operator reading them would understate the alerting that

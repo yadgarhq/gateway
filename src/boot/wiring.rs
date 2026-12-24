@@ -14,7 +14,9 @@ use yadgar_gateway::admin::BootstrapToken;
 use yadgar_gateway::http::{router, AppState};
 use yadgar_gateway::invalidate::Broker;
 use yadgar_gateway::rotate;
-use yadgar_gateway::upstream::{self, IamUpstream, ProjectUpstream, TagUpstream, TaskUpstream};
+use yadgar_gateway::upstream::{
+    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+};
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
@@ -36,6 +38,9 @@ pub struct Wiring {
     /// The tag module's logic tier (tag S8), called only from the four
     /// `/admin/*-tag` routes.
     pub tag: TagUpstream,
+    /// The memory module's logic tier (memory M6), called only from the five
+    /// memory tools.
+    pub memory: MemoryUpstream,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -47,11 +52,11 @@ pub struct Wiring {
     pub projects: Arc<yadgar_gateway::project::Validator>,
 }
 
-/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the four dials.
+/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the five dials.
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
-/// than re-read (ADR-0523). All four dials are lazy (ADR-0532), so none gates the
+/// than re-read (ADR-0523). All five dials are lazy (ADR-0532), so none gates the
 /// boot; the `?`s above them are the permanent-gap failures that do.
 pub async fn wiring(
     broker: &Option<Broker>,
@@ -92,8 +97,8 @@ pub async fn wiring(
     // becomes the baseline, and the real rotation would never be noticed.
     //
     // EVERY PEER, AND ONE CLIENT LEAF BETWEEN THEM. `gateway-client-tls` goes to
-    // `task`, `iam`, `project`, `tag`, broker and cache, so the same paths arrive
-    // up to 6x; the fold de-duplicates, so the pair is hashed once and named once
+    // `task`, `iam`, `project`, `tag`, `memory`, broker and cache, so the same
+    // paths arrive up to 7x; the fold de-duplicates, so the pair is hashed once and named once
     // in the line that reports a change.
     //
     // AND THE TWO PASSWORDS, WHICH ARE NOT TRANSPORT. The broker password and
@@ -139,6 +144,7 @@ pub async fn wiring(
         tls.iam.as_ref(),
         tls.project.as_ref(),
         tls.tag.as_ref(),
+        tls.memory.as_ref(),
         broker.as_ref(),
         valkey_tls,
         valkey_password.as_ref().map(|(_, file)| file.as_path()),
@@ -167,6 +173,7 @@ pub async fn wiring(
         task: dialled.task,
         iam: dialled.iam,
         tag: dialled.tag,
+        memory: dialled.memory,
         projects,
     })
 }

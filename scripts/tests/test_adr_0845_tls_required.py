@@ -49,7 +49,7 @@ import yaml
 
 from test_render_checks import CHART, CHART_NAME, helm, objects, render
 
-UPSTREAMS = ("task", "iam", "project", "tag")
+UPSTREAMS = ("task", "iam", "project", "tag", "memory")
 
 # The one sentence stable across helm 3.18.4, 3.20.2 and 4.3.0 for every
 # schema violation this file provokes (coordinator ruling, 2026-10-07).
@@ -76,10 +76,19 @@ NATS_STATED = {"nats": {"tls": {"enabled": False}}}
 VALKEY_STATED = {"valkey": {"tls": {"enabled": False}}}
 
 
+def enabled(upstream: str) -> dict:
+    """One dial stated with TLS on. `memory.host` and `memory.tls.caSecret` have
+    no chart default (memory M6, ADR-0705 R-c and R-a), so `memory` states them
+    too, and a case here never provokes their refusal by accident."""
+    if upstream == "memory":
+        return {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}}
+    return {"tls": {"enabled": True}}
+
+
 def others_enabled(upstream: str) -> dict:
     """The other upstreams satisfied, so only `upstream` is under test."""
     return {
-        **{u: {"tls": {"enabled": True}} for u in UPSTREAMS if u != upstream},
+        **{u: enabled(u) for u in UPSTREAMS if u != upstream},
         **NATS_STATED,
         **VALKEY_STATED,
     }
@@ -87,7 +96,7 @@ def others_enabled(upstream: str) -> dict:
 
 def all_enabled() -> dict:
     return {
-        **{u: {"tls": {"enabled": True}} for u in UPSTREAMS},
+        **{u: enabled(u) for u in UPSTREAMS},
         **NATS_STATED,
         **VALKEY_STATED,
     }
@@ -195,3 +204,46 @@ def test_tls_enabled_renders_the_designed_literal(upstream, enabled, want, tmp_p
     assert result.returncode == 0, result.stderr
     env = deployment_env(result.stdout)
     assert env[f"{upstream.upper()}_TLS_ENABLED"] == want
+
+
+# ── memory M6: `memory.host` and `memory.tls.caSecret` have no chart default ──
+#
+# ADR-0705 R-c (`memory.host`, by the `project.host` row) and R-a
+# (`memory.tls.caSecret`, a trust anchor): values.yaml states neither, and a
+# render without one is refused naming the key.
+
+
+def test_values_yaml_states_no_memory_host_or_ca_secret() -> None:
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    assert "host" not in values["memory"]
+    assert "caSecret" not in values["memory"]["tls"]
+    assert values["memory"]["port"] == 50052
+
+
+def test_an_absent_memory_host_is_refused_naming_it(tmp_path):
+    body = all_enabled()
+    del body["memory"]["host"]
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode != 0
+    assert "memory.host names the memory service" in result.stderr, result.stderr
+
+
+def test_memory_tls_on_without_a_ca_secret_is_refused_naming_it(tmp_path):
+    body = all_enabled()
+    del body["memory"]["tls"]["caSecret"]
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode != 0
+    assert "memory.tls.caSecret holds the CA bundle" in result.stderr, result.stderr
+
+
+def test_memory_tls_off_needs_no_ca_secret_and_renders_the_hop(tmp_path):
+    body = all_enabled()
+    body["memory"] = {"host": "memory", "tls": {"enabled": False}}
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode == 0, result.stderr
+    env = deployment_env(result.stdout)
+    assert env["MEMORY_HOST"] == "memory"
+    assert env["MEMORY_PORT"] == "50052"
+    assert env["MEMORY_REQUEST_TIMEOUT_SECONDS"] == "16"
+    assert env["MEMORY_TLS_ENABLED"] == "0"
+    assert "MEMORY_TLS_CA_FILE" not in env

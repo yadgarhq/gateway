@@ -103,7 +103,7 @@
 //!
 //! **ONE READ SERVES EVERY HOP.** [`UpstreamTls::options`] hands the pair to
 //! `yadgar_dial`, which reads them before it resolves anything, for `task`,
-//! `iam`, `project` and `tag` alike. This module used to read them a second time for `iam` and
+//! `iam`, `project`, `tag` and `memory` alike. This module used to read them a second time for `iam` and
 //! a parity test held the two spellings together; the second spelling is gone.
 //! `tests/iam_tls.rs::a_client_identity_that_cannot_be_read_is_an_error_before_any_channel_exists`
 //! is what remains, and it asserts the WIRING — that the `IAM_TLS_CLIENT_*`
@@ -144,6 +144,12 @@ pub const PROJECT: &str = "PROJECT";
 /// A FOURTH upstream and a fourth prefix, cut over to TLS on its own like the
 /// other three.
 pub const TAG: &str = "TAG";
+
+/// The memory module's logic tier (memory M6). See [`TASK`].
+///
+/// A FIFTH upstream and a fifth prefix, cut over to TLS on its own like the
+/// other four.
+pub const MEMORY: &str = "MEMORY";
 
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]

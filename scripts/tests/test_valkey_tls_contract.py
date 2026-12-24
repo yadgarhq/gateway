@@ -43,7 +43,7 @@ SECRET = "gateway-client-tls"
 
 # The dials every render needs (ADR-0845), cleartext, so the cache hop is the
 # ONLY place a client identity could be presented.
-DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "nats")}
+DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "memory", "nats")}
 VALKEY_VARIABLES = (
     "VALKEY_TLS_ENABLED",
     "VALKEY_TLS_CA_FILE",
@@ -61,6 +61,8 @@ def write_overlay(body: dict, destination: Path) -> Path:
 
 def overlay(valkey_tls, identity: bool = True) -> dict:
     body: dict = {k: {"tls": dict(v["tls"])} for k, v in DIALS.items()}
+    # `memory.host` has no chart default (memory M6, ADR-0705 R-c).
+    body["memory"]["host"] = "memory"
     body["valkey"] = {"tls": valkey_tls}
     if identity:
         body["clientCertificate"] = {"secret": SECRET}

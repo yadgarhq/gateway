@@ -9,29 +9,57 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
-## `memory.host`, `memory.tls.enabled` and `memory.tls.caSecret` are declared, optional (memory M6, K-8 expand)
+## The `memory` upstream and the five memory tools (memory M6, yaadgaar #732)
 
-**Not breaking.** This chart version declares `memory.host`,
-`memory.tls.enabled` (an optional boolean) and `memory.tls.caSecret`, under
-closed `memory` and `memory.tls` blocks. Absent and stated render the same
-manifest; no `MEMORY_*` variable or `memory-ca` mount is rendered, and the
-binary is unchanged.
+**Breaking for every values file.** Three `memory.*` keys have no chart
+default:
 
-It exists so the next two steps can land in order (K-8):
+- `memory.tls.enabled` is schema-`required` (ADR-0845), as `tag.tls.enabled`
+  is. Absent fails `helm template` with `memory.tls.enabled must be set to
+true or false; it renders MEMORY_TLS_ENABLED`.
+- `memory.host` (ADR-0705 R-c) is template-`required`. Absent fails with
+  `memory.host names the memory service the five memory tools are sent to`.
+- `memory.tls.caSecret` (ADR-0705 R-a) is template-`required` whenever
+  `memory.tls.enabled` is `true`.
 
-1. After this release is pinned into `yadgarhq/chart`, state
-   `gateway.memory: { host: memory, tls: { enabled: <bool>, caSecret:
-memory-tls } }` in the parent fixture (`chart/ci/values.yaml` and the
-   `example/` values that set `gateway.tag.tls.enabled`), and in
-   `yadgarhq/argocd` `applications/yadgar.yaml`. **In argocd, state
-   `enabled: false` until `platform` mints `memory-tls`**: under the
-   contract, `true` with no `memory-tls` Secret exits the gateway at boot.
-2. Then the memory M6 contract (gateway#267) makes `memory.tls.enabled`
-   required and `memory.host` and `memory.tls.caSecret` template-required,
-   all with no chart default, and dials `memory`.
+What to do:
 
-Before this release, a values file that states `gateway.memory` is refused
-(`additional properties 'memory' not allowed`).
+- **This is the K-8 contract.** The expand (gateway#268, released as
+  0.18.2) declared the three keys optional, and the parent fixture states
+  them; both had to land first, because the parent cannot state a key the
+  pinned chart does not declare.
+- **State the keys BEFORE the pin moves**, in each place that renders this
+  chart:
+  1. `yadgarhq/chart` `chart/ci/values.yaml` and the `example/` values, under
+     `gateway:`: `memory: { host: memory, tls: { enabled: <bool>, caSecret:
+memory-tls } }`.
+  2. `yadgarhq/argocd` `applications/yadgar.yaml`, under the gateway values.
+     **State `enabled: false` until `platform` mints `memory-tls`** and
+     `memory` serves TLS: `true` without that Secret exits the gateway at
+     boot naming `MEMORY_TLS_CA_FILE`'s path.
+- **`memory` does not have to be deployed** (it is not on kind yet; P8). The
+  dial is lazy (ADR-0532): an absent `memory` costs the five memory tools a
+  tool error whose text is `TRANSPORT_FAILED`'s, and nothing else.
+  `yadgar_dial_upstream_never_resolved{upstream="memory"}` reads `1` until
+  `memory` resolves, so `DialUpstreamNeverResolved{upstream="memory"}` fires
+  on a cluster without `memory`.
+- **`memory`'s own chart must admit this gateway** in its
+  `networkPolicy.clients` (P8). This chart declares no egress policy, so
+  nothing changes on this side.
+- **New environment variables**, all rendered by the chart: `MEMORY_HOST`,
+  `MEMORY_PORT` (`50052`), `MEMORY_REQUEST_TIMEOUT_SECONDS` (`16`; the chart
+  allows 14..=18, the binary 14..=59, no binary default), `MEMORY_TLS_ENABLED`
+  (no default), and with TLS on `MEMORY_TLS_CA_FILE`, `MEMORY_TLS_DOMAIN` and
+  the client pair. An image run outside this chart must set the first four,
+  or the boot refuses naming the missing one.
+- **`memory` must serve proto v5.1.0 `yadgar.memoryapi.v1.MemoryService`**
+  (memory v0.1.1 does).
+- **A tokened NOT_FOUND or RESOURCE_EXHAUSTED now passes through verbatim**
+  on every tool (ADR-1625), and `SECRET_DETECTED` and
+  `SECRET_SCAN_INCOMPLETE` are reason tokens. A task NOT_FOUND whose message
+  starts with a listed token used to keep tonic's rendering.
+- **Client co-change (M7):** the yadgar client's rules list the served tool
+  names (`src/tools.rs` `SERVED`); the five memory names are new.
 
 ## The `tag` upstream and four `/admin/*-tag` routes (tag S8, yaadgaar #724)
 

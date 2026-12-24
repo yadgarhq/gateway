@@ -8,8 +8,9 @@
 //! reds here.
 //!
 //! `task`'s maximum is deliberately BELOW the crate's: the ledger 1284
-//! ordering, pinned in `src/http/tests/request_deadlines.rs`. `iam`,
-//! `project` and `tag` (tag S8) take the crate's whole range.
+//! ordering, pinned in `src/http/tests/request_deadlines.rs`. `memory`
+//! (memory M6) is a client's `tools/call` path too and takes `task`'s range.
+//! `iam`, `project` and `tag` (tag S8) take the crate's whole range.
 
 use std::path::PathBuf;
 
@@ -29,7 +30,7 @@ fn knob(schema: &Value, upstream: &str) -> Value {
 #[test]
 fn every_upstream_requires_an_integer_request_timeout() {
     let schema = schema();
-    for upstream in ["task", "iam", "project", "tag"] {
+    for upstream in ["task", "iam", "project", "tag", "memory"] {
         let block = &schema["properties"][upstream];
         let required = block["required"].as_array().cloned().unwrap_or_default();
         assert!(
@@ -44,7 +45,7 @@ fn every_upstream_requires_an_integer_request_timeout() {
 fn every_schema_minimum_is_the_crates_minimum() {
     let schema = schema();
     let min = yadgar_dial::min_request_timeout().as_secs();
-    for upstream in ["task", "iam", "project", "tag"] {
+    for upstream in ["task", "iam", "project", "tag", "memory"] {
         assert_eq!(
             knob(&schema, upstream)["minimum"].as_u64(),
             Some(min),
@@ -102,4 +103,39 @@ fn the_chart_ships_tag_request_timeout_30() {
         .map(str::trim)
         .collect();
     assert_eq!(set, ["30"], "tag.requestTimeoutSeconds must be 30");
+}
+
+/// Memory M6: `memory.requestTimeoutSeconds` is a `required` integer, 14..=18,
+/// exactly `task`'s bounds, and the chart ships 16, `task`'s value.
+#[test]
+fn memory_takes_the_task_range_and_ships_16() {
+    let schema = schema();
+    let (memory, task) = (knob(&schema, "memory"), knob(&schema, "task"));
+    assert_eq!(memory["type"], "integer");
+    assert_eq!(memory["minimum"], task["minimum"]);
+    assert_eq!(memory["maximum"], task["maximum"]);
+    assert_eq!(memory["maximum"].as_u64(), Some(18));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let set: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "memory:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("  requestTimeoutSeconds:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(set, ["16"], "memory.requestTimeoutSeconds must be 16");
+}
+
+/// Memory M6, ADR-0845: `memory.tls.enabled` is a `required` boolean with no
+/// chart default.
+#[test]
+fn memory_tls_enabled_is_a_required_boolean() {
+    let schema = schema();
+    let tls = &schema["properties"]["memory"]["properties"]["tls"];
+    assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
+    assert!(tls["required"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
 }

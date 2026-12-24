@@ -12,14 +12,31 @@ use std::time::Duration;
 /// (8)): a read of the caller's own reach, not an administrative verb.
 /// `create_project` is GONE (ADR-1784, R4): only a human creates a project,
 /// through the CLI and `POST /project/create`, so no agent's catalogue names it.
-const EXPECTED: [&str; 6] = [
+///
+/// The five memory tools follow, in this order (memory M6, ADR-1640): the
+/// standard verbs, with no alias.
+const EXPECTED: [&str; 11] = [
     "create_task",
     "read_task",
     "find_tasks",
     "edit_task",
     "transition_task",
     "list_projects",
+    "create_memory",
+    "read_memory",
+    "find_memories",
+    "edit_memory",
+    "remove_memory",
 ];
+
+/// A `memory` upstream that never dials: a task tool must not reach it, and a
+/// refused memory call must not either.
+fn closed_memory() -> crate::upstream::MemoryUpstream {
+    crate::upstream::MemoryUpstream::new(
+        tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        Duration::from_secs(16),
+    )
+}
 
 fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
@@ -28,7 +45,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_exactly_the_five_task_tools_and_list_projects() {
+fn the_served_set_is_the_task_tools_list_projects_and_the_memory_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -89,6 +106,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
     // trade.
     let err = match call(
         &channel,
+        &closed_memory(),
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -286,7 +304,16 @@ async fn refusal(name: &str, args: Value) -> ToolError {
         tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
         Duration::from_secs(16),
     );
-    match call(&channel, Scope::default(), name, &args, &[]).await {
+    match call(
+        &channel,
+        &closed_memory(),
+        Scope::default(),
+        name,
+        &args,
+        &[],
+    )
+    .await
+    {
         Ok(_) => panic!("{name} with {args} must be refused"),
         Err(err) => err,
     }
@@ -1041,7 +1068,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let seen = Arc::new(hang::Seen::default());
         let task = TaskUpstream::new(hang::serve(hang::Task(Arc::clone(&seen))).await, BOUND);
         let started = Instant::now();
-        let outcome = call(&task, Scope::default(), name, &args, &[]).await;
+        let outcome = call(&task, &closed_memory(), Scope::default(), name, &args, &[]).await;
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),
@@ -1100,6 +1127,13 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
             true,
         ),
         ("UNKNOWN_TAGS: x", false),
+        // memory M23's secret scan, relayed by the memory tools (ADR-1625).
+        (
+            "SECRET_DETECTED: field content matches secret rule aws-access-key at bytes 4..24",
+            true,
+        ),
+        ("SECRET_SCAN_INCOMPLETE: the scan did not finish", true),
+        ("SECRET_DETECTEDX: x", false),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
@@ -1150,7 +1184,16 @@ async fn an_unreachable_task_is_reported_without_its_address() {
         .await
         .expect("a lazy channel");
     let task = TaskUpstream::new(channel, Duration::from_secs(2));
-    let text = match call(&task, Scope::default(), "find_tasks", &json!({}), &[]).await {
+    let text = match call(
+        &task,
+        &closed_memory(),
+        Scope::default(),
+        "find_tasks",
+        &json!({}),
+        &[],
+    )
+    .await
+    {
         Err(e @ ToolError::Upstream(_)) => e.to_string(),
         Err(e) => panic!("expected an upstream failure, got {e:?}"),
         Ok(_) => panic!("a closed port cannot answer"),
@@ -1216,7 +1259,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, scope, tool, &args, &[]).await;
+        let _ = call(&task, &closed_memory(), scope, tool, &args, &[]).await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()
@@ -1237,3 +1280,6 @@ fn a_status_with_no_source_keeps_its_words() {
     assert_eq!(ToolError::Upstream(status).to_string(), expected);
     assert!(expected.contains("no task 7 in this project"));
 }
+
+/// Memory M6: the five memory tools against a `memory` stub.
+mod memory;

@@ -23,6 +23,15 @@ const EXERCISED: [&str; 5] = [
     "transition_task",
 ];
 
+/// A `memory` that never dials: no task tool may reach it. The memory tools'
+/// own deadline is `src/tools/tests/memory.rs`.
+fn closed_memory() -> yadgar_gateway::upstream::MemoryUpstream {
+    yadgar_gateway::upstream::MemoryUpstream::new(
+        Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        BOUND,
+    )
+}
+
 /// A server that accepts every connection and then says nothing, so the HTTP/2
 /// handshake never completes.
 async fn silent_task() -> std::net::SocketAddr {
@@ -62,7 +71,14 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
         let started = Instant::now();
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
-            call(&channel, Scope::default(), name, &args, &[]),
+            call(
+                &channel,
+                &closed_memory(),
+                Scope::default(),
+                name,
+                &args,
+                &[],
+            ),
         )
         .await;
         let outcome = outcome.unwrap_or_else(|_| panic!("{name} hung past the test's 5 s guard"));

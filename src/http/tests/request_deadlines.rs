@@ -3,7 +3,8 @@
 //! The yadgar client bounds one gateway round trip at 30 s
 //! (`yadgarhq/yadgar` `src/proxy.rs:72`, `REQUEST_TIMEOUT`, ADR-0925 Q-C4).
 //!
-//! THE PATH SUMMED IS A `tools/call`, the one route that reaches `task`:
+//! THE PATH SUMMED IS A `tools/call`, the one route that reaches `task` (and,
+//! since memory M6, `memory`, summed the same way below):
 //!
 //! 1. attestation on a credential-cache miss, bounded by [`RESOLVE_DEADLINE`];
 //! 2. the task dial's connect bound and TLS handshake bound;
@@ -68,5 +69,34 @@ fn the_client_outlasts_the_longest_tools_call_path() {
          {DIAL_CONNECT_AND_HANDSHAKE:?} + task.requestTimeoutSeconds maximum {task_max:?} + \
          margin {MARGIN:?} = {path:?} must stay below the client's {CLIENT_REQUEST_TIMEOUT:?} \
          (ledger 1284, ADR-0928)"
+    );
+}
+
+/// Memory M6: a memory tool's path is the task tool's with the `memory` hop in
+/// place of `task`'s. Every `MemoryServiceClient` call runs through
+/// `tools::bounded` under one deadline of `memory.requestTimeoutSeconds`, so
+/// the schema maximum must hold the same ordering below the client's bound,
+/// and the two hops take the same maximum.
+#[test]
+fn the_client_outlasts_the_longest_memory_tool_path() {
+    let memory_max = Duration::from_secs(schema_value(
+        "/properties/memory/properties/requestTimeoutSeconds/maximum",
+    ));
+    let path = RESOLVE_DEADLINE + DIAL_CONNECT_AND_HANDSHAKE + memory_max + MARGIN;
+    assert!(
+        path < CLIENT_REQUEST_TIMEOUT,
+        "RESOLVE_DEADLINE {RESOLVE_DEADLINE:?} + dial connect+handshake \
+         {DIAL_CONNECT_AND_HANDSHAKE:?} + memory.requestTimeoutSeconds maximum {memory_max:?} \
+         + margin {MARGIN:?} = {path:?} must stay below the client's \
+         {CLIENT_REQUEST_TIMEOUT:?} (ledger 1284, ADR-0928)"
+    );
+    assert_eq!(
+        schema_value("/properties/memory/properties/requestTimeoutSeconds/maximum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/maximum"),
+        "the memory hop is bounded as the task hop is (memory M6)"
+    );
+    assert_eq!(
+        schema_value("/properties/memory/properties/requestTimeoutSeconds/minimum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
     );
 }

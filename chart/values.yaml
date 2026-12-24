@@ -239,7 +239,7 @@ project:
 tag:
   host: tag
   # 50052, THE MODULE PORT, as on `task`, `iam` and `project`. `tag-db` serves
-  # 50051; `tests/chart_upstream_ports.rs` asserts the rule over all four.
+  # 50051; `tests/chart_upstream_ports.rs` asserts the rule over every hop.
   port: 50052
 
   # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
@@ -250,7 +250,7 @@ tag:
   requestTimeoutSeconds: 30
 
   # The TRANSPORT to that service. Same shape as `project.tls`, and configured
-  # independently of it so the four can be cut over one at a time.
+  # independently of it so each can be cut over one at a time.
   tls:
     # REQUIRED, WITH NO CHART DEFAULT (ADR-0845). This key is deliberately
     # ABSENT here, the same as `project.tls.enabled` above: every consumer
@@ -263,6 +263,48 @@ tag:
     caSecretKey: ca.crt
     # The name tag's certificate is verified against, when it is NOT
     # `tag.host`.
+    domain: ""
+
+# MEMORY M6: the memory module's logic tier, the FIFTH gRPC upstream. The five
+# memory tools (`create_memory`, `read_memory`, `find_memories`, `edit_memory`,
+# `remove_memory`) are its only callers here. LAZY, like the other hops: a
+# `memory` that is not deployed costs those five tools a tool error and nothing
+# else, never the boot.
+memory:
+  # `memory.host` IS REQUIRED, WITH NO CHART DEFAULT, and deliberately ABSENT
+  # here (ADR-0705 R-c, by the `project.host` row): it names which service this
+  # gateway sends memory content to, so every consumer states it.
+  # `templates/deployment.yaml`'s `required` refuses a render without it; the
+  # schema does not (ADR-0847).
+  #
+  # 50052, THE MODULE PORT, as on `task`, `iam`, `project` and `tag`.
+  # `memory-db` serves 50051; `tests/chart_upstream_ports.rs` asserts the rule
+  # over all five.
+  port: 50052
+
+  # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
+  # MEMORY_REQUEST_TIMEOUT_SECONDS. No binary default (ADR-0569). 14..=18, the
+  # `task` range: a memory tool is a client's `tools/call` path, so the ledger
+  # 1284 ordering holds it below the client's 30 s, pinned by
+  # `src/http/tests/request_deadlines.rs`. It is both the wait and the
+  # `grpc-timeout` `memory` is told (ADR-1019). 16, the `task` value.
+  requestTimeoutSeconds: 16
+
+  # The TRANSPORT to that service. Same shape as `tag.tls`, and configured
+  # independently of it so each hop can be cut over one at a time.
+  tls:
+    # REQUIRED, WITH NO CHART DEFAULT (ADR-0845). `memory.tls.enabled` is
+    # deliberately ABSENT here, the same as `tag.tls.enabled` above.
+    #
+    # `memory.tls.caSecret`, the Secret holding the authority that signed
+    # memory's certificate, is REQUIRED whenever `memory.tls.enabled` is, WITH
+    # NO CHART DEFAULT (ADR-0705 R-a, by the `project.tls.caSecret` row: a trust
+    # anchor). It is deliberately ABSENT here too.
+    #
+    # The key inside that Secret which holds the bundle, mounted as `ca.pem`.
+    caSecretKey: ca.crt
+    # The name memory's certificate is verified against, when it is NOT
+    # `memory.host`.
     domain: ""
 
 # LEDGER 881: what happens to a call whose claimed workspace resolves to nothing.
@@ -329,12 +371,12 @@ projectValidation:
 # (ADR-0516).
 #
 # A THIRD DIRECTION, and it is not either of the two above. `task.tls.caSecret`,
-# `iam.tls.caSecret`, `project.tls.caSecret` and `tag.tls.caSecret` are how this
-# gateway VERIFIES the
+# `iam.tls.caSecret`, `project.tls.caSecret`, `tag.tls.caSecret` and
+# `memory.tls.caSecret` are how this gateway VERIFIES the
 # servers it reaches. This is what it PRESENTS to them, so they can authenticate
 # the caller rather than accepting anything that reaches the port.
 #
-# ONE LEAF FOR ALL FOUR UPSTREAMS, and that is why it lives here rather than
+# ONE LEAF FOR ALL FIVE UPSTREAMS, and that is why it lives here rather than
 # inside each `tls` block. `gateway-client-tls` is this process's identity, not a
 # property of the hop, so it is mounted once and every hop is pointed at the
 # same two files. The per-upstream flags still decide WHICH hops present it —
@@ -420,7 +462,7 @@ clientCertificate:
 # process would go on using its day-0 material until something restarted it
 # (ADR-0523).
 #
-# So the gateway hashes the TLS files it read at boot — the six CA bundles, and
+# So the gateway hashes the TLS files it read at boot — the seven CA bundles, and
 # the client certificate and key it presents to its peers — and when one of
 # them changes it logs which, and the old and new fingerprint, waits out this
 # pod's splay, drains, and exits 0. Kubelet restarts the container and the new
