@@ -3252,3 +3252,10 @@ mod stamping;
 /// Tag S8: the four `/admin/*-tag` curation routes against a `tag` that
 /// answers, and the ADR-1645 refusal mapping.
 mod tag_admin;
+
+/// P15 (ADR-1818): `Scope.project_class` as `task` receives it, attested from
+/// the resolved row's kind and never from the request.
+mod project_class;
+
+/// P15: the `ResolveProject` fallback words a refusal and never stamps a Scope.
+mod fallback_class;

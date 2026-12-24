@@ -9,7 +9,7 @@ use crate::upstream::CallError;
 use yadgar_telemetry::pb::yadgar::telemetry::v1::Kind;
 
 use crate::limit::{kind_str, Bucket, ConfigError, Overrides};
-use crate::pb::yadgar::common::v1::{InheritedSetting, Scope};
+use crate::pb::yadgar::common::v1::{InheritedSetting, Scope, ScopeProjectClass};
 use crate::pb::yadgar::iam::v1::{
     iam_service_client::IamServiceClient, RateLimitOverride, ResolveCredentialRequest,
     ResolveCredentialResponse,
@@ -68,6 +68,10 @@ pub async fn attest(
         .map_err(AttestError::Project)?;
     attested.scope.project_id = stamp.id.clone();
     attested.scope.project_ids = stamp.project_ids(access);
+    // THE CLASS COMES FROM THE SAME ROW AS THE ID (ADR-1818), and only from
+    // it: no request field reaches it (ADR-0511). Only a loaded row stamps;
+    // the `ResolveProject` fallback composes refusals and never a Scope.
+    attested.scope.project_class = stamp.class as i32;
     attested.resolution = Some(stamp);
     Ok(attested)
 }
@@ -450,6 +454,8 @@ pub(super) fn scope(
         owner_reads_own_record,
         // Filled only by [`attest`], after resolution: the claim is a name here.
         project_ids: Vec::new(),
+        // Filled only by [`attest`], from the resolved row's kind (ADR-1818).
+        project_class: ScopeProjectClass::Unspecified as i32,
     }
 }
 

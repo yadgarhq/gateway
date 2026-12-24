@@ -1206,3 +1206,46 @@ async fn an_alias_claim_is_stamped_with_its_rows_id() {
         assert_eq!(exact_of(&attested), Some(exact), "{claimed}");
     }
 }
+
+/// P15 (ADR-1818): a resolved claim stamps the row's class beside its id.
+#[tokio::test]
+async fn a_resolved_claim_is_stamped_with_its_rows_class() {
+    use crate::pb::yadgar::common::v1::ScopeProjectClass;
+    for access in [crate::project::Access::Read, crate::project::Access::Write] {
+        let attested = attest_claiming_as("yadgarhq/docs", access)
+            .await
+            .expect("an org claim attests");
+        assert_eq!(
+            attested.scope.project_class,
+            ScopeProjectClass::Org as i32,
+            "{access:?}"
+        );
+    }
+}
+
+/// A Scope that names no project carries no class: the administrative and
+/// unscoped attestations, and the tag curation scope, all send UNSPECIFIED
+/// whatever the request claimed.
+#[tokio::test]
+async fn a_scope_with_no_project_carries_no_class() {
+    use crate::pb::yadgar::common::v1::ScopeProjectClass;
+    let claimed = || Claimed {
+        user_id: Some("max"),
+        project_id: Some("yadgarhq/docs"),
+        instance_id: None,
+        access: crate::project::Access::Write,
+    };
+    let creds = Credentials::new(TEST_TTL);
+    let how = Attestation::TrustedHeaders;
+    let admin = attest_admin(&how, &nowhere(), &creds, None, claimed(), "R".into())
+        .await
+        .expect("admin attests");
+    let unscoped = attest_unscoped(&how, &nowhere(), &creds, None, claimed(), "R".into())
+        .await
+        .expect("unscoped attests");
+    let curation = administrator_scope("max".into(), "R".into());
+    for scope in [admin.scope, unscoped.scope, curation] {
+        assert_eq!(scope.project_id, "");
+        assert_eq!(scope.project_class, ScopeProjectClass::Unspecified as i32);
+    }
+}
