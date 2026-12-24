@@ -76,6 +76,10 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        memory: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         // ONE CACHE PER STATE, for the same reason there is one limiter per state:
         // a shared one would make what a test observes depend on which test ran
         // first, which is the failure the comment above describes.
@@ -1829,6 +1833,10 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
         task: crate::upstream::TaskUpstream::new(task, std::time::Duration::from_secs(1)),
         iam: crate::upstream::Upstream::new(iam, std::time::Duration::from_secs(30)),
         tag: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
+        memory: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),

@@ -191,6 +191,9 @@ pub struct AppState {
     /// `/admin/*-tag` curation routes, behind an attested administrator; no MCP
     /// tool calls it (D73, ADR-0492).
     pub tag: crate::upstream::TagUpstream,
+    /// The `memory` logic service (memory M6). Reached ONLY by the five memory
+    /// tools, through `tools::call`.
+    pub memory: crate::upstream::MemoryUpstream,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

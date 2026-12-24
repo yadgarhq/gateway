@@ -158,7 +158,7 @@ fn an_unparsable_iam_or_project_port_names_the_variable() {
 /// ADR-0925 Q-C1: each upstream's request timeout has no compiled-in default
 /// (ADR-0569). Read inside `upstreams()`, after both mounted documents, so
 /// this needs the mount namespace. Each case drops ONE variable and leaves
-/// the other three valid, so the refusal is known to name THAT variable.
+/// the others valid, so the refusal is known to name THAT variable.
 #[test]
 fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
     for (var, key) in [
@@ -169,6 +169,10 @@ fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
             "project.requestTimeoutSeconds",
         ),
         ("TAG_REQUEST_TIMEOUT_SECONDS", "tag.requestTimeoutSeconds"),
+        (
+            "MEMORY_REQUEST_TIMEOUT_SECONDS",
+            "memory.requestTimeoutSeconds",
+        ),
     ] {
         let mut vars = cleartext_env();
         vars.retain(|(k, _)| *k != var);
@@ -254,7 +258,64 @@ fn a_tag_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
-/// `LISTEN` is parsed last, inside `boot::serve`, after the four dials and the
+/// Memory M6: `MEMORY_HOST` and `MEMORY_PORT` are `env_required` as `TAG_HOST`
+/// and `TAG_PORT` are, and `MEMORY_TLS_ENABLED` is required as every hop's
+/// switch is. Each case drops ONE variable and leaves every other valid, so the
+/// refusal is known to name THAT variable.
+#[test]
+fn an_absent_memory_variable_refuses_boot_naming_it() {
+    for var in ["MEMORY_HOST", "MEMORY_PORT", "MEMORY_TLS_ENABLED"] {
+        let mut vars = cleartext_env();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        // `env_required` says "NOT SET"; the TLS switch's own refusal says
+        // "is not set" and names the chart key.
+        assert!(
+            line.contains(var) && line.to_ascii_uppercase().contains("NOT SET"),
+            "the refusal must name {var}: {line}"
+        );
+    }
+}
+
+/// `MEMORY_PORT` is the fifth port parsed in the same `upstreams()`.
+#[test]
+fn an_unparsable_memory_port_names_the_variable() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "MEMORY_PORT");
+    vars.push(("MEMORY_PORT", "abc"));
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("MEMORY_PORT is not a port number"),
+        "the refusal must name the variable: {line}"
+    );
+}
+
+/// Memory M6: `MEMORY_HOST` and `MEMORY_PORT` name an address where nothing
+/// listens, and the boot still reaches the listener. The dial is lazy
+/// (ADR-0532), so an absent `memory` costs the five memory tools a tool error
+/// and never the boot; `http::tests::task_tools` holds the other half, that
+/// the task tools still answer and `read_memory` answers `TRANSPORT_FAILED`.
+#[test]
+fn a_memory_that_nothing_answers_does_not_stop_the_boot() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "MEMORY_PORT");
+    // Port 1: nothing listens there, and a refusal is immediate.
+    vars.push(("MEMORY_PORT", "1"));
+    let mut gateway = Booted::start(&vars);
+    let line = gateway.wait_for_line("the memory channel line", BOOT_DEADLINE, |l| {
+        l.contains("memory channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
+/// `LISTEN` is parsed last, inside `boot::serve`, after the five dials and the
 /// project registry's own knobs resolve — so this also needs the mount
 /// namespace.
 #[test]

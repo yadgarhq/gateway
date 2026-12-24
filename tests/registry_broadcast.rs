@@ -520,6 +520,10 @@ fn state(iam: Channel, r: &Replica) -> Arc<yadgar_gateway::http::AppState> {
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        memory: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         credentials: Credentials::new(Duration::from_secs(30)),
         limiter: yadgar_gateway::limit::Limiter::new(
             "127.0.0.1:1",

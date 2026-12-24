@@ -138,6 +138,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // `TagService` the four `/admin/*-tag` routes call.
                 "proto/yadgar/tag/v1/tag.proto",
                 "proto/yadgar/tagapi/v1/tagapi.proto",
+                // THE MEMORY MODULE (memory M6). `memory.proto` is compiled for
+                // the `Memory` and `MemorySummary` messages `memoryapi.proto`
+                // reuses; its `MemoryDbService` client goes unused for the reason
+                // given on `project.proto` above. `memoryapi.proto` is the
+                // `MemoryService` the five memory tools call.
+                "proto/yadgar/memory/v1/memory.proto",
+                "proto/yadgar/memoryapi/v1/memoryapi.proto",
             ],
             &includes[..],
         )?;

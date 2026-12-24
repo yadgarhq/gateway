@@ -10,12 +10,13 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{CallError, TaskUpstream};
+use crate::upstream::{CallError, MemoryUpstream, TaskUpstream, Upstream};
 
 mod change;
 mod child;
 mod create;
 mod find;
+mod memory;
 pub(crate) mod reason;
 mod view;
 
@@ -39,6 +40,16 @@ pub const TRANSITION_TASK: &str = "transition_task";
 /// gateway itself from the loaded registry, so it never reaches [`call`]
 /// either — see `http::listing`.
 pub const LIST_PROJECTS: &str = "list_projects";
+/// The five memory tools (memory M6). The names are RULED (ADR-1640): the
+/// standard `create_/read_/find_/edit_/remove_` verbs, with NO alias. The
+/// engine's `memorize`, `forget`, `memory_get` and `memory_update` are not tool
+/// names, and a call of one is the unknown-tool error. Each reaches `memory`
+/// through [`memory::call`].
+pub const CREATE_MEMORY: &str = "create_memory";
+pub const READ_MEMORY: &str = "read_memory";
+pub const FIND_MEMORIES: &str = "find_memories";
+pub const EDIT_MEMORY: &str = "edit_memory";
+pub const REMOVE_MEMORY: &str = "remove_memory";
 
 /// EVERY tool this gateway serves, stated ONCE.
 ///
@@ -65,13 +76,18 @@ pub const LIST_PROJECTS: &str = "list_projects";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-pub const SERVED: [&str; 6] = [
+pub const SERVED: [&str; 11] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
     EDIT_TASK,
     TRANSITION_TASK,
     LIST_PROJECTS,
+    CREATE_MEMORY,
+    READ_MEMORY,
+    FIND_MEMORIES,
+    EDIT_MEMORY,
+    REMOVE_MEMORY,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -79,7 +95,7 @@ pub const SERVED: [&str; 6] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_exactly_the_five_task_tools_and_list_projects`
+/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_tools`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
@@ -106,7 +122,10 @@ pub fn label_for(name: &str) -> Option<&'static str> {
 /// write traffic until somebody says otherwise. The opposite default would let
 /// a new writing tool pass as a read.
 pub fn is_write(name: &str) -> bool {
-    !matches!(name, READ_TASK | FIND_TASKS | LIST_PROJECTS)
+    !matches!(
+        name,
+        READ_TASK | FIND_TASKS | LIST_PROJECTS | READ_MEMORY | FIND_MEMORIES
+    )
 }
 
 /// The MODULE a tool belongs to, as a bounded value.
@@ -116,10 +135,10 @@ pub fn is_write(name: &str) -> bool {
 /// [`label_for`] is: an arbitrary caller string here would put one bucket, and
 /// one metric series, per invented name.
 ///
-/// Every tool this gateway serves today reaches `task`. The function exists
-/// rather than the constant being inlined because the next module makes this a
-/// real mapping, and a limit keyed on a hardcoded `"task"` would silently pool
-/// `memory` writes into `task`'s bucket.
+/// It is a real mapping since memory M6: the five memory tools are `memory`'s,
+/// so their reads spend `memory.read` and their writes `memory.write`, and
+/// neither spends `task`'s. [`call`] routes on the same answer, so the bucket a
+/// call spends and the upstream it reaches cannot disagree.
 pub fn module_for(name: &str) -> Option<&'static str> {
     // ADR-0492's membership gate, FIRST. The body below is this function's own
     // and stays so — `"task"` is a string no array of tool names produces — but
@@ -132,6 +151,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         // Its own D74 bucket, so listing never spends `task`'s; an unconfigured
         // `project.read` pair takes the configured fallback (`Limits::effective`).
         LIST_PROJECTS => Some("project"),
+        CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => Some("memory"),
         _ => None,
     }
 }
@@ -237,6 +257,9 @@ fn definition(name: &str) -> Value {
             }),
         ),
         LIST_PROJECTS => list_definition(),
+        CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => {
+            memory::definition(name)
+        }
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -313,8 +336,12 @@ pub struct Output {
 /// `reach` is the read set with the caller's names, the resolved project first
 /// (ADR-1785 OQ1): `find_tasks` names a descendant's rows from it, and a by-id
 /// write is checked against it ([`child`]).
+///
+/// `memory` is reached only by the five memory tools: [`module_for`] names the
+/// upstream, so a tool routed here and a bucket spent elsewhere cannot happen.
 pub async fn call(
     task: &TaskUpstream,
+    memory: &MemoryUpstream,
     scope: Scope,
     name: &str,
     args: &Value,
@@ -330,6 +357,9 @@ pub async fn call(
     // obligation. See [`is_served`].
     if !is_served(name) {
         return Err(ToolError::Unknown(name.to_string()));
+    }
+    if module_for(name) == Some("memory") {
+        return memory::call(memory, scope, name, args).await;
     }
 
     // ONE DEADLINE FOR THE CALL, built before its own work (ADR-1019): the
@@ -408,9 +438,10 @@ pub async fn call(
     }
 }
 
-/// Send one `task` RPC under `deadline`, and await it for no longer.
+/// Send one upstream RPC under `deadline`, and await it for no longer.
 ///
-/// **EVERY `TaskServiceClient` call goes through this** (yaadgaar #361), and
+/// **EVERY `TaskServiceClient` AND `MemoryServiceClient` call goes through
+/// this** (yaadgaar #361; memory M6), and
 /// through [`TaskUpstream::call`] (ADR-1019): `task` is sent the deadline as
 /// `grpc-timeout`, so it and the hops behind it stop when this gateway does,
 /// and the wait for a ready endpoint is bounded by the same value.
@@ -419,8 +450,11 @@ pub async fn call(
 /// already use, so it reaches the caller as the same class of failure. The
 /// gateway's OWN timeout carries the bound and nothing from the peer; a
 /// `DEADLINE_EXCEEDED` that `task` answered itself keeps its own words.
+///
+/// The module named in the timeout's words and in the log is the tool's own,
+/// read from [`module_for`], so a `memory` timeout never says `task`.
 pub(super) async fn bounded<M, T, F, Fut>(
-    task: &TaskUpstream,
+    upstream: &Upstream,
     deadline: yadgar_dial::Deadline,
     who: &(String, &str),
     request: M,
@@ -431,18 +465,20 @@ where
     Fut: std::future::Future<Output = Result<tonic::Response<T>, tonic::Status>>,
 {
     let (request_id, tool) = (who.0.as_str(), who.1);
-    task.call(deadline, request, rpc)
+    let module = module_for(tool).unwrap_or("task");
+    upstream
+        .call(deadline, request, rpc)
         .await
         .map_err(|e| match e {
             CallError::Expired => ToolError::Upstream(tonic::Status::deadline_exceeded(format!(
-                "task did not answer within {}s",
-                task.timeout().as_secs()
+                "{module} did not answer within {}s",
+                upstream.timeout().as_secs()
             ))),
             CallError::Answered(status) => {
                 // THE ONLY PLACE A TRANSPORT FAILURE'S DETAIL IS WRITTEN DOWN
                 // (yaadgaar #452): the caller reads `reason::TRANSPORT_FAILED`.
                 if std::error::Error::source(&status).is_some() {
-                    tracing::warn!(request_id, tool, error = ?status, "a task call failed below gRPC");
+                    tracing::warn!(request_id, tool, module, error = ?status, "an upstream call failed below gRPC");
                 }
                 ToolError::Upstream(status)
             }

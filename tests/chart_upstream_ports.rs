@@ -39,17 +39,21 @@ const MODULE_GRPC: &str = "50052";
 /// The port every `-db` store serves. The value ledger 890 shipped.
 const STORE_GRPC: &str = "50051";
 
-/// Every top-level block carrying BOTH a `host:` and a `port:` — this chart's
-/// spelling of "a service this gateway dials".
+/// Every top-level block carrying a `port:` and a `requestTimeoutSeconds:` —
+/// this chart's spelling of "a service this gateway dials": every hop has a
+/// request bound (ADR-0925 Q-C1), and this gateway's own listener has none.
+/// The value is `(host, port)`; the host is `None` where the chart ships no
+/// default for it (memory M6: `memory.host`, ADR-0705 R-c), which the template
+/// refuses absent.
 ///
-/// **DISCOVERED RATHER THAN ENUMERATED.** A list of three would be a list a fourth
+/// **DISCOVERED RATHER THAN ENUMERATED.** A fixed list would be a list the next
 /// upstream is added beside rather than into. `service:` carries a `port` and no
-/// `host`, which is what keeps this gateway's OWN listener out of the set.
+/// request bound, which is what keeps this gateway's OWN listener out of the set.
 ///
 /// **DIRECT CHILDREN ONLY**, at exactly two spaces: `task.tls` and its twins are
-/// nested maps, and one of them naming a `host` later must not be read as a fourth
-/// upstream.
-fn upstreams() -> BTreeMap<String, (String, String)> {
+/// nested maps, and one of them naming a `host` later must not be read as
+/// another upstream.
+fn upstreams() -> BTreeMap<String, (Option<String>, String)> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
     let values = std::fs::read_to_string(&path)
         .unwrap_or_else(|why| panic!("{} must be readable: {why}", path.display()));
@@ -99,14 +103,15 @@ fn upstreams() -> BTreeMap<String, (String, String)> {
     blocks
         .into_iter()
         .filter_map(|(name, children)| {
-            let host = children.get("host")?.clone();
+            children.get("requestTimeoutSeconds")?;
+            let host = children.get("host").cloned();
             let port = children.get("port")?.clone();
             Some((name, (host, port)))
         })
         .collect()
 }
 
-/// **THE FOUR KNOWN UPSTREAMS ARE FOUND, so nothing below passes vacuously.**
+/// **THE KNOWN UPSTREAMS ARE FOUND, all five, so nothing below passes vacuously.**
 ///
 /// A parser that matched no block would make every assertion in this file true of
 /// an empty set — "passed, having checked nothing", which is the failure the
@@ -116,11 +121,11 @@ fn upstreams() -> BTreeMap<String, (String, String)> {
 #[test]
 fn every_upstream_this_chart_dials_is_discovered() {
     let found = upstreams();
-    // `tag` since tag S8: the fourth hop, and a module port like the other three.
-    for expected in ["task", "iam", "project", "tag"] {
+    // `tag` since tag S8 and `memory` since memory M6, each a module port.
+    for expected in ["task", "iam", "project", "tag", "memory"] {
         assert!(
             found.contains_key(expected),
-            "`{expected}:` is no longer a top-level block with a `host:` and a `port:` in \
+            "`{expected}:` is no longer a top-level block with a `port:` and a `requestTimeoutSeconds:` in \
              chart/values.yaml — found {:?}. This file can only check upstreams it discovers",
             found.keys().collect::<Vec<_>>()
         );
@@ -142,8 +147,10 @@ fn no_upstream_points_at_a_store_port() {
     assert!(!found.is_empty(), "no upstream was discovered at all");
 
     for (name, (host, port)) in found {
+        // ABSENT is the no-default shape the template refuses at render
+        // (`memory.host`); PRESENT AND EMPTY is a port on nothing.
         assert!(
-            !host.is_empty(),
+            host.as_deref() != Some(""),
             "`{name}.host` is empty, so `{name}.port` is a port on nothing"
         );
         assert_ne!(
@@ -161,4 +168,14 @@ fn no_upstream_points_at_a_store_port() {
              together"
         );
     }
+}
+
+/// Memory M6: `memory.port` is the module port, `50052`, beside the other
+/// hops, and `memory.host` ships no default (ADR-0705 R-c).
+#[test]
+fn memory_serves_the_module_port_and_ships_no_host() {
+    let found = upstreams();
+    let (host, port) = found.get("memory").expect("a `memory:` block");
+    assert_eq!(port, MODULE_GRPC);
+    assert_eq!(host, &None, "memory.host has no chart default");
 }

@@ -39,6 +39,10 @@ fn state() -> Arc<AppState> {
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        memory: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         // Never reached either: identity comes from a trusted header on this path,
         // so no credential is resolved and nothing is cached.
         credentials: yadgar_gateway::attest::Credentials::new(std::time::Duration::from_secs(30)),

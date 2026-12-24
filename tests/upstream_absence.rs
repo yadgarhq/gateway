@@ -45,6 +45,7 @@ const LABEL: &str = "upstream";
 const ABSENT_IAM: &str = "gateway-absent-iam-4b7e21.invalid";
 const ABSENT_TASK: &str = "gateway-absent-task-4b7e21.invalid";
 const ABSENT_TAG: &str = "gateway-absent-tag-4b7e21.invalid";
+const ABSENT_MEMORY: &str = "gateway-absent-memory-4b7e21.invalid";
 
 /// The one name that resolves without touching `/etc/hosts`. Nothing listens on
 /// the port; the gauge reports RESOLUTION, not reachability, so no server is
@@ -101,7 +102,7 @@ fn gauges(snapshotter: &Snapshotter) -> (usize, Vec<(String, f64)>) {
 /// absence.
 ///
 /// **IT ALSO PROVES THE WRITE IS AT BOOT rather than on a tick.** Nothing here
-/// sleeps: the snapshot is taken the moment the four dials return, and
+/// sleeps: the snapshot is taken the moment the five dials return, and
 /// `RERESOLVE` is five seconds away. An implementation that published only from
 /// the refresh loop would find every series missing.
 #[tokio::test]
@@ -122,6 +123,9 @@ async fn every_upstream_publishes_the_absence_gauge() {
     let absent_tag: Channel = upstream::connect_tag(ABSENT_TAG, 50052, None, TIMEOUT)
         .await
         .expect("an absent tag must not fail the dial (tag S8)");
+    let absent_memory: Channel = upstream::connect_memory(ABSENT_MEMORY, 50052, None, TIMEOUT)
+        .await
+        .expect("an absent memory must not fail the dial (memory M6)");
 
     let (total, series) = gauges(&snapshotter);
     assert!(
@@ -157,6 +161,12 @@ async fn every_upstream_publishes_the_absence_gauge() {
          DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
     );
     assert_eq!(
+        value(ABSENT_MEMORY),
+        Some(1.0),
+        "the memory hop (memory M6) dials through the same crate, so an absent `memory` is \
+         visible to DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
+    );
+    assert_eq!(
         value(PRESENT_IAM),
         Some(0.0),
         "a name that RESOLVES must report 0, or `1` is just the only value this gauge ever holds \
@@ -165,5 +175,11 @@ async fn every_upstream_publishes_the_absence_gauge() {
 
     // HELD UNTIL HERE, not a moment earlier. See the doc comment: dropping a
     // channel ends its refresh loop, and the loop writes 0 on the way out.
-    drop((absent_task, absent_iam, present_iam, absent_tag));
+    drop((
+        absent_task,
+        absent_iam,
+        present_iam,
+        absent_tag,
+        absent_memory,
+    ));
 }

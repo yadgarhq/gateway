@@ -63,12 +63,18 @@ const PATCH_NEW_SHA256_MISMATCH_MESSAGE: &str =
 /// so this one must keep the gateway's usual rendering.
 const UNAVAILABLE_TOKEN_SHAPED_VERSION: u64 = 13_134;
 
-/// The versions at which the fake answers INTERNAL, PERMISSION_DENIED and
-/// NOT_FOUND with a listed token. None of these codes carries reason tokens,
-/// so each must keep the gateway's usual rendering.
+/// The versions at which the fake answers INTERNAL and PERMISSION_DENIED with
+/// a listed token. Neither code carries reason tokens, so each must keep the
+/// gateway's usual rendering. NOT_FOUND with a listed token is PASSED THROUGH
+/// since memory M6 (ADR-1625: FAILED_PRECONDITION, INVALID_ARGUMENT, NOT_FOUND
+/// and RESOURCE_EXHAUSTED carry tokens).
 const INTERNAL_TOKEN_SHAPED_VERSION: u64 = 13_135;
 const PERMISSION_DENIED_TOKEN_SHAPED_VERSION: u64 = 13_136;
+/// The version at which the fake answers NOT_FOUND with `UNKNOWN_TAG`, a
+/// listed NOT_FOUND token (ADR-1625, ADR-1795).
 const NOT_FOUND_TOKEN_SHAPED_VERSION: u64 = 13_138;
+
+const UNKNOWN_TAG_MESSAGE: &str = "UNKNOWN_TAG: yadgar:tag:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6";
 
 /// The version at which the fake answers FAILED_PRECONDITION with a
 /// token-SHAPED prefix that is not one of the proto's reason tokens.
@@ -131,7 +137,7 @@ impl TaskService for FakeTask {
                 ))
             }
             NOT_FOUND_TOKEN_SHAPED_VERSION => {
-                return Err(tonic::Status::not_found("VERSION_MISMATCH: not a refusal"))
+                return Err(tonic::Status::not_found(UNKNOWN_TAG_MESSAGE))
             }
             UNLISTED_TOKEN_VERSION => {
                 return Err(tonic::Status::failed_precondition(
@@ -284,7 +290,7 @@ fn sorted(paths: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn tools_list_advertises_the_five_task_tools_and_list_projects_but_no_create_project() {
+async fn tools_list_advertises_the_task_and_memory_tools_and_list_projects_but_no_create_project() {
     let (status, body) = rpc("tools/list", Some(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let mut names: Vec<&str> = body["result"]["tools"]
@@ -297,11 +303,16 @@ async fn tools_list_advertises_the_five_task_tools_and_list_projects_but_no_crea
     assert_eq!(
         names,
         [
+            "create_memory",
             "create_task",
+            "edit_memory",
             "edit_task",
+            "find_memories",
             "find_tasks",
             "list_projects",
+            "read_memory",
             "read_task",
+            "remove_memory",
             "transition_task"
         ]
     );
@@ -1047,6 +1058,11 @@ async fn a_reason_token_from_task_reaches_the_caller_unchanged() {
             patch_guarded(NEW_DIGEST_REFUSED_VERSION, NEW_SIDE, json!(NEW_SIDE_SHA256)),
             PATCH_NEW_SHA256_MISMATCH_MESSAGE,
         ),
+        // ADR-1625 (memory M6): NOT_FOUND carries tokens too.
+        (
+            json!({ "id": "yadgar:task:x", "expect_version": NOT_FOUND_TOKEN_SHAPED_VERSION, "title": "t" }),
+            UNKNOWN_TAG_MESSAGE,
+        ),
     ] {
         let (state, seen) = gateway().await;
         let (status, body) = call(state, "edit_task", args.clone()).await;
@@ -1077,10 +1093,6 @@ async fn an_untokened_refusal_keeps_the_usual_rendering() {
         ),
         (
             PERMISSION_DENIED_TOKEN_SHAPED_VERSION,
-            "VERSION_MISMATCH: not a refusal",
-        ),
-        (
-            NOT_FOUND_TOKEN_SHAPED_VERSION,
             "VERSION_MISMATCH: not a refusal",
         ),
         (UNLISTED_TOKEN_VERSION, "SOMETHING_ELSE: not a listed token"),
@@ -1120,4 +1132,31 @@ async fn a_top_level_new_digest_is_refused_and_never_reaches_task() {
         "{body}"
     );
     assert_eq!(seen.hits.load(Ordering::SeqCst), 0);
+}
+
+/// Memory M6: `memory` is lazy (ADR-0532), so an address where nothing listens
+/// costs the memory tools a tool error and nothing else. `gateway()`'s state
+/// points `memory` at port 1. The task tools still reach `task`, and
+/// `read_memory` answers `TRANSPORT_FAILED`'s text, never the address.
+#[tokio::test]
+async fn an_absent_memory_costs_the_memory_tools_and_not_the_task_tools() {
+    let (state, seen) = gateway().await;
+    let (status, body) = call(Arc::clone(&state), "find_tasks", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_ne!(body["result"]["isError"], true, "{body}");
+    let (_, body) = call(Arc::clone(&state), "read_task", json!({ "number": 1 })).await;
+    assert_eq!(
+        seen.hits.load(Ordering::SeqCst),
+        2,
+        "read_task reached task: {body}"
+    );
+
+    let (status, body) = call(state, "read_memory", json!({ "id": "yadgar:memory:x" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert_eq!(
+        body["result"]["content"][0]["text"],
+        tonic::Status::unavailable(crate::tools::reason::TRANSPORT_FAILED).to_string(),
+        "{body}"
+    );
 }

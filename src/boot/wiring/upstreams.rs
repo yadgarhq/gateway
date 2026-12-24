@@ -1,4 +1,4 @@
-//! The four gRPC upstreams: `task`, `iam`, `project` and `tag`.
+//! The five gRPC upstreams: `task`, `iam`, `project`, `tag` and `memory`.
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -8,15 +8,17 @@
 
 use std::time::Duration;
 
-use yadgar_gateway::upstream::{self, IamUpstream, ProjectUpstream, TagUpstream, TaskUpstream};
+use yadgar_gateway::upstream::{
+    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+};
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the four hops uses, as this deployment configured it.
+/// What transport each of the five hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
-/// four can be cut over one at a time.** Nothing configured means the cleartext
+/// five can be cut over one at a time.** Nothing configured means the cleartext
 /// dial this gateway has always done.
 ///
 /// `.to_string()` on the way out. It dates from when `main` returned `Result`
@@ -31,6 +33,7 @@ pub struct Transports {
     pub iam: Option<upstream::UpstreamTls>,
     pub project: Option<upstream::UpstreamTls>,
     pub tag: Option<upstream::UpstreamTls>,
+    pub memory: Option<upstream::UpstreamTls>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -40,16 +43,18 @@ pub fn transports() -> Result<Transports, Boxed> {
         iam: read(upstream::IAM)?,
         project: read(upstream::PROJECT)?,
         tag: read(upstream::TAG)?,
+        memory: read(upstream::MEMORY)?,
     })
 }
 
-/// The four dialled upstreams, each carrying the request timeout it was
+/// The five dialled upstreams, each carrying the request timeout it was
 /// dialled with as its ceiling (ADR-1019).
 pub struct Dialled {
     pub task: TaskUpstream,
     pub iam: IamUpstream,
     pub project: ProjectUpstream,
     pub tag: TagUpstream,
+    pub memory: MemoryUpstream,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -69,9 +74,9 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     Ok((host, port, timeout))
 }
 
-/// Dial the four upstreams.
+/// Dial the five upstreams.
 ///
-/// **ALL FOUR DIALS ARE LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
+/// **ALL FIVE DIALS ARE LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
 /// bounded failure per request rather than a pod that never starts. `?` still
 /// stands on every line, and what it covers is configuration rather than
@@ -97,6 +102,9 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
 /// - `tag`: the tag module's logic tier (tag S8), reached only from the four
 ///   `/admin/*-tag` routes. An absent `tag` costs those routes a 503 and
 ///   nothing else: no MCP tool and no login path goes near it.
+/// - `memory`: the memory module's logic tier (memory M6), reached only from the
+///   five memory tools. An absent `memory` costs those tools a tool error; the
+///   task tools and every other route keep answering.
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -143,11 +151,25 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     );
     let tag = upstream::Upstream::new(tag, timeout);
 
+    let (host, port, timeout) = address("MEMORY")?;
+    let memory = upstream::connect_memory(&host, port, tls.memory.as_ref(), timeout)
+        .await
+        .map_err(|e| refusal(&e))?;
+    announce(
+        "memory channel ready (connects on first use)",
+        &host,
+        port,
+        &tls.memory,
+        timeout,
+    );
+    let memory = upstream::Upstream::new(memory, timeout);
+
     Ok(Dialled {
         task,
         iam,
         project,
         tag,
+        memory,
     })
 }
 

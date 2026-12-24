@@ -118,6 +118,10 @@ async fn an_empty_bucket_is_429_with_an_exact_retry_after_and_a_record() {
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        memory: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         // Never reached either: the trusted-header path resolves no credential, so
         // there is nothing to cache. Present because AppState holds it, not because
         // this file exercises it.

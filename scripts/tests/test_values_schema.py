@@ -81,13 +81,6 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
-    # Memory M6's K-8 expand: declared for the parent fixture, and
-    # `values.yaml` declares no `memory` block until the contract.
-    "memory",
-    "memory.host",
-    "memory.tls",
-    "memory.tls.enabled",
-    "memory.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -104,6 +97,11 @@ REQUIRED_NO_DEFAULT = (
     "iam.tls.enabled",
     "project.tls.enabled",
     "tag.tls.enabled",
+    "memory.tls.enabled",
+    # Memory M6: no chart default (ADR-0705 R-c and R-a); the template's
+    # `required` refuses a render without them.
+    "memory.host",
+    "memory.tls.caSecret",
     "nats.tls.enabled",
     "valkey.tls.enabled",
 )
@@ -535,6 +533,7 @@ def test_the_argocd_gateway_section_still_renders(tmp_path):
         "project": {"tls": {"enabled": True}},
         "sourceAddress": {"trustedProxyHops": ""},
         "tag": {"tls": {"enabled": True}},
+        "memory": {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}},
         "task": {"tls": {"enabled": True}},
     }
     result = render_with_overlay(CHART, body, tmp_path, *KEDA)
@@ -607,6 +606,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "project.tls.enabled": {"type": "boolean"},
     "tag.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 59},
     "tag.tls.enabled": {"type": "boolean"},
+    "memory.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "memory.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -630,6 +630,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "project.tls": {"required": ["enabled"]},
     "tag": {"required": ["requestTimeoutSeconds"]},
     "tag.tls": {"required": ["enabled"]},
+    "memory": {"required": ["requestTimeoutSeconds"]},
+    "memory.tls": {"required": ["enabled"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

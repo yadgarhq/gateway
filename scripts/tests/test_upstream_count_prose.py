@@ -1,10 +1,10 @@
 """PROSE THAT COUNTS THE GATEWAY'S PEERS MUST NOT SAY "TWO" OR "BOTH" (yaadgaar #596).
 
-The gateway dials FOUR gRPC upstreams (`task`, `iam`, `project`, `tag`) and verifies
-SIX peers (those four, NATS and Valkey): `deployment.yaml` mounts one CA bundle per
-peer, and the client leaf is presented when any of the six has TLS on. Tag S8 added
-`tag`, so a count of THREE upstreams or FIVE peers is stale too and is refused the
-same way. The prose
+The gateway dials FIVE gRPC upstreams (`task`, `iam`, `project`, `tag`, `memory`)
+and verifies SEVEN peers (those five, NATS and Valkey): `deployment.yaml` mounts one
+CA bundle per peer, and the client leaf is presented when any of the seven has TLS
+on. Tag S8 added `tag` and memory M6 added `memory`, so a count of THREE or FOUR
+upstreams, or FIVE or SIX peers, is stale too and is refused the same way. The prose
 was written when there were two gRPC upstreams. "Both upstreams" and "the CA
 bundles `iam` and `task` are verified against" survived the later peers because
 nothing reads a comment. The `deployment.yaml` and `values.yaml` comments RENDER
@@ -41,8 +41,10 @@ FILES = [
     "src/http/tests.rs",
     "src/invalidate/tests.rs",
     "src/invalidate/transport.rs",
+    "src/boot/wiring/upstreams.rs",
     "src/main.rs",
     "src/rotate.rs",
+    "src/upstream.rs",
     "src/upstream/tests.rs",
     "src/upstream/tls.rs",
     "tests/assembly.rs",
@@ -53,30 +55,33 @@ FILES = [
     "tests/upstream_absence.rs",
 ]
 
-# A count of gRPC upstreams that is not four. One optional word may sit between,
+# A count of gRPC upstreams that is not five. One optional word may sit between,
 # so "two gRPC upstreams" matches. "both" also covers hops and dials, and "two"
 # also covers dials, but "two hops" does not: README.md says "the two hops
 # above" for task and iam, which is
 # true where it stands (the registry hop is the third). "three gRPC hops" is
-# stale since tag S8, so "three" covers hops too.
+# stale since tag S8, so "three" covers hops too; "four" upstreams, dials or
+# gRPC hops is stale since memory M6. "the four `/admin/*-tag` routes" and "the
+# four curation verbs" stay legal: they count tag's routes, not upstreams.
 #
 # THE ADMINISTRATIVE VERBS ARE COUNTED THE SAME WAY: tag S8 made them nine, so
 # "five administrative endpoints" or "the five `POST /admin/*` verbs" is stale.
 # "the four curation verbs" stays legal: it counts the tag verbs alone.
 COUNT = re.compile(
     r"\b(?:both\s+(?:\w+\s+)?(?:upstreams?|hops|dials)"
-    r"|(?:two|three)\s+(?:\w+\s+)?(?:upstreams?|dials)"
+    r"|(?:two|three|four)\s+(?:\w+\s+)?(?:upstreams?|dials)"
     r"|three\s+(?:\w+\s+)?hops"
+    r"|four\s+(?:gRPC\s+)?hops"
     r"|(?:four|five|six|seven|eight)\s+(?:\w+\s+)?administrative"
     r"|(?:four|five|six|seven|eight)\s+`?(?:POST\s+)?/admin/\*`?\s+verbs"
-    r"|(?:two|five)\s+CA\s+bundles"
-    r"|five\s+peers"
+    r"|(?:two|five|six)\s+CA\s+bundles"
+    r"|(?:five|six)\s+peers"
     r"|presen(?:ts|ted)\s+(?:\w+\s+)?to\s+both)\b",
     re.IGNORECASE,
 )
 # History is allowed: "once served two upstreams, now five peers" says what WAS true.
 HISTORY = re.compile(r"\b(?:once|used to|until|formerly|originally)\b[^.]{0,40}$", re.IGNORECASE)
-# The CA bundles verify six peers, not the first two.
+# The CA bundles verify seven peers, not the first two.
 CA_PAIR = re.compile(
     r"CA bundles[^.]{0,40}\biam`? and `?task\b|CA bundles[^.]{0,40}\btask`? and `?iam\b",
     re.IGNORECASE,
@@ -109,13 +114,19 @@ def count_hits(text: str) -> list[str]:
         ("the one client leaf it presents to both", True),
         ("a leaf presented to both upstreams", True),
         ("the five CA bundles it presents to every peer", True),
-        ("the six CA bundles it presents to every peer", False),
-        ("this once served two upstreams, now six peers", False),
+        ("the six CA bundles it presents to every peer", True),
+        ("the seven CA bundles it presents to every peer", False),
+        ("this once served two upstreams, now seven peers", False),
+        ("all four upstreams and every dial", True),
+        ("the four dials are lazy", True),
+        ("the SAME parser the four gRPC hops use", True),
+        ("it verifies six peers", True),
+        ("all five upstreams and every dial", False),
+        ("the four `/admin/*-tag` routes", False),
         ("it used to dial both hops", False),
         ("all three upstreams and every dial", True),
         ("the three gRPC upstreams", True),
         ("it verifies five peers", True),
-        ("all four upstreams and every dial", False),
         ("the SAME parser the three gRPC hops use", True),
         ("THE THREE KNOWN UPSTREAMS ARE FOUND", True),
         ("the two credential endpoints, the five administrative ones", True),
@@ -135,24 +146,24 @@ def test_count_matcher(text: str, flagged: bool) -> None:
 @pytest.mark.parametrize("name", FILES)
 def test_no_two_upstream_count(name: str) -> None:
     hits = count_hits(prose(name))
-    assert not hits, f"{name} miscounts the upstreams: {hits}. There are four gRPC upstreams and nine administrative verbs."
+    assert not hits, f"{name} miscounts the upstreams: {hits}. There are five gRPC upstreams and nine administrative verbs."
 
 
 @pytest.mark.parametrize("name", ["README.md", "src/rotate.rs"])
 def test_ca_bundles_are_not_only_iam_and_task(name: str) -> None:
     hits = [m.group(0) for m in CA_PAIR.finditer(prose(name))]
-    assert not hits, f"{name} says the CA bundles verify only iam and task: {hits}. They verify six peers."
+    assert not hits, f"{name} says the CA bundles verify only iam and task: {hits}. They verify seven peers."
 
 
-def test_readme_names_the_six_peers_whose_bundles_are_verified() -> None:
-    """`CA_PAIR` misses a list that drops `project`, `tag`, NATS or Valkey. Assert the set."""
+def test_readme_names_the_seven_peers_whose_bundles_are_verified() -> None:
+    """`CA_PAIR` misses a list that drops `project`, `tag`, `memory`, NATS or Valkey. Assert the set."""
     (listed,) = re.findall(r"CA bundles it verifies (.+?) against", prose("README.md"))
     peers = {p.strip("` ").lower() for p in re.split(r",| and ", listed) if p.strip("` ")}
-    assert peers == {"task", "iam", "project", "tag", "nats", "valkey"}, listed
+    assert peers == {"task", "iam", "project", "tag", "memory", "nats", "valkey"}, listed
 
 
-def test_deployment_mounts_six_ca_bundles() -> None:
-    """The count the prose now states: one CA volume per peer, six peers."""
+def test_deployment_mounts_seven_ca_bundles() -> None:
+    """The count the prose now states: one CA volume per peer, seven peers."""
     text = (REPO / "chart/templates/deployment.yaml").read_text()
     mounts = set(re.findall(r"^\s+- name: (\w+)-ca\n\s+mountPath: /var/run/config/\1-ca\n", text, re.M))
-    assert mounts == {"task", "iam", "project", "tag", "nats", "valkey"}
+    assert mounts == {"task", "iam", "project", "tag", "memory", "nats", "valkey"}

@@ -6,7 +6,7 @@ parent fixture (yadgarhq/chart B-P2) now states `false`. This step:
 
   - makes `enabled` REQUIRED with no chart default — the schema's `required`
     plus the template's map / `hasKey` / `kindIs "bool"` guard, the same pair
-    the four dials carry (`test_adr_0845_tls_required.py`);
+    the five dials carry (`test_adr_0845_tls_required.py`);
   - renders `NATS_TLS_ENABLED` unconditionally, so `false` is the literal "0"
     and NOTHING ELSE — the acceptance line: a parent that states `false`
     renders exactly what it rendered against the expand;
@@ -39,8 +39,8 @@ SECRET = "gateway-client-tls"
 # ONLY place a client identity could be presented. `valkey` joins them since
 # B-V3 made its switch required too (see `test_valkey_tls_contract.py`); it is
 # under test nowhere in this file, so it is always satisfied the same way the
-# four gRPC dials are.
-DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "valkey")}
+# five gRPC dials are.
+DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "memory", "valkey")}
 NATS_VARIABLES = (
     "NATS_TLS_ENABLED",
     "NATS_TLS_CA_FILE",
@@ -58,6 +58,8 @@ def write_overlay(body: dict, destination: Path) -> Path:
 
 def overlay(nats_tls, identity: bool = True) -> dict:
     body: dict = {k: {"tls": dict(v["tls"])} for k, v in DIALS.items()}
+    # `memory.host` has no chart default (memory M6, ADR-0705 R-c).
+    body["memory"]["host"] = "memory"
     body["nats"] = {"tls": nats_tls}
     if identity:
         body["clientCertificate"] = {"secret": SECRET}

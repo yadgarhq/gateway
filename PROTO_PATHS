@@ -53,3 +53,17 @@ yadgar/project/v1
 # `tag`'s own upstream, exactly as `yadgar/iamdb/v1` is `iam`'s; `buf export`
 # copies the whole file, and build.rs compiles it for the messages only.
 yadgar/tagapi/v1
+
+# The memory module's logic tier (memory M6). This gateway is a CLIENT of
+# `MemoryService`, called from the five memory tools: `create_memory`,
+# `read_memory`, `find_memories`, `edit_memory` and `remove_memory`. Listed for
+# the reason the paths above are. The closure brings `yadgar/memory/v1`, whose
+# `Memory` and `MemorySummary` the responses reuse, and `yadgar/tag/v1`, which
+# is already here.
+#
+# NOTHING HERE REACHES `MemoryDbService`, which `yadgar/memory/v1` declares.
+# That is `memory`'s own upstream, as `yadgar/tag/v1`'s `TagDbService` is
+# `tag`'s; build.rs compiles the file for the messages only. At v5.1.0
+# `memory.proto` imports no `yadgar/recall/v1`; when a later pin adds that
+# import (memory M17), the closure brings it.
+yadgar/memoryapi/v1
