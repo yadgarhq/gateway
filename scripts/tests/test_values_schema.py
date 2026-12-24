@@ -81,6 +81,13 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
+    # Memory M6's K-8 expand: declared for the parent fixture, and
+    # `values.yaml` declares no `memory` block until the contract.
+    "memory",
+    "memory.host",
+    "memory.tls",
+    "memory.tls.enabled",
+    "memory.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -600,6 +607,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "project.tls.enabled": {"type": "boolean"},
     "tag.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 59},
     "tag.tls.enabled": {"type": "boolean"},
+    "memory.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
     "valkey.tls.enabled": {"type": "boolean"},
