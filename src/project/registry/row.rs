@@ -2,6 +2,7 @@
 //!
 //! Split out of [`super`] for the file-size ceiling.
 
+use crate::pb::yadgar::common::v1::ScopeProjectClass;
 use crate::pb::yadgar::project::v1::{ProjectKind, ProjectStatus, RegisteredPath};
 
 /// The class of a row, read from `RegisteredPath.kind` and NEVER from the
@@ -26,6 +27,19 @@ impl Class {
             Ok(ProjectKind::Private) => Self::Private,
             Ok(ProjectKind::Local) => Self::Local,
             Ok(ProjectKind::Unspecified) | Err(_) => Self::Unspecified,
+        }
+    }
+
+    /// The class `Scope.project_class` carries for a row of this class
+    /// (ADR-1818, the mapping on `common.proto`'s `ScopeProjectClass`).
+    ///
+    /// Read from `RegisteredPath.kind` through `Class::of` and from nothing
+    /// else: never from the name, `source_repo` or the owner.
+    pub fn project_class(self) -> ScopeProjectClass {
+        match self {
+            Self::Org => ScopeProjectClass::Org,
+            Self::Private | Self::Local => ScopeProjectClass::Owned,
+            Self::Unspecified => ScopeProjectClass::Unspecified,
         }
     }
 

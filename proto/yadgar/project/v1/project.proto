@@ -406,7 +406,7 @@ message SyncProjectsRequest {
   // `project` has checked it against the caller's certificate before relaying
   // (see `ProjectServiceSyncProjectsRequest.scope`). `request_id` is the one
   // the seeder minted for this sync, relayed unchanged. project_id, team_ids
-  // and instance_id are empty and ignored.
+  // and instance_id are empty and ignored, and project_class is unset.
   yadgar.common.v1.Scope scope = 1;
 
   // The namespace anchors: single-segment paths, resolvable through and never
@@ -872,7 +872,8 @@ message ProjectServiceSyncProjectsRequest {
   // `project` relays it unchanged to the store, so D67's records for one sync
   // still join across both hops.
   //
-  // project_id, team_ids and instance_id are empty and ignored.
+  // project_id, team_ids and instance_id are empty and ignored, and
+  // project_class is unset.
   yadgar.common.v1.Scope scope = 1;
   repeated DeclaredProject roots = 2;
   repeated DeclaredProject projects = 3;

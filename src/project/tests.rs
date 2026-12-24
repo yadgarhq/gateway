@@ -1257,3 +1257,50 @@ fn row(path: &str, status: ProjectStatus, aliases: &[&str]) -> RegisteredPath {
         ..org(path)
     }
 }
+
+/// P15 (ADR-1818): every arm of the kind-to-class mapping, as literals.
+/// ORG -> ORG; PRIVATE and LOCAL -> OWNED; UNSPECIFIED or a kind this build
+/// does not know -> UNSPECIFIED.
+#[test]
+fn each_class_maps_onto_its_scope_project_class() {
+    use crate::pb::yadgar::common::v1::ScopeProjectClass as S;
+    for (class, want) in [
+        (Class::Org, S::Org),
+        (Class::Private, S::Owned),
+        (Class::Local, S::Owned),
+        (Class::Unspecified, S::Unspecified),
+    ] {
+        assert_eq!(class.project_class(), want, "{class:?}");
+    }
+}
+
+/// The stamp carries the RESOLVED row's class, for a write and a read, and a
+/// soft landing carries the ancestor's.
+#[test]
+fn a_stamp_carries_the_resolved_rows_class() {
+    use crate::pb::yadgar::common::v1::ScopeProjectClass as S;
+    for (claimed, want) in [
+        ("yadgarhq/docs", S::Org),
+        ("yadgarhq/docs/sub/dir", S::Org),
+        ("maxagahi/nix", S::Owned),
+        ("local/notes", S::Owned),
+    ] {
+        for access in [Access::Write, Access::Read] {
+            let stamp = resolved(estate(), access, MAX, claimed).expect("resolves");
+            assert_eq!(stamp.class, want, "{claimed} {access:?}");
+        }
+    }
+}
+
+/// A row whose kind is UNSPECIFIED, or a number this build does not know, is
+/// refused, so no Scope is stamped from it and no class is guessed for it.
+#[test]
+fn a_row_of_no_known_kind_stamps_nothing() {
+    for kind in [0, 99] {
+        let mut row = org("acme/odd");
+        row.kind = kind;
+        let registry = Registry::loaded_from(vec![org("acme"), row]);
+        let answer = resolved(registry, Access::Write, MAX, "acme/odd");
+        assert_eq!(reason(answer), "PROJECT_NOT_MEMBER", "kind {kind}");
+    }
+}

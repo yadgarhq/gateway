@@ -41,9 +41,9 @@ const CHILD_TASK: &str = "yadgar:task:in-the-child";
 const OWN_TASK: &str = "yadgar:task:in-the-parent";
 
 #[derive(Default)]
-struct Seen {
+pub(super) struct Seen {
     scopes: Mutex<Vec<(&'static str, Scope)>>,
-    hits: AtomicUsize,
+    pub(super) hits: AtomicUsize,
 }
 
 impl Seen {
@@ -55,7 +55,7 @@ impl Seen {
             .push((rpc, scope.unwrap_or_default()));
     }
 
-    fn of(&self, rpc: &str) -> Vec<Scope> {
+    pub(super) fn of(&self, rpc: &str) -> Vec<Scope> {
         let scopes = self.scopes.lock().unwrap();
         scopes
             .iter()
@@ -175,6 +175,24 @@ fn rows() -> Vec<RegisteredPath> {
 
 /// A gateway attesting `user`, over a recording `task`.
 async fn gateway(user: &str) -> (Arc<AppState>, Arc<Seen>) {
+    gateway_over(user, rows()).await
+}
+
+/// [`gateway`] over a registry holding exactly `rows`.
+pub(super) async fn gateway_over(
+    user: &str,
+    rows: Vec<RegisteredPath>,
+) -> (Arc<AppState>, Arc<Seen>) {
+    let nowhere = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+    gateway_over_with(user, rows, nowhere).await
+}
+
+/// [`gateway_over`], dialling `project` on the refusal path's fallback.
+pub(super) async fn gateway_over_with(
+    user: &str,
+    rows: Vec<RegisteredPath>,
+    project: tonic::transport::Channel,
+) -> (Arc<AppState>, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
     let channel = super::request_id::serve(tonic::service::Routes::new(TaskServiceServer::new(
         FakeTask(Arc::clone(&seen)),
@@ -187,17 +205,25 @@ async fn gateway(user: &str) -> (Arc<AppState>, Arc<Seen>) {
     };
     let (mut state, _) = state_resolving_to_with_task(who, Duration::from_secs(30), channel).await;
     let projects = Arc::new(Validator::new(
-        Registry::loaded_from(rows()),
-        crate::upstream::Upstream::new(
-            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
-            Duration::from_secs(30),
-        ),
+        Registry::loaded_from(rows),
+        crate::upstream::Upstream::new(project, Duration::from_secs(30)),
     ));
     Arc::get_mut(&mut state).expect("not shared yet").projects = projects;
     (state, seen)
 }
 
 async fn call(state: Arc<AppState>, project: &str, tool: &str, args: Value) -> (StatusCode, Value) {
+    call_with(state, project, tool, args, &[]).await
+}
+
+/// [`call`] with extra request headers, as a client may send any it likes.
+pub(super) async fn call_with(
+    state: Arc<AppState>,
+    project: &str,
+    tool: &str,
+    args: Value,
+    extra: &[(&str, &str)],
+) -> (StatusCode, Value) {
     let body = json!({
         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
         "params": {
@@ -209,7 +235,9 @@ async fn call(state: Arc<AppState>, project: &str, tool: &str, args: Value) -> (
             "arguments": args,
         }
     });
-    let req = post()
+    let req = extra
+        .iter()
+        .fold(post(), |req, (name, value)| req.header(*name, *value))
         .header(headers::METHOD, "tools/call")
         .header(headers::NAME, tool)
         .header("x-yadgar-project", project)

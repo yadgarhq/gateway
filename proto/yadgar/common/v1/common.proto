@@ -19,12 +19,31 @@ package yadgar.common.v1;
 
 import "google/protobuf/timestamp.proto";
 
-// Ordered ladder, most restrictive first (D12).
+// Ordered ladder, most restrictive first (D12, ADR-1672):
+// PRIVATE < TEAM < PROJECT < ORG.
+//
+// THE ORDER IS NOT THE NUMBER ORDER. PROJECT was added after ORG, so it has
+// the highest number while ORG stays the widest rung. No consumer compares
+// this enum numerically; each matches a rung by equality. Do not start: map
+// the values to the ladder above. A reader that meets a value it does not
+// know treats it as PRIVATE (owner-only).
+//
+// The PROJECT rung applies only when the -db's chart states that the gateway
+// enforces project membership and org grants (projectValidation enforcing);
+// otherwise a PROJECT record reads as owner-only (MO17).
 enum Visibility {
-  VISIBILITY_UNSPECIFIED = 0; // never persisted; rejected at validation
+  // Never persisted; each -db documents whether it refuses it or stores a
+  // default (memory-db: CreateMemoryRequest.memory).
+  VISIBILITY_UNSPECIFIED = 0;
   VISIBILITY_PRIVATE = 1; // owner_user_id only
   VISIBILITY_TEAM = 2; // members of team_id
   VISIBILITY_ORG = 3; // everyone in the installation
+  // Readable by every user whose team has access to the record's project
+  // (ADR-1672). The default for a new memory, wiki page or ADR in an org
+  // project (ProjectKind ORG); an owned project (yadgar.project.v1.ProjectKind
+  // PRIVATE or LOCAL, ADR-1781) defaults to PRIVATE, and so does a project
+  // whose kind the -db cannot establish (fail closed).
+  VISIBILITY_PROJECT = 4;
 }
 
 // A setting's value where a setting has three states rather than two.
@@ -325,6 +344,41 @@ message Meta {
   reserved 13 to 15; // envelope growth
 }
 
+// The class of the project `Scope.project_id` names, as a content -db needs it
+// to pick a default visibility (ADR-1818). The field that carries it is
+// `Scope.project_class`; its comment states who sets it and who trusts it.
+//
+// TWO CLASSES, NOT THE FOUR VALUES OF yadgar.project.v1.ProjectKind. That
+// enum's own comment draws the split: an organisation project has no owner,
+// and an owned one (PRIVATE or LOCAL) has one. ADR-1818's default follows the
+// same split and nothing finer: ORG stores PROJECT, PRIVATE or LOCAL stores
+// PRIVATE. PRIVATE and LOCAL differ only in the name's shape (a git repository
+// against a non-git folder), and no -db decides anything on that.
+//
+// IT IS DECLARED HERE, NOT IMPORTED FROM project/v1. `project/v1` imports this
+// file, so the reverse import is a cycle. The gateway maps one onto the other:
+//
+//   ProjectKind ORG                -> SCOPE_PROJECT_CLASS_ORG
+//   ProjectKind PRIVATE or LOCAL   -> SCOPE_PROJECT_CLASS_OWNED
+//   ProjectKind UNSPECIFIED, or a
+//   value the gateway does not know -> SCOPE_PROJECT_CLASS_UNSPECIFIED
+//
+// A proto3 enum is OPEN: an unknown number arrives intact rather than
+// collapsing to the zero. A reader that meets a value it does not know treats
+// it as SCOPE_PROJECT_CLASS_UNSPECIFIED.
+enum ScopeProjectClass {
+  // The class is not established: no project, a relay or gateway that
+  // predates this field, or a ProjectKind the gateway cannot map. A content
+  // -db stores PRIVATE for an unset visibility (fail closed, ADR-1818).
+  SCOPE_PROJECT_CLASS_UNSPECIFIED = 0;
+  // An organisation project (ProjectKind ORG): no owner. A content -db stores
+  // PROJECT for an unset visibility (ADR-1672, ADR-1818).
+  SCOPE_PROJECT_CLASS_ORG = 1;
+  // An owned project (ProjectKind PRIVATE or LOCAL, ADR-1781). A content -db
+  // stores PRIVATE for an unset visibility (ADR-1672, ADR-1818).
+  SCOPE_PROJECT_CLASS_OWNED = 2;
+}
+
 // Caller identity and reach, attested by the gateway from the request's
 // credentials. Never supplied by the caller itself.
 // Scoping is TWO-DIMENSIONAL and the axes are independent (D53). Visibility says
@@ -419,6 +473,49 @@ message Scope {
   // `project_id` in it refuses with INVALID_ARGUMENT; a -db may also refuse a
   // set larger than its stated bound with INVALID_ARGUMENT naming the count.
   repeated string project_ids = 7;
+
+  // The class of the project `project_id` names (ADR-1818). A content -db
+  // (memory-db, wiki-db, adr-db and later ones) reads it to pick the default
+  // for an unset visibility, and reads nothing else for that: no component
+  // derives the class from `project_id`, which is an opaque URN (ADR-1781).
+  // It describes `project_id` only, never the members of `project_ids`; a -db
+  // never uses it for read reach.
+  //
+  // **THE GATEWAY ALONE SETS IT**, from `yadgar.project.v1.RegisteredPath.kind`
+  // of the project it resolved into `project_id`, with the mapping on
+  // `ScopeProjectClass`. It is attested exactly as `project_id` (ADR-0949) and
+  // `owner_reads_own_record` are: stamped on the Scope the gateway builds for
+  // every module call, and relayed unchanged through every hop. A logic-tier
+  // module never sets or changes it, and relays it only if it vendors this
+  // version.
+  //
+  // **NO OTHER CALLER'S VALUE IS TRUSTED.** The gateway builds the Scope itself
+  // and never copies a class from a client request (ADR-0511). A -db cannot
+  // check where the value came from. It reads the value as relayed and trusts
+  // it exactly as far as it trusts `project_id` (ADR-0949): any caller its mTLS
+  // check admits can set every Scope field. A forged class gives no reach that
+  // a forged `project_id` or an explicit visibility does not already give. A
+  // -db never re-derives the class to verify it.
+  //
+  // **SCOPE_PROJECT_CLASS_UNSPECIFIED, OR A VALUE THE -db DOES NOT KNOW, FAILS
+  // CLOSED**: a content -db stores PRIVATE for an unset visibility, as for an
+  // owned project. A gateway or a relay that predates this field sends
+  // UNSPECIFIED: proto3 decoders drop an unknown field, so a logic tier
+  // vendoring an older proto clears it in transit. The roll-out order is
+  // therefore: the gateway populates it, every logic tier on the path vendors
+  // this version, then a -db reads it. A -db that reads it before then stores
+  // PRIVATE, which is the safe direction. On `SyncProjects` (ADR-0942) the
+  // seeder builds the Scope, `project_id` is empty, and this field is unset
+  // and ignored. A Scope minted off the gateway path (a worker, a seeder, a
+  // sweep) leaves it UNSPECIFIED; a writer on such a path that wants PROJECT
+  // sends the visibility explicitly.
+  //
+  // **IT IS NEVER PART OF AN IDEMPOTENCY PAYLOAD COMPARISON, OR OF A CLAIM'S
+  // KEY.** Each RPC names its payload from request fields, and no Scope field
+  // is in any payload. A retry under a key already used replays the first
+  // answer, including the visibility the first call stored, even if the
+  // project's class changed in between.
+  ScopeProjectClass project_class = 8;
 }
 
 // WHO THE GATEWAY BELIEVED WAS CALLING AN ADMINISTRATIVE RPC, CARRIED FOR THE

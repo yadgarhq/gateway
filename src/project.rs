@@ -70,13 +70,15 @@ pub enum Access {
 /// name, which is what the caller is shown (never the id). `exact` is false on
 /// a soft landing. `reach` is the read set, each id with its name, the resolved
 /// row first: it fills `Scope.project_ids` on a read, and names a descendant's
-/// rows in a tool result.
+/// rows in a tool result. `class` is the resolved row's class: it fills
+/// `Scope.project_class` (ADR-1818).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Stamp {
     pub id: String,
     pub name: String,
     pub exact: bool,
     pub reach: Vec<(String, String)>,
+    pub class: crate::pb::yadgar::common::v1::ScopeProjectClass,
 }
 
 impl Stamp {
@@ -200,6 +202,7 @@ impl Validator {
                     name: row.name.clone(),
                     exact,
                     reach: member::read_set(&loaded, at, user_id, readable),
+                    class: row.class.project_class(),
                 })
             }
         }
