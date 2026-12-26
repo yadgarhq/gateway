@@ -265,7 +265,7 @@
             { "type": "null" },
             { "type": "array", "items": { "type": "string" } }
           ],
-          "description": "Which peers may be the proxies trustedProxyHops counts: CIDRs, IPv4 or IPv6 (ADR-0520, audit AU1). Declared together with trustedProxyHops or not at all; templates/render-checks.yaml refuses either one alone, and a list beside a depth of 0, naming both keys. The binary parses each entry and refuses to start on one that is not a CIDR."
+          "description": "Which peers may be the proxies trustedProxyHops counts: CIDRs, IPv4 or IPv6 (ADR-0520, audit AU1). Declared together with trustedProxyHops or not at all; templates/render-checks.yaml refuses either one alone, and a list beside a depth of 0, naming both keys. The binary parses each entry and refuses to start on one that is not a CIDR, has a /0 prefix, has a leading zero in the prefix or is an IPv4-mapped IPv6 range; the render refuses a blank entry and the last three where it can (yaadgaar 1207)."
         }
       },
       "additionalProperties": false

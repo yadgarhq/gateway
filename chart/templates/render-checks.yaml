@@ -222,7 +222,8 @@ and ranges beside a depth of 0 (no proxy, so the list is never read) each refuse
 both keys, as the binary refuses them at boot (`TrustBoundary::parse`). Placed after the hop
 check above, so a malformed depth is reported as that first. The schema types the list
 (null or an array of strings); this block refuses a non-string entry too, naming the key, and
-leaves the CIDR syntax to the binary, which names the entry.
+refuses a blank entry, a /0 prefix, a leading zero in the prefix and a `::ffff:` range (yaadgaar 1207) as the
+binary does. The rest of the CIDR syntax is left to the binary, which names the entry.
 */}}
 {{- if kindIs "map" .Values.sourceAddress }}
 {{- $cidrs := .Values.sourceAddress.trustedProxyCidrs | default list }}
@@ -232,6 +233,19 @@ leaves the CIDR syntax to the binary, which names the entry.
 {{- range $cidrs }}
 {{- if not (kindIs "string" .) }}
 {{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` must be a list of CIDR strings, and %s is not one." (toJson .)) }}
+{{- end }}
+{{- $entry := trim . }}
+{{- if eq $entry "" }}
+{{- fail "gateway: `sourceAddress.trustedProxyCidrs` has an empty or blank entry. The list renders as one comma-separated value, so a blank entry is either dropped or leaves a list that reads as empty, and the gateway refuses to start on a depth with no ranges (ADR-0520). Delete the entry, or write a CIDR such as `10.0.0.0/24`." }}
+{{- end }}
+{{- if regexMatch "/0+$" $entry }}
+{{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` entry %s has a prefix length of 0, so it trusts every peer of its address family. That is a depth with no peer check, which ADR-0520 calls worse than no declaration. Write the range your proxies connect from." (toJson $entry)) }}
+{{- end }}
+{{- if regexMatch "/0[0-9]+$" $entry }}
+{{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` entry %s has a prefix length with a leading zero. Write /8 and not /08 (ADR-0520)." (toJson $entry)) }}
+{{- end }}
+{{- if regexMatch "(?i)^::ffff:" $entry }}
+{{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` entry %s is an IPv4-mapped IPv6 range. The gateway reads an IPv4 peer as IPv4 before it checks the range, so this entry would never match (ADR-0520). Write the IPv4 range instead, for example `10.0.0.0/24`." (toJson $entry)) }}
 {{- end }}
 {{- end }}
 {{- $depth := "" }}
