@@ -721,6 +721,12 @@ spec:
             # know which branch of a template ran.
             - name: YADGAR_TRUSTED_PROXY_HOPS
               value: {{ .Values.sourceAddress.trustedProxyHops | quote }}
+            # WHICH PEERS MAY BE THOSE PROXIES (ADR-0520), comma-separated, and
+            # ALWAYS RENDERED even when empty, for the reason above. The binary
+            # requires the variable (ADR-0569) and refuses either half of the
+            # pair alone; templates/render-checks.yaml refuses it first.
+            - name: YADGAR_TRUSTED_PROXY_CIDRS
+              value: {{ join "," (.Values.sourceAddress.trustedProxyCidrs | default list) | quote }}
             # WHICH BROWSER ORIGINS MAY CALL THIS GATEWAY, and ALWAYS RENDERED
             # even when empty — the same shape as YADGAR_TRUSTED_PROXY_HOPS above
             # and for the same reason. An empty value is a real instruction: no

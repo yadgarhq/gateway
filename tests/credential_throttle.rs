@@ -44,6 +44,12 @@ use yadgar_gateway::source::TrustBoundary;
 /// distinguished callers, none of the assertions below would mean anything.
 const PROXY: &str = "10.244.3.11:41000";
 
+/// One trusted proxy, connecting from a range that holds [`PROXY`]. ADR-0520
+/// requires the range: a depth alone is refused at boot.
+fn one_hop() -> TrustBoundary {
+    TrustBoundary::parse("1", "10.244.0.0/16").expect("one hop and its range parse")
+}
+
 /// What a single trusted proxy appends. RFC 5737 documentation space, so it
 /// cannot have come from the implementation.
 const REAL_CLIENT: &str = "198.51.100.9";
@@ -195,7 +201,7 @@ async fn forged_leftmost_entries_all_land_in_the_trusted_hop_s_one_bucket() {
             burst: 600.0,
         },
     };
-    let state = state(TrustBoundary::Hops(1), limits);
+    let state = state(one_hop(), limits);
 
     // Both requests come from the same real client through the same single
     // trusted proxy: the RIGHTMOST entry is identical. The leftmost entries are
@@ -231,7 +237,7 @@ async fn two_genuinely_different_clients_do_not_share_a_bucket() {
     // The other half of the pair. Without this the test above is satisfied by an
     // implementation that throttles everything, which bounds login by breaking it.
     let state = state(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: one_token(),
             unattributed: Bucket {
@@ -298,7 +304,7 @@ async fn stripping_the_forwarded_header_does_not_buy_an_unthrottled_login() {
     // A declared boundary and NO header at all. Falling back to "unknown, so no
     // key, so no bucket" would make the limiter optional at the caller's choice.
     let state = state(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: Bucket {
                 rate: 600.0,
@@ -326,7 +332,7 @@ async fn enrol_is_bounded_by_its_own_bucket_and_not_login_s() {
     // enrolment is locked out by whoever last mistyped a password from the same
     // address.
     let state = state(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: one_token(),
             unattributed: Bucket {
@@ -380,7 +386,7 @@ async fn a_cross_origin_browser_request_is_refused_before_it_costs_iam_anything(
     // every visitor becomes a distinct address, and a limiter keyed on an address
     // is worth nothing against that. The bucket above depends on this refusal.
     let state = state(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: Bucket {
                 rate: 600.0,
@@ -426,7 +432,7 @@ async fn a_client_that_sends_no_origin_is_unaffected() {
     // non-browser client sends no `Origin`, and an absent one is allowed. Every
     // other test in this file sends none, so this states the property directly.
     let state = state(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: Bucket {
                 rate: 600.0,
@@ -501,7 +507,7 @@ async fn the_admin_surface_is_bounded_by_its_own_bucket_and_not_login_s() {
     // Both directions are asserted, because either alone passes against a shared
     // bucket in one of the two orders.
     let state = state_with_admin(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: one_token(),
             unattributed: Bucket {
@@ -597,7 +603,7 @@ async fn whoami_is_bounded_by_its_own_bucket_at_the_credential_rates() {
     //   - `admin_limits` in place of `credential_limits` draws from the wide
     //     bucket, so the SECOND whoami is not a 429.
     let state = state_with_admin(
-        TrustBoundary::Hops(1),
+        one_hop(),
         CredentialLimits {
             attributed: one_token(),
             unattributed: Bucket {
@@ -642,7 +648,7 @@ async fn each_admin_verb_has_its_own_throttle_key() {
     // so three labels are three buckets. A shared key would let an administrator
     // creating users be refused an enrolment they have spent nothing on.
     let state = state_with_admin(
-        TrustBoundary::Hops(1),
+        one_hop(),
         wide(),
         CredentialLimits {
             attributed: one_token(),
@@ -702,7 +708,7 @@ async fn a_cross_origin_browser_request_is_refused_on_every_admin_path() {
     //
     // EVERY PATH THAT READS ITS BODY FIRST, because the check is a per-handler
     // call and the compiler cannot notice one is missing.
-    let state = state_with_admin(TrustBoundary::Hops(1), wide(), wide());
+    let state = state_with_admin(one_hop(), wide(), wide());
     let forwarded = format!("203.0.113.1, {REAL_CLIENT}");
 
     for (path, body) in [
@@ -728,7 +734,7 @@ async fn a_cross_origin_browser_request_is_refused_on_every_admin_path() {
 async fn an_admin_client_that_sends_no_origin_is_unaffected() {
     // The cost of the check above, stated directly rather than left implicit in
     // the tests that send no Origin.
-    let state = state_with_admin(TrustBoundary::Hops(1), wide(), wide());
+    let state = state_with_admin(one_hop(), wide(), wide());
     assert_ne!(
         admin(
             state,
@@ -750,7 +756,7 @@ async fn an_admin_client_that_sends_no_origin_is_unaffected() {
 #[tokio::test]
 async fn the_revoke_credentials_route_is_throttled_on_its_own_key() {
     let state = state_with_admin(
-        TrustBoundary::Hops(1),
+        one_hop(),
         wide(),
         CredentialLimits {
             attributed: one_token(),
@@ -885,7 +891,7 @@ async fn the_records_guard_writes_carry_the_endpoints_own_kind() {
         attributed: one_token(),
         unattributed: one_token(),
     };
-    let state = state_with_admin(TrustBoundary::Hops(1), one, one);
+    let state = state_with_admin(one_hop(), one, one);
 
     let endpoints = [
         (Method::POST, "/auth/login", "auth/login", 2),

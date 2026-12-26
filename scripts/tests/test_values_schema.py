@@ -592,7 +592,8 @@ def test_the_suite_reads_the_schema_this_repository_ships():
 # `toolsPoll.intervalSeconds` (`integer`, `minimum: 1`), plus the bare
 # `type: object` on the blocks `valkey`, `valkey.tls` and `nats.tls`.
 # ADR-0845 (TLS switches), ADR-0925 / ADR-0569 / ADR-1006 (timeouts and cache TTL)
-# and ADR-0520 / yaadgaar 513 (`sourceAddress.trustedProxyHops`) cover the rest.
+# and ADR-0520 / yaadgaar 513 (`sourceAddress.trustedProxyHops`) and ADR-0520 /
+# audit AU1 (`sourceAddress.trustedProxyCidrs`) cover the rest.
 # `cors.enabled` (`boolean`) is the yaadgaar #582 ruling (Max, 2026-11-05): a
 # string "false" is truthy in a template and would leave the origin open.
 # Any other new type still needs its own ruling and edits this table in the PR.
@@ -613,6 +614,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "valkey.tls.enabled": {"type": "boolean"},
     "server.limits.headerReadTimeoutSeconds": {"type": "integer", "minimum": 1, "maximum": 60},
     "sourceAddress.trustedProxyHops": {"anyOf": [{"type": "null"}, {"type": "integer", "minimum": 0, "maximum": 16}, {"type": "string"}]},
+    "sourceAddress.trustedProxyCidrs": {"anyOf": [{"type": "null"}, {"type": "array", "items": {"type": "string"}}]},  # ADR-0520, audit AU1
     "adminBootstrap.refusePreMintedUserId": {"type": "boolean"},
     "networkPolicy.enabled": {"type": "boolean"},  # ADR-1138
     "networkPolicy.clients": {"type": "array", "items": {"type": "object", "description": "One NetworkPolicyPeer. Selectors written in ONE entry are an AND; the same two written as two entries are an OR and admit far more."}},  # ADR-1138
@@ -782,6 +784,13 @@ def test_trusted_proxy_hops_cites_the_source_address_adr() -> None:
     description = load_schema()["properties"]["sourceAddress"]["properties"]["trustedProxyHops"]["description"]
     assert "ADR-0520" in description
     assert "ADR-0491" not in description
+
+
+def test_trusted_proxy_cidrs_cites_the_source_address_adr() -> None:
+    """The peer check is ADR-0520's (audit AU1); the description says so."""
+    description = load_schema()["properties"]["sourceAddress"]["properties"]["trustedProxyCidrs"]["description"]
+    assert "ADR-0520" in description
+    assert "trustedProxyHops" in description
 
 
 def test_the_census_ignores_prose() -> None:

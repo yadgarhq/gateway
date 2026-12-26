@@ -225,7 +225,7 @@ pub(super) async fn guard(
         ));
     }
 
-    let source = Source::resolve(state.trust, peer, headers);
+    let source = Source::resolve(&state.trust, peer, headers);
     // NO ADDRESS AT ALL, so there is no key and nothing to spend. In this binary
     // that is reachable only where the server was not wired with `ConnectInfo` —
     // a test driving `router` directly — because `main` always wires it. It is

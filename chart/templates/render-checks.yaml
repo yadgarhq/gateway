@@ -215,6 +215,39 @@ delete the key, which is the documented empty instruction and renders a bare `va
 {{- end }}
 {{- end }}
 {{- /*
+`sourceAddress.trustedProxyCidrs` (ADR-0520, audit AU1, yaadgaar #842). The depth says where
+to read X-Forwarded-For; the ranges say whether to believe it, by checking the peer. The two
+are declared together or not at all: a depth of 1 or more with no ranges, ranges with no depth,
+and ranges beside a depth of 0 (no proxy, so the list is never read) each refuse here, naming
+both keys, as the binary refuses them at boot (`TrustBoundary::parse`). Placed after the hop
+check above, so a malformed depth is reported as that first. The schema types the list
+(null or an array of strings); this block refuses a non-string entry too, naming the key, and
+leaves the CIDR syntax to the binary, which names the entry.
+*/}}
+{{- if kindIs "map" .Values.sourceAddress }}
+{{- $cidrs := .Values.sourceAddress.trustedProxyCidrs | default list }}
+{{- if not (kindIs "slice" $cidrs) }}
+{{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` must be a list of CIDRs and is %s." (toJson $cidrs)) }}
+{{- end }}
+{{- range $cidrs }}
+{{- if not (kindIs "string" .) }}
+{{- fail (printf "gateway: `sourceAddress.trustedProxyCidrs` must be a list of CIDR strings, and %s is not one." (toJson .)) }}
+{{- end }}
+{{- end }}
+{{- $depth := "" }}
+{{- if not (kindIs "invalid" .Values.sourceAddress.trustedProxyHops) }}
+{{- $depth = toString .Values.sourceAddress.trustedProxyHops }}
+{{- end }}
+{{- $both := "`sourceAddress.trustedProxyHops` and `sourceAddress.trustedProxyCidrs`" }}
+{{- if and (eq $depth "0") (gt (len $cidrs) 0) }}
+{{- fail (printf "gateway: %s: a depth of 0 says no proxy stands in front, so the trusted ranges would never be read (ADR-0520). Empty the list, or set the number of proxies." $both) }}
+{{- else if and (ne $depth "") (ne $depth "0") (eq (len $cidrs) 0) }}
+{{- fail (printf "gateway: %s are declared together or not at all. A depth of %s with no trusted ranges believes X-Forwarded-For from any peer, which ADR-0520 calls worse than no declaration. Add the ranges the gateway sees its proxies connect from, or empty the depth." $both $depth) }}
+{{- else if and (eq $depth "") (gt (len $cidrs) 0) }}
+{{- fail (printf "gateway: %s are declared together or not at all. Trusted ranges with no depth cannot say which X-Forwarded-For entry to read (ADR-0520). Set the number of proxies, or empty the list." $both) }}
+{{- end }}
+{{- end }}
+{{- /*
 AUTOSCALING FLOOR, D55 (yaadgaar 482, ruled 2026-11-03). `autoscaling.minReplicas` feeds KEDA's
 `minReplicaCount`, and D55 makes at least two pods a correctness property, not a tuning choice.
 Refused below 2 while `autoscaling.enabled` is true. Placed after the whole-number check above, so

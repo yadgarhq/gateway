@@ -205,9 +205,9 @@ pub struct AppState {
     /// browser origin is accepted at all, which is the correct default for a
     /// server whose clients are agents.
     pub allowed_origins: Vec<String>,
-    /// How many proxies stand in front, as this deployment declares it (D80,
-    /// ADR-0491). `Undeclared` is the default and it REFUSES — see
-    /// [`crate::source`].
+    /// How many proxies stand in front, and which peers may be them, as this
+    /// deployment declares it (ADR-0520, D80). `Undeclared` is the default and
+    /// it REFUSES — see [`crate::source`].
     pub trust: TrustBoundary,
     /// What bounds the two unauthenticated endpoints (task 497). See
     /// [`CredentialLimits`].

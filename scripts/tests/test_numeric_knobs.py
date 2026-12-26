@@ -121,7 +121,11 @@ def test_a_bad_trusted_proxy_hops_refuses_at_render_naming_the_key(value, tmp_pa
     ids=repr,
 )
 def test_a_good_trusted_proxy_hops_renders(value, expected, tmp_path):
-    entry = hops_entry(rendered(overlay(HOPS, value), tmp_path))
+    body = overlay(HOPS, value)
+    if expected not in ("", "0"):
+        # ADR-0520 (audit AU1): a depth of 1 or more renders only with its ranges.
+        body["sourceAddress"]["trustedProxyCidrs"] = ["10.0.0.0/24"]
+    entry = hops_entry(rendered(body, tmp_path))
     assert entry.get("value") == expected, entry
 
 

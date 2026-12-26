@@ -259,6 +259,13 @@
             { "type": "string" }
           ],
           "description": "How many trusted proxies stand in front of this gateway (ADR-0520, D80). Null or the empty string declares no trust boundary; otherwise a count from 0 to 16, as an integer or as a string of digits. The binary refuses to start on anything else (TrustBoundary::parse: NotANumber, TooDeep), so the schema refuses it at render instead (yaadgaar 513). A string is read by the render check in templates/render-checks.yaml, which names the key."
+        },
+        "trustedProxyCidrs": {
+          "anyOf": [
+            { "type": "null" },
+            { "type": "array", "items": { "type": "string" } }
+          ],
+          "description": "Which peers may be the proxies trustedProxyHops counts: CIDRs, IPv4 or IPv6 (ADR-0520, audit AU1). Declared together with trustedProxyHops or not at all; templates/render-checks.yaml refuses either one alone, and a list beside a depth of 0, naming both keys. The binary parses each entry and refuses to start on one that is not a CIDR."
         }
       },
       "additionalProperties": false

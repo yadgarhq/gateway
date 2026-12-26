@@ -1,12 +1,14 @@
 //! Where a request came from, and whether this deployment can vouch for it
-//! (ADR-0491, D80).
+//! (ADR-0520, D80).
 //!
 //! ADR-0491 requires a source address on every authentication event including
 //! failures, "read from `X-Forwarded-For` and trusted only from the known proxy".
 //! **Nothing declared the known proxy.** No resource anywhere named a trusted hop
 //! count or a trusted range, so the gateway had no basis on which to decide which
 //! entry of an `X-Forwarded-For` list was the real client rather than one the
-//! caller wrote.
+//! caller wrote. ADR-0520 is the trust boundary this module builds: the hop
+//! depth says where to read, and a trusted-range check on the immediate peer
+//! says whether to believe it. Both are required.
 //!
 //! # The trust boundary belongs HERE, not to an ingress-specific resource (D80)
 //!
@@ -16,8 +18,9 @@
 //! and behind NGINX, Traefik, HAProxy, an ALB or an Application Gateway. Every
 //! ingress worth deploying behind appends to `X-Forwarded-For`; what differs is
 //! only how many entries it adds and whether it sanitises what arrived. That
-//! difference is the one number an operator declares, once, for whichever ingress
-//! they run — and this module is where it is read and applied.
+//! difference, and the ranges the proxies connect from, are what an operator
+//! declares, once, for whichever ingress they run — and this module is where
+//! they are read and applied.
 //!
 //! Loose coupling is not licence to weaken the check. The mechanism moved inside
 //! our boundary; the property did not soften.
@@ -87,23 +90,105 @@ where
 /// obviously wrong when exceeded.
 const MAX_HOPS: u32 = 16; // ADR-0569-EXCEPTION(CB): a contract bound, not a tuning knob.
 
-/// How many proxies stand between a client and this gateway.
+/// The declared trust boundary: how many proxies stand between a client and
+/// this gateway, and which peers may be those proxies (ADR-0520).
 ///
 /// **THREE STATES, NOT TWO, and the third is the one that is easy to miss.**
-/// `Undeclared` and `Hops(0)` are different facts, not two spellings of the same
-/// caution: `Hops(0)` is a deployment that says there is NO proxy in front, for
-/// which the peer address genuinely IS the client's and is honestly attributable.
-/// Collapsing the two would make a directly-exposed deployment permanently
-/// unattributable for no reason at all.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// `Undeclared` and `Hops { hops: 0, .. }` are different facts, not two
+/// spellings of the same caution: zero hops is a deployment that says there is
+/// NO proxy in front, for which the peer address genuinely IS the client's and
+/// is honestly attributable. Collapsing the two would make a directly-exposed
+/// deployment permanently unattributable for no reason at all.
+///
+/// **THE DEPTH SAYS WHERE TO READ; THE RANGES SAY WHETHER TO BELIEVE IT**
+/// (ADR-0520). Both are required, and [`TrustBoundary::parse`] refuses either
+/// one alone: a depth with no ranges is the configuration ADR-0520 calls
+/// strictly worse than none.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TrustBoundary {
     /// Nobody has said. The gateway cannot attribute a request to anyone, and
     /// says so rather than guessing.
     Undeclared,
-    /// `n` proxies append to `X-Forwarded-For` before this gateway sees it.
-    /// `Hops(0)` means the gateway is exposed directly.
-    Hops(u32),
+    /// `hops` proxies append to `X-Forwarded-For` before this gateway sees it,
+    /// and the immediate peer must be in `proxies` for the chain to be read.
+    /// `hops: 0` means the gateway is exposed directly, and `proxies` is empty.
+    Hops { hops: u32, proxies: Vec<Cidr> },
 }
+
+/// One trusted range: a network address and a prefix length.
+///
+/// STRICT. The network address must have no host bits set, so `10.0.0.5/24`
+/// is refused rather than read as `10.0.0.0/24`: an operator who wrote it may
+/// have meant one host, and the wider reading trusts 255 more peers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cidr {
+    network: IpAddr,
+    prefix: u8,
+}
+
+impl Cidr {
+    fn parse(entry: &str) -> Result<Self, TrustBoundaryError> {
+        let not_a_cidr = || TrustBoundaryError::NotACidr(entry.to_string());
+        let (addr, prefix) = entry.split_once('/').ok_or_else(not_a_cidr)?;
+        let network: IpAddr = addr.parse().map_err(|_| not_a_cidr())?;
+        if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(not_a_cidr());
+        }
+        let prefix: u8 = prefix.parse().map_err(|_| not_a_cidr())?;
+        let width = if network.is_ipv4() { 32 } else { 128 };
+        if prefix > width {
+            return Err(not_a_cidr());
+        }
+        let cidr = Self { network, prefix };
+        if bits(network) & !cidr.mask() != 0 {
+            return Err(TrustBoundaryError::HostBits {
+                entry: entry.to_string(),
+                network: cidr.truncated(),
+            });
+        }
+        Ok(cidr)
+    }
+
+    /// The mask of this range, right-aligned in 128 bits.
+    fn mask(&self) -> u128 {
+        let width: u32 = if self.network.is_ipv4() { 32 } else { 128 };
+        let host = width - u32::from(self.prefix);
+        let all = if width == 32 {
+            u128::from(u32::MAX)
+        } else {
+            u128::MAX
+        };
+        all.checked_shl(host).map_or(0, |m| m & all)
+    }
+
+    /// The same family, and the same network bits. No canonicalisation here:
+    /// the caller canonicalises the peer first.
+    fn contains_exactly(&self, addr: IpAddr) -> bool {
+        addr.is_ipv4() == self.network.is_ipv4()
+            && bits(addr) & self.mask() == bits(self.network) & self.mask()
+    }
+
+    fn truncated(&self) -> String {
+        let net = bits(self.network) & self.mask();
+        let addr: IpAddr = match self.network {
+            IpAddr::V4(_) => std::net::Ipv4Addr::from(net as u32).into(),
+            IpAddr::V6(_) => std::net::Ipv6Addr::from(net).into(),
+        };
+        format!("{addr}/{}", self.prefix)
+    }
+}
+
+fn bits(addr: IpAddr) -> u128 {
+    match addr {
+        IpAddr::V4(v4) => u128::from(u32::from(v4)),
+        IpAddr::V6(v6) => u128::from(v6),
+    }
+}
+
+/// Both chart keys, named in every refusal of the pair. An operator sets the
+/// chart key; the environment variable is what the chart renders.
+const BOTH_KEYS: &str = "sourceAddress.trustedProxyHops (YADGAR_TRUSTED_PROXY_HOPS) and \
+                         sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS)";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TrustBoundaryError {
@@ -111,7 +196,7 @@ pub enum TrustBoundaryError {
         "{0:?} is not a whole number of proxy hops. It is how many proxies append \
          to X-Forwarded-For between a client and this gateway — 0 for a gateway \
          exposed directly, 1 behind a single ingress. Leave it UNSET to say \
-         nobody knows, which records no source address at all (ADR-0491)."
+         nobody knows, which records no source address at all (ADR-0520)."
     )]
     NotANumber(String),
     #[error(
@@ -121,24 +206,68 @@ pub enum TrustBoundaryError {
          silently always empty."
     )]
     TooDeep(u32),
+    #[error(
+        "{BOTH_KEYS} are declared together or not at all, and only one is set. A \
+         depth with no trusted ranges believes X-Forwarded-For from any peer, which \
+         ADR-0520 calls strictly worse than no declaration; ranges with no depth \
+         cannot say which entry to read. Set both, or leave both empty."
+    )]
+    HalfDeclared,
+    #[error(
+        "{BOTH_KEYS}: zero hops says no proxy stands in front, so the trusted \
+         ranges would never be read. A list nobody reads looks like a check that \
+         runs (ADR-0520). Empty the list, or set the number of proxies."
+    )]
+    ListWithoutProxy,
+    #[error(
+        "{0:?} in sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS) is \
+         not a CIDR. Write a network address and a prefix length, such as \
+         10.0.0.0/24 or 2001:db8::/32 (ADR-0520)."
+    )]
+    NotACidr(String),
+    #[error(
+        "{entry:?} in sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS) \
+         has host bits set. Write the network address, {network}, or a longer \
+         prefix if you meant fewer peers (ADR-0520)."
+    )]
+    HostBits { entry: String, network: String },
 }
 
 impl TrustBoundary {
-    /// Read the declared boundary. An EMPTY string is `Undeclared`, which is a
-    /// real answer rather than a missing one — see this module's header.
-    pub fn parse(raw: &str) -> Result<Self, TrustBoundaryError> {
-        let raw = raw.trim();
-        if raw.is_empty() {
-            return Ok(Self::Undeclared);
+    /// Read the declared pair: the hop depth and the comma-separated trusted
+    /// ranges. BOTH EMPTY is `Undeclared`, which is a real answer rather than
+    /// a missing one — see this module's header. Either one alone refuses.
+    pub fn parse(hops: &str, cidrs: &str) -> Result<Self, TrustBoundaryError> {
+        let hops = parse_hops(hops)?;
+        let proxies = cidrs
+            .split(',')
+            .map(str::trim)
+            .filter(|entry| !entry.is_empty())
+            .map(Cidr::parse)
+            .collect::<Result<Vec<_>, _>>()?;
+        match (hops, proxies.is_empty()) {
+            (None, true) => Ok(Self::Undeclared),
+            (Some(0), true) => Ok(Self::Hops { hops: 0, proxies }),
+            (Some(0), false) => Err(TrustBoundaryError::ListWithoutProxy),
+            (Some(hops), false) => Ok(Self::Hops { hops, proxies }),
+            (Some(_), true) | (None, false) => Err(TrustBoundaryError::HalfDeclared),
         }
-        let hops: u32 = raw
-            .parse()
-            .map_err(|_| TrustBoundaryError::NotANumber(raw.to_string()))?;
-        if hops > MAX_HOPS {
-            return Err(TrustBoundaryError::TooDeep(hops));
-        }
-        Ok(Self::Hops(hops))
     }
+}
+
+/// The depth alone: `None` for empty, else a count up to [`MAX_HOPS`].
+fn parse_hops(raw: &str) -> Result<Option<u32>, TrustBoundaryError> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let hops: u32 = raw
+        .parse()
+        .map_err(|_| TrustBoundaryError::NotANumber(raw.to_string()))?;
+    if hops > MAX_HOPS {
+        return Err(TrustBoundaryError::TooDeep(hops));
+    }
+    Ok(Some(hops))
 }
 
 /// What this gateway knows about where one request came from.
@@ -178,19 +307,33 @@ impl Source {
     /// `Unknown` would mean stripping `X-Forwarded-For` bought the caller an
     /// unthrottled login, which is a bypass rather than caution. The audit half
     /// still refuses, because `Observed` is not attributable.
-    pub fn resolve(boundary: TrustBoundary, peer: Option<IpAddr>, headers: &HeaderMap) -> Self {
+    pub fn resolve(boundary: &TrustBoundary, peer: Option<IpAddr>, headers: &HeaderMap) -> Self {
         let Some(peer) = peer else {
             return Self::Unknown;
         };
-        let hops = match boundary {
+        let (hops, proxies) = match boundary {
             TrustBoundary::Undeclared => return Self::Observed(peer),
             // NO PROXY IN FRONT, so the socket's own remote address is the
             // client's and `X-Forwarded-For` is ignored entirely. A header on
             // this path is a caller writing one, and there is no hop that could
             // have appended it.
-            TrustBoundary::Hops(0) => return Self::Attributed(peer),
-            TrustBoundary::Hops(n) => n as usize,
+            TrustBoundary::Hops { hops: 0, .. } => return Self::Attributed(peer),
+            TrustBoundary::Hops { hops, proxies } => (*hops as usize, proxies),
         };
+        // THE PEER CHECK (ADR-0520). The depth says where to read; this says
+        // whether to believe it. A peer outside every trusted range is one more
+        // attribution failure and takes the same arm as the others: `Observed`,
+        // NEVER `Unknown`, or a caller outside the range would buy an
+        // unthrottled login. CANONICALISED for the check only, because a `[::]`
+        // listener reports an IPv4 peer as `::ffff:a.b.c.d`; the throttle key
+        // stays the address the socket reported.
+        let canonical = peer.to_canonical();
+        if !proxies
+            .iter()
+            .any(|range| range.contains_exactly(canonical))
+        {
+            return Self::Observed(peer);
+        }
         let Some(chain) = forwarded_for(headers) else {
             return Self::Observed(peer);
         };
