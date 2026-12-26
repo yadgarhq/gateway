@@ -431,8 +431,11 @@ fn the_create_and_edit_schemas_describe_the_title_bound_in_words() {
 /// the replay window, `retention.claimDays`, so the `create_task` key promise
 /// is narrowed to it, in the words of proto v10's `taskapi` service comment
 /// (proto#130). ADR-0573: literal text a caller reads, asserted verbatim.
-/// MUTATION THIS CATCHES: the unbounded promise coming back, or the late-retry
-/// instruction ("read before it writes") being dropped.
+/// The window is a minimum and the claim "may be gone" after it, as the proto
+/// says: a sweep runs in passes, so a late retry can still replay.
+/// MUTATION THIS CATCHES: the unbounded promise coming back, a duplicate
+/// being promised after the window, or the late-retry instruction ("read
+/// before it writes") being dropped.
 #[test]
 fn the_create_key_description_states_the_replay_window() {
     let catalogue = definitions();
@@ -444,12 +447,13 @@ fn the_create_key_description_states_the_replay_window() {
         .expect("create_task is advertised");
     assert_eq!(
         create["inputSchema"]["properties"]["idempotency_key"]["description"],
-        "Makes a retry safe within the replay window, task-db's \
+        "Makes a retry safe for at least the replay window, task-db's \
          `retention.claimDays` (a value each install sets). Inside the window, \
          the same key with the same arguments returns the first call's task, \
          and the same key with different arguments is refused. After the \
-         window, the same key is a new write: it creates a second task, and \
-         the answer looks like a replay. A caller that retries later than the \
+         window the claim may be gone, and the same key may then be a new \
+         write: it may create a second task, and the answer looks like a \
+         replay. A caller that retries later than the \
          window, or needs certainty, reads first (find_tasks or read_task) \
          before it writes again. Scoped to the caller and project. Keys \
          compare case-insensitively (`-`, `_`, `.` and `:` are significant). \
@@ -467,11 +471,20 @@ fn the_readme_states_the_create_key_replay_window() {
     for needle in [
         "replay window",
         "`retention.claimDays`",
-        "After the window, the same key is a new write",
+        "for at least the replay window",
+        "the claim may be gone",
+        "may create a second task",
         "reads first",
     ] {
         assert!(readme.contains(needle), "README.md lacks {needle:?}");
     }
+    // The proto keeps a claim for AT LEAST the window and says it "may be
+    // gone" after it (a sweep runs in passes), so a duplicate is never
+    // promised (review of gateway#277).
+    assert!(
+        !readme.contains("After the window, the same key is a new write"),
+        "README.md promises a duplicate after the window"
+    );
     assert!(
         !readme.contains("same arguments returns the first call's task; the same key"),
         "README.md still states the unbounded promise"

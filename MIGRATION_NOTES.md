@@ -13,9 +13,11 @@
 
 **A narrowed promise. No value, binary input or wire shape changes.** The
 `create_task` description and the README now say that an `idempotency_key`
-replays only within `task-db`'s replay window, `retention.claimDays`
-(ADR-1841, proto v10.0.0). After the window, the same key is a new write, and
-`create_task` creates a second task with an OK answer that looks like a replay.
+replays for at least `task-db`'s replay window, `retention.claimDays`
+(ADR-1841, proto v10.0.0), and that no replay is promised after it. After the
+window the claim may be gone, and the same key may then be a new write:
+`create_task` may create a second task, with an OK answer that looks like a
+replay. The sweep runs in passes, so a late retry can also still replay.
 
 This gateway release ships before `task-db` stage B1, which starts the claim
 sweep. Until B1 deploys, `task-db` keeps every claim, so a key still replays

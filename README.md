@@ -57,13 +57,15 @@ holds the schemas. Three behaviours a caller cannot read off a schema:
   once. `fields: "summary"` returns `id`, `number`, `title`, `status` and
   `version` only; the default `full` adds `body`, `tags` and `links`.
 - **`create_task` takes an optional `idempotency_key`.** It makes a retry safe
-  within the replay window, `task-db`'s `retention.claimDays`, a chart value
-  that every install sets and that has no default (ADR-1841, proto v10.0.0
-  `taskapi` and `task`). Inside the window, the same key with the same
-  arguments returns the first call's task, and the same key with different
-  arguments is refused (`task-db`, D9).
-  After the window, the same key is a new write: it creates a second task, and
-  the answer is OK, as a replay's is, so a caller cannot tell the two apart. A
+  for at least the replay window, `task-db`'s `retention.claimDays`, a chart
+  value that every install sets and that has no default (ADR-1841, proto
+  v10.0.0 `taskapi` and `task`). `task-db` keeps each claim for at least the
+  window. Inside the window, the same key with the same arguments returns the
+  first call's task, and the same key with different arguments is refused
+  (`task-db`, D9). After the window the claim may be gone, because the sweep
+  runs in passes, and the same key may then be a new write:
+  it may create a second task, or it may still replay. Both answers are OK, so
+  a caller cannot tell them apart. Never reuse a key after the window to get a new task. A
   caller that retries later than the window (a bulk import run again, for
   example), or that needs certainty, reads first (`find_tasks` or `read_task`)
   before it writes again. The key is scoped to the caller and the project. It
