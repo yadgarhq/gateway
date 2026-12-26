@@ -44,7 +44,7 @@ pub(crate) fn install_logging() {
         .init();
 }
 
-/// The boot log's own account of D80/ADR-0491's trust boundary — pulled out of
+/// The boot log's own account of the ADR-0520 trust boundary — pulled out of
 /// `run` for the file-and-function ceilings.
 ///
 /// **UNDECLARED IS A WARNING, NOT A REFUSAL**, for [`trusted_proxy_hops`]'s own
@@ -52,20 +52,23 @@ pub(crate) fn install_logging() {
 pub(crate) fn log_trust_boundary(trust: &TrustBoundary) {
     match trust {
         TrustBoundary::Undeclared => tracing::warn!(
-            "NO TRUST BOUNDARY IS DECLARED: YADGAR_TRUSTED_PROXY_HOPS is unset, so this \
-             gateway cannot tell which X-Forwarded-For entry is the client and which the \
-             caller wrote. Two consequences, both deliberate (ADR-0491, D80). Authentication \
-             events record NO source address, because a forged one is worse than none. And \
-             /auth/login and /auth/enrol are bounded per OBSERVED HOP rather than per client \
-             — behind an ingress that is one bucket for everybody, sized to bound Argon2id \
-             cost rather than to stop guessing. Set the variable to the number of proxies in \
-             front (0 if this gateway is exposed directly) to get per-client limits and an \
+            "NO TRUST BOUNDARY IS DECLARED: YADGAR_TRUSTED_PROXY_HOPS and \
+             YADGAR_TRUSTED_PROXY_CIDRS are empty, so this gateway cannot tell which \
+             X-Forwarded-For entry is the client and which the caller wrote. Two \
+             consequences, both deliberate (ADR-0520, D80). Authentication events record \
+             NO source address, because a forged one is worse than none. And /auth/login \
+             and /auth/enrol are bounded per OBSERVED HOP rather than per client — behind \
+             an ingress that is one bucket for everybody, sized to bound Argon2id cost \
+             rather than to stop guessing. Set both to the number of proxies in front and \
+             the ranges the gateway sees them connect from (or the depth to 0 and no \
+             ranges if this gateway is exposed directly) to get per-client limits and an \
              attributable audit record."
         ),
-        TrustBoundary::Hops(hops) => tracing::info!(
+        TrustBoundary::Hops { hops, proxies } => tracing::info!(
             hops,
+            trusted_ranges = proxies.len(),
             "trust boundary declared; the source address is read from X-Forwarded-For counting \
-             from the right (ADR-0491)"
+             from the right, and only when the peer is in a trusted range (ADR-0520)"
         ),
     }
 }
@@ -139,7 +142,7 @@ pub(crate) fn env_required_allow_empty(key: &str) -> Result<String, String> {
 /// | `connect_task`, `connect_iam` | `yadgar_dial::BalanceError` | TAKES IT. `Tls` renders `TLS could not be configured: transport error` and keeps `invalid dns name` a layer below tonic's own error, where nothing else can reach it. |
 /// | `UpstreamTls::from_env` (three calls) | `upstream::TlsConfigError` | no. Every variant carries a `&'static str` and no `#[source]`, so `chain` is byte-identical to `to_string()` — measured, both render the same sentence. |
 /// | `Configuration::schedule` | `rotate::ScheduleError` | no. Its `#[error]` already interpolates `({source})`, so walking prints the inner text TWICE — and there is no further layer to gain: `serde_norway` 0.9.42's `Error::source()` forwards to `ErrorImpl::source()`, which answers `Some` only for `Io`/`FromUtf8`/`Shared`, and malformed YAML yields `Message` or `Libyaml`, both `None`. `Unreadable`'s `io::Error` has no source either. Settled, not deferred. |
-/// | `TrustBoundary::parse` | `source::TrustBoundaryError` | no. Two variants, neither with a source. |
+/// | `TrustBoundary::parse` | `source::TrustBoundaryError` | no. Six variants, none with a source. |
 ///
 /// **The duplication this paragraph used to describe is gone as of `dial`
 /// v0.2.5 (ledger 737).** `BalanceError` still has TEN variants, of which
@@ -273,7 +276,7 @@ pub(crate) fn bootstrap_path_message(configured: bool) -> &'static str {
 /// through [`env_required`]; this one does not, and the argument is:
 ///
 /// UNSET IS A STATE THE DESIGN NEEDS. `TrustBoundary::Undeclared` means "nobody
-/// has said how many proxies stand in front", which is DIFFERENT from `Hops(0)`
+/// has said how many proxies stand in front", which is DIFFERENT from zero hops
 /// meaning "there is no proxy". Making absence fatal would delete the first
 /// state and leave no way to express it, and ADR-0569's own revisit trigger
 /// names this shape: a knob whose absence leaves the system correct.
@@ -288,7 +291,7 @@ pub(crate) fn bootstrap_path_message(configured: bool) -> &'static str {
 /// call site.
 pub(crate) fn trusted_proxy_hops() -> String {
     // Absence is the declared state `TrustBoundary::Undeclared` ("nobody knows"),
-    // which `Hops(0)` ("there is no proxy") cannot express. Full argument above.
+    // which zero hops ("there is no proxy") cannot express. Full argument above.
     // The marker must sit on the READ ITSELF, so `git grep ADR-0569-EXCEPTION`
     // lands on the line that takes the fallback rather than on prose near it.
     std::env::var("YADGAR_TRUSTED_PROXY_HOPS").unwrap_or_default() // ADR-0569-EXCEPTION

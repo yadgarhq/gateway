@@ -9,6 +9,46 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The ADR-0520 peer check: `sourceAddress.trustedProxyCidrs` (audit AU1, yaadgaar #842)
+
+**Breaking only for a values file that sets `sourceAddress.trustedProxyHops`
+to 1 or more.** The chart gains `sourceAddress.trustedProxyCidrs` (default
+`[]`), rendered as `YADGAR_TRUSTED_PROXY_CIDRS`, comma-separated, always,
+empty included. The gateway reads `X-Forwarded-For` only when the peer on its
+socket is inside one of these ranges (ADR-0520).
+
+The depth and the ranges are declared together or not at all. What fails
+after the upgrade:
+
+- A depth of 1 or more with no ranges: `helm template` fails with
+  ``gateway: `sourceAddress.trustedProxyHops` and
+`sourceAddress.trustedProxyCidrs` are declared together or not at all``. A
+  binary started without the chart exits at boot with `the source-address
+trust boundary is not usable`, naming both keys.
+- Ranges with no depth, or ranges beside a depth of `0`: the same two
+  refusals.
+- An entry that is not a CIDR (`10.0.0.0/33`, `example`, a bare `10.0.0.5`, or
+  host bits set as in `10.0.0.5/24`): the gateway exits at boot naming the
+  entry.
+
+What to do:
+
+- **Reference deployment: nothing.** `yadgarhq/argocd`
+  `applications/yadgar.yaml` sets `sourceAddress: { trustedProxyHops: "" }`
+  (checked at argocd origin/main on 2026-12-26), so both halves stay empty and
+  nothing is attributed, as before. P7 of the audit plan sets the reference
+  values for both keys (F5).
+- **A deployment that sets the depth:** add the ranges the gateway pod sees on
+  its socket, in the same change. Under `externalTrafficPolicy: Cluster`
+  kube-proxy SNATs the packet, so that is the node range, not the ingress pod
+  range (the SNAT trap, docs `audit-store-and-source-address-design.md` §5). A
+  wrong range does not fail: every request is then unattributed and throttled
+  per observed hop. Check the boot line `trust boundary declared` and an audit
+  record after the change.
+- **A binary run outside the chart** must now set
+  `YADGAR_TRUSTED_PROXY_CIDRS` (empty is allowed). Absence exits at boot
+  (ADR-0569).
+
 ## The `memory` upstream and the five memory tools (memory M6, yaadgaar #732)
 
 **Breaking for every values file.** Three `memory.*` keys have no chart

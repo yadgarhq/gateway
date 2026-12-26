@@ -572,6 +572,7 @@ so it never spends login's budget.
 | `NATS_TLS_CA_FILE`                                                                                                                 | required when `NATS_TLS_ENABLED` is `1` — `/var/run/config/nats-ca/ca.pem` from `nats.tls.caSecret`                                                                                | the ONLY trust store for the broker, on every dial and reconnect: no platform or public root is added. Unreadable, or holding no certificate, EXITS at boot naming the path                                                                                                                               |
 | `NATS_TLS_CLIENT_CERT_FILE` / `NATS_TLS_CLIENT_KEY_FILE`                                                                           | unset; rendered with `NATS_TLS_ENABLED=1` when `clientCertificate.secret` is set                                                                                                   | the same `gateway-client-tls` leaf the gRPC hops present, so a broker at `clientAuth: required` can verify this gateway. Both or neither; unreadable EXITS. `NATS_TLS_DOMAIN` is refused: async-nats verifies the `NATS_URL` host                                                                         |
 | `YADGAR_TRUSTED_PROXY_HOPS`                                                                                                        | always rendered, empty included; UNSET is the declared `Undeclared` state (an argued ADR-0569 exception)                                                                           | how many proxies append to `X-Forwarded-For` in front. Unset RECORDS NO SOURCE ADDRESS; a non-number EXITS at boot                                                                                                                                                                                        |
+| `YADGAR_TRUSTED_PROXY_CIDRS`                                                                                                       | required, empty allowed; always rendered from `sourceAddress.trustedProxyCidrs`, comma-separated                                                                                   | which peers may be those proxies (CIDRs, IPv4 or IPv6, ADR-0520). `X-Forwarded-For` is read only when the socket peer is inside one. Set with the hop count or not at all: either alone, or ranges beside 0 hops, EXITS at boot; an entry that is not a CIDR EXITS naming it                              |
 | `YADGAR_LOGIN_RATE_LIMIT`                                                                                                          | required — from `credentialLimits.attributed`                                                                                                                                      | `<rate>:<burst>` for `/auth/login`, `/auth/enrol` and `/auth/whoami` (each its own bucket), per ATTRIBUTABLE client address                                                                                                                                                                               |
 | `YADGAR_LOGIN_UNATTRIBUTED_RATE_LIMIT`                                                                                             | required — from `credentialLimits.unattributed`                                                                                                                                    | the same, per OBSERVED HOP, which is what applies while no trust boundary is declared                                                                                                                                                                                                                     |
 | `YADGAR_ADMIN_RATE_LIMIT`                                                                                                          | required — from `adminLimits.attributed`                                                                                                                                           | `<rate>:<burst>` for the nine `/admin/*` verbs, per ATTRIBUTABLE client address. A THIRD bucket rather than a share of login's, and each verb keys its own within it                                                                                                                                      |
@@ -671,9 +672,19 @@ whether or not the username exists. D74's buckets cannot cover them: those key o
 on the SOURCE ADDRESS instead, in their own key space, at their own rates.
 
 Which needs an address the caller cannot choose, and that is what
-`YADGAR_TRUSTED_PROXY_HOPS` declares. Each proxy APPENDS the address it saw to
-`X-Forwarded-For`, so the gateway reads the entry that many places from the
-RIGHT. Everything to the left of that index is text the caller could have written.
+`YADGAR_TRUSTED_PROXY_HOPS` and `YADGAR_TRUSTED_PROXY_CIDRS` declare. Each proxy
+APPENDS the address it saw to `X-Forwarded-For`, so the gateway reads the entry
+that many places from the RIGHT. Everything to the left of that index is text the
+caller could have written.
+
+**The depth says where to read; the ranges say whether to believe it**
+(ADR-0520). The gateway reads the header only when the address on its own socket
+is inside one of the declared ranges. A peer outside every range is throttled on
+its own address and records no source address. The two are declared together or
+not at all, and the gateway refuses to start on either one alone. Declare the
+address the pod sees on the socket: under `externalTrafficPolicy: Cluster` that
+is the node, not the ingress pod (the SNAT trap,
+`audit-store-and-source-address-design.md` §5).
 
 **The default refuses.** Unset means unknown, and an unknown address is recorded
 as nothing rather than guessed — because the naive guess is the LEFTMOST entry,
@@ -681,10 +692,10 @@ which is exactly the one the caller controls. An audit record carrying a forged
 address is worse than one carrying none: the empty field is honestly empty, the
 forged one reads as evidence (ADR-0491).
 
-A hop count rather than an ingress-specific resource, per D80: yadgar runs on
-EKS, AKS and GKE and behind NGINX, Traefik, HAProxy, an ALB or an Application
-Gateway. Every one of them appends to this header; only the depth differs, and
-the depth is what an operator declares once.
+A hop count and ranges rather than an ingress-specific resource, per D80: yadgar
+runs on EKS, AKS and GKE and behind NGINX, Traefik, HAProxy, an ALB or an
+Application Gateway. Every one of them appends to this header; only the depth and
+the peer address differ, and those are what an operator declares once.
 
 Leaving it unset costs two things and neither is an outage. Authentication events
 carry no source address. And the two endpoints are bounded per OBSERVED HOP —

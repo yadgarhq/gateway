@@ -921,13 +921,14 @@ sourceAddress:
   # would make the integrity of an audit record a property of running Envoy, and
   # yadgar must run on EKS, AKS, GKE and behind NGINX, Traefik, HAProxy, an ALB
   # or an Application Gateway. Every ingress worth deploying behind appends to
-  # this header; what differs is only how many entries it adds. That difference
-  # is the number here, declared once for whichever ingress you run.
+  # this header; what differs is only how many entries it adds and which address
+  # it connects from. Those two are the values here, declared once for whichever
+  # ingress you run.
   #
-  # TRUSTED RANGES ARE NOT AN OPTION HERE, deliberately. A CIDR list answers the
-  # same question this number answers, at the cost of a parser and a second way
-  # to configure one property. If a deployment appears whose chain depth is not
-  # constant, that is when to add it — and not before.
+  # THE DEPTH ALONE IS NOT ENOUGH (ADR-0520). This number says WHERE in the
+  # header to read; trustedProxyCidrs below says WHETHER TO BELIEVE it, by
+  # checking that the connection came from a declared proxy. Both are required,
+  # and the gateway refuses to start with either one alone. See below.
   #
   # A VALUE THAT IS NOT A WHOLE NUMBER IS A BOOT FAILURE, not a fall back to the
   # default. The default refuses, so a typo silently taken would look exactly
@@ -937,6 +938,40 @@ sourceAddress:
   # REFUSED AT RENDER (yaadgaar 513): only null, "" or a count from 0 to 16, as an
   # integer or a string of digits, renders. Anything else names this key and stops.
   trustedProxyHops: ""
+  # WHICH PEERS MAY BE THOSE PROXIES: CIDRs, IPv4 or IPv6, such as
+  # ["10.0.0.0/24"]. The gateway reads X-Forwarded-For only when the address on
+  # its own socket is inside one of these ranges. A peer outside every range is
+  # throttled on its own address and its request records no source address
+  # (ADR-0520: a source address is attributed only when the immediate peer is a
+  # declared proxy).
+  #
+  # DECLARED TOGETHER WITH trustedProxyHops OR NOT AT ALL. Both empty, as shown,
+  # is the shipped default and it is legal: nothing is attributed. A depth of 1
+  # or more with no ranges, ranges with no depth, or ranges beside a depth of 0
+  # (no proxy, so the list would never be read) refuse at render AND at boot,
+  # naming both keys. A depth without the check is strictly worse than no
+  # declaration: any caller who reaches the pod could write the entry it reads.
+  #
+  # PUT HERE THE ADDRESS THE GATEWAY POD SEES ON THE SOCKET, which is not always
+  # the ingress. THE TRAP (audit-store-and-source-address-design.md §5): with
+  # `externalTrafficPolicy: Cluster`, kube-proxy SNATs the packet and the peer
+  # is the NODE, not the ingress pod, so the right range is the node range. An
+  # operator who reasons from the ingress Deployment instead of from the socket
+  # declares the wrong range, gets no attribution on any request, and sees an
+  # audit column that is silently always empty. `externalTrafficPolicy: Local`
+  # keeps the source address. An ALB in instance mode, or GKE without NEGs, also
+  # makes the peer the node.
+  #
+  # THE HONEST LIMIT. Where SNAT is in play, the narrowest correct range can be
+  # the whole node range or pod network. Then the check only proves "the caller
+  # is inside this cluster". That is stronger than no check (a caller outside the
+  # cluster cannot forge an address) and weaker than it sounds. Mutual TLS from
+  # the ingress is the strong form, and it is not built.
+  #
+  # Each entry must be a network address with a prefix length: a bare address
+  # ("10.0.0.5"), a prefix past 32 or 128, or host bits set ("10.0.0.5/24") make
+  # the gateway refuse to start, naming the entry.
+  trustedProxyCidrs: []
 
 # WHICH BROWSER ORIGINS MAY CALL THIS GATEWAY.
 #

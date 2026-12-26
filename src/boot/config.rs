@@ -303,20 +303,26 @@ pub fn http_configuration() -> Result<
         origin::HttpOrigins::from_env()?,
     )?;
 
-    // HOW MANY PROXIES STAND IN FRONT (D80, ADR-0491), and UNSET IS A REAL
-    // ANSWER: it says nobody knows, and an unknown source address is recorded as
-    // nothing rather than guessed from a header the caller can write.
+    // THE SOURCE-ADDRESS TRUST BOUNDARY (ADR-0520, D80): how many proxies stand
+    // in front, and which peers may be them. UNSET IS A REAL ANSWER for the
+    // pair: both empty says nobody knows, and an unknown source address is
+    // recorded as nothing rather than guessed from a header the caller can
+    // write. Either one alone refuses the boot, naming both chart keys.
     //
-    // **A boot failure when it is set to something unreadable, and not a fall
-    // back to the default.** The default REFUSES, so a typo that quietly took it
-    // would look exactly like a deployment that never configured this — the
-    // operator who set the variable would never learn their audit records carry
-    // no address. That is D69's rule: a capability that cannot be configured
-    // correctly fails startup.
+    // **A boot failure when either is set to something unreadable, and not a
+    // fall back to the default.** The default REFUSES, so a typo that quietly
+    // took it would look exactly like a deployment that never configured this
+    // — the operator who set the variable would never learn their audit records
+    // carry no address. That is D69's rule: a capability that cannot be
+    // configured correctly fails startup.
     //
-    // `.to_string()` on the way out, for the reason `Limits::parse` gives above.
-    let trust = TrustBoundary::parse(&trusted_proxy_hops())
-        .map_err(|e| format!("YADGAR_TRUSTED_PROXY_HOPS is not usable: {e}"))?;
+    // The ranges are REQUIRED, empty allowed (ADR-0569): the chart renders the
+    // variable unconditionally, so absence is a deployment the chart did not
+    // write. The depth keeps its argued exception, `trusted_proxy_hops`.
+    let trust = trust_boundary(
+        &trusted_proxy_hops(),
+        &env_required_allow_empty("YADGAR_TRUSTED_PROXY_CIDRS")?,
+    )?;
     // The two buckets that bound the unauthenticated endpoints (task 497). Read
     // as `<rate>:<burst>` through the SAME parser D74's limits use, so one syntax
     // and one set of refusals covers every bucket this binary configures.
@@ -339,6 +345,21 @@ pub fn http_configuration() -> Result<
         unattributed: parse_bucket_env("YADGAR_ADMIN_UNATTRIBUTED_RATE_LIMIT")?,
     };
     Ok((allowed_origins, trust, credential_limits, admin_limits))
+}
+
+/// The declared trust boundary from its two raw values, or the boot refusal.
+///
+/// Pure, so a test can drive both halves without touching the process-wide
+/// environment. `.to_string()` on the way out, for the reason `Limits::parse`
+/// gives above.
+///
+/// # Errors
+///
+/// Any [`yadgar_gateway::source::TrustBoundaryError`], which names the chart
+/// key or keys at fault (ADR-0520).
+pub(super) fn trust_boundary(hops: &str, cidrs: &str) -> Result<TrustBoundary, String> {
+    TrustBoundary::parse(hops, cidrs)
+        .map_err(|e| format!("the source-address trust boundary is not usable: {e}"))
 }
 
 /// Refuse to boot when the org-grant rule ENFORCES but identity is a header

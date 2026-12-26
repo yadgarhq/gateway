@@ -273,3 +273,25 @@ fn the_project_validation_boot_line_is_true_of_what_the_gateway_does() {
         assert!(!line.contains(counting_claim), "{counting_claim}: {line}");
     }
 }
+
+/// AU1: a half-declared trust boundary refuses the boot, and the refusal
+/// names both chart keys an operator sets (ADR-0520).
+#[test]
+fn a_half_declared_trust_boundary_refuses_the_boot_naming_both_keys() {
+    for (hops, cidrs) in [("1", ""), ("", "10.0.0.0/24"), ("0", "10.0.0.0/24")] {
+        let err = super::config::trust_boundary(hops, cidrs).expect_err("refused");
+        assert!(err.contains("sourceAddress.trustedProxyHops"), "{err}");
+        assert!(err.contains("sourceAddress.trustedProxyCidrs"), "{err}");
+    }
+}
+
+/// AU1: an entry that is not a CIDR refuses the boot naming the entry.
+#[test]
+fn a_trust_boundary_entry_that_is_not_a_cidr_refuses_the_boot_naming_it() {
+    for entry in ["10.0.0.0/33", "example"] {
+        let err = super::config::trust_boundary("1", entry).expect_err("refused");
+        assert!(err.contains(entry), "{err}");
+    }
+    assert!(super::config::trust_boundary("1", "10.0.0.0/24, 2001:db8::/32").is_ok());
+    assert!(super::config::trust_boundary("", "").is_ok());
+}
