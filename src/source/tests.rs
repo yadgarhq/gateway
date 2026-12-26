@@ -421,8 +421,8 @@ fn a_range_with_host_bits_set_is_refused_naming_the_entry() {
 
 #[test]
 fn ipv4_and_ipv6_ranges_both_parse() {
-    let boundary =
-        TrustBoundary::parse("2", "10.0.0.0/24,2001:db8::/32, 0.0.0.0/0").expect("v4 and v6 parse");
+    let boundary = TrustBoundary::parse("2", "10.0.0.0/24,2001:db8::/32, 192.0.2.0/24")
+        .expect("v4 and v6 parse");
     let TrustBoundary::Hops { hops, proxies } = boundary else {
         panic!("a declared pair is Hops");
     };

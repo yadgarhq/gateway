@@ -134,10 +134,26 @@ impl Cidr {
         if prefix.is_empty() || !prefix.bytes().all(|b| b.is_ascii_digit()) {
             return Err(not_a_cidr());
         }
+        // `10.0.0.0/0008` would parse as /8. Refused for parity with the hop
+        // count, which the chart also refuses with a leading zero.
+        if prefix.len() > 1 && prefix.starts_with('0') {
+            return Err(TrustBoundaryError::LeadingZeros(entry.to_string()));
+        }
         let prefix: u8 = prefix.parse().map_err(|_| not_a_cidr())?;
         let width = if network.is_ipv4() { 32 } else { 128 };
         if prefix > width {
             return Err(not_a_cidr());
+        }
+        // /0 trusts every peer of the family: a depth alone, which ADR-0520
+        // calls worse than none.
+        if prefix == 0 {
+            return Err(TrustBoundaryError::ZeroPrefix(entry.to_string()));
+        }
+        // The peer is canonicalised to v4 before the check, so a v4-mapped
+        // range would never match. A range that never matches looks like a
+        // check that runs.
+        if matches!(network, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some()) {
+            return Err(TrustBoundaryError::V4Mapped(entry.to_string()));
         }
         let cidr = Self { network, prefix };
         if bits(network) & !cidr.mask() != 0 {
@@ -231,6 +247,26 @@ pub enum TrustBoundaryError {
          prefix if you meant fewer peers (ADR-0520)."
     )]
     HostBits { entry: String, network: String },
+    #[error(
+        "{0:?} in sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS) has a \
+         prefix length of 0, so it trusts every peer of its address family. That is a \
+         depth with no peer check, which ADR-0520 calls worse than no declaration. \
+         Write the range your proxies connect from."
+    )]
+    ZeroPrefix(String),
+    #[error(
+        "{0:?} in sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS) is an \
+         IPv4-mapped IPv6 range. The gateway reads an IPv4 peer as IPv4 before it \
+         checks the range, so this entry would never match (ADR-0520). Write the \
+         IPv4 range instead, for example 10.0.0.0/24."
+    )]
+    V4Mapped(String),
+    #[error(
+        "{0:?} in sourceAddress.trustedProxyCidrs (YADGAR_TRUSTED_PROXY_CIDRS) has a \
+         prefix length with a leading zero. Write the prefix length without it, for \
+         example /8 and not /08 (ADR-0520)."
+    )]
+    LeadingZeros(String),
 }
 
 impl TrustBoundary {
@@ -422,5 +458,7 @@ fn parse_address(entry: &str) -> Option<IpAddr> {
         .ok()
 }
 
+#[cfg(test)]
+mod cidr_guard_tests;
 #[cfg(test)]
 mod tests;

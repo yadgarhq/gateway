@@ -158,3 +158,36 @@ def test_the_values_comment_requires_the_peer_check_and_names_the_snat_trap() ->
     assert "SNAT" in cidrs and "externalTrafficPolicy" in cidrs, cidrs
     # Pins the line #608 asks for: a delete-only mutant must redden.
     assert "ADR-0520 is the source-address trust boundary this block declares." in values
+
+
+@pytest.mark.parametrize(
+    "entry, words",
+    [
+        ("", "empty or blank"),
+        ("   ", "empty or blank"),
+        ("0.0.0.0/0", "prefix length of 0"),
+        ("::/0", "prefix length of 0"),
+        ("10.0.0.0/00", "prefix length of 0"),
+        ("10.0.0.0/0008", "leading zero"),
+        ("2001:db8::/032", "leading zero"),
+        ("::ffff:10.0.0.0/120", "IPv4-mapped"),
+        ("::FFFF:a00:0/120", "IPv4-mapped"),
+    ],
+)
+def test_an_entry_the_binary_refuses_is_refused_at_render_naming_the_key(entry, words, tmp_path):
+    """yaadgaar 1207: the render refuses what it can of what the binary refuses at boot,
+    and a blank entry, which the binary alone would drop."""
+    body = all_enabled()
+    body["sourceAddress"] = {"trustedProxyHops": "1", "trustedProxyCidrs": ["10.0.0.0/24", entry]}
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode != 0, result.stdout
+    combined = result.stdout + result.stderr
+    assert "sourceAddress.trustedProxyCidrs" in combined, combined
+    assert words in combined, combined
+
+
+@pytest.mark.parametrize("entry", ["0.0.0.0/1", "10.0.0.0/8", "::/1", "2001:db8::/32", "::fffe:0:0/96"])
+def test_the_nearest_legal_entries_still_render(entry, tmp_path):
+    body = all_enabled()
+    body["sourceAddress"] = {"trustedProxyHops": "1", "trustedProxyCidrs": [entry]}
+    assert cidrs_entry(body, tmp_path).get("value") == entry
