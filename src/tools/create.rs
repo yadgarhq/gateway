@@ -147,15 +147,29 @@ pub(super) fn schema() -> Value {
                 "minLength": 1,
                 "maxLength": IDEMPOTENCY_KEY_MAX,
                 "pattern": "^[!-~]+$",
-                "description": "Makes a retry safe: the same key with the same \
-                                arguments returns the first call's task; the same \
-                                key with different arguments is refused. Scoped \
-                                to the caller and project. Keys compare \
-                                case-insensitively (`-`, `_`, `.` and `:` are \
-                                significant). A replay returns the first call's \
-                                version, which can be stale: re-read before \
-                                editing. Omit it and the gateway uses a fresh \
-                                key per call",
+                // Background P8 (ADR-1841): task-db keeps a claim only for the
+                // replay window, so the promise is narrowed to it, in the words
+                // of proto v10's `taskapi` service comment (proto#130).
+                // The window is a minimum: task-db keeps a claim for at least
+                // it, and after it the claim "may be gone" (a sweep runs in
+                // passes), so no duplicate is promised.
+                "description": "Makes a retry safe for at least the replay \
+                                window, task-db's `retention.claimDays` (a value \
+                                each install sets). Inside the window, the same \
+                                key with the same arguments returns the first \
+                                call's task, and the same key with different \
+                                arguments is refused. After the window the claim \
+                                may be gone, and the same key may then be a new \
+                                write: it may create a second task, and the \
+                                answer looks like a replay. A caller that retries \
+                                later than the window, or needs certainty, reads \
+                                first (find_tasks or read_task) before it writes \
+                                again. Scoped to the caller and project. Keys \
+                                compare case-insensitively (`-`, `_`, `.` and `:` \
+                                are significant). A replay returns the first \
+                                call's version, which can be stale: re-read \
+                                before editing. Omit it and the gateway uses a \
+                                fresh key per call",
             },
         },
         "required": ["title"],
