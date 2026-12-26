@@ -9,6 +9,33 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `create_task`'s key replays only within the replay window (background P8, yaadgaar #912)
+
+**A narrowed promise. No value, binary input or wire shape changes.** The
+`create_task` description and the README now say that an `idempotency_key`
+replays only within `task-db`'s replay window, `retention.claimDays`
+(ADR-1841, proto v10.0.0). After the window, the same key is a new write, and
+`create_task` creates a second task with an OK answer that looks like a replay.
+
+This gateway release ships before `task-db` stage B1, which starts the claim
+sweep. Until B1 deploys, `task-db` keeps every claim, so a key still replays
+with no time limit.
+
+What to do:
+
+- **A caller that re-runs a bulk import, or retries a create later than the
+  window, reads first.** Use `find_tasks` (or `read_task`) to find the tasks
+  the earlier run made, and send `create_task` only for the ones that are
+  missing. A re-run that relied on replayed keys alone stops being safe once
+  B1 deploys.
+- **`edit_task` and `transition_task`: nothing.** The gateway mints a fresh
+  key for each call, so no caller retry of these tools is a replay, and a
+  retry of an applied change is refused on `expect_version`
+  (`VERSION_MISMATCH`), inside the window and after it.
+- **The memory tools: nothing.** The memory module's window covers only
+  `AdjustHeat` claims (proto v10.0.0 `memoryapi`), and no gateway tool sends
+  `AdjustHeat`.
+
 ## The ADR-0520 peer check: `sourceAddress.trustedProxyCidrs` (audit AU1, yaadgaar #842)
 
 **Breaking only for a values file that sets `sourceAddress.trustedProxyHops`

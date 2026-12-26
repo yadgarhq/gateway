@@ -427,6 +427,57 @@ fn the_create_and_edit_schemas_describe_the_title_bound_in_words() {
     }
 }
 
+/// Background P8 (yaadgaar 912, ADR-1841): `task-db` keeps a claim only for
+/// the replay window, `retention.claimDays`, so the `create_task` key promise
+/// is narrowed to it, in the words of proto v10's `taskapi` service comment
+/// (proto#130). ADR-0573: literal text a caller reads, asserted verbatim.
+/// MUTATION THIS CATCHES: the unbounded promise coming back, or the late-retry
+/// instruction ("read before it writes") being dropped.
+#[test]
+fn the_create_key_description_states_the_replay_window() {
+    let catalogue = definitions();
+    let create = catalogue
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "create_task")
+        .expect("create_task is advertised");
+    assert_eq!(
+        create["inputSchema"]["properties"]["idempotency_key"]["description"],
+        "Makes a retry safe within the replay window, task-db's \
+         `retention.claimDays` (a value each install sets). Inside the window, \
+         the same key with the same arguments returns the first call's task, \
+         and the same key with different arguments is refused. After the \
+         window, the same key is a new write: it creates a second task, and \
+         the answer looks like a replay. A caller that retries later than the \
+         window, or needs certainty, reads first (find_tasks or read_task) \
+         before it writes again. Scoped to the caller and project. Keys \
+         compare case-insensitively (`-`, `_`, `.` and `:` are significant). \
+         A replay returns the first call's version, which can be stale: \
+         re-read before editing. Omit it and the gateway uses a fresh key per \
+         call"
+    );
+}
+
+/// The README states the same window as the schema (P8). It is the text a
+/// person reads before a bulk import that relies on replayed keys.
+#[test]
+fn the_readme_states_the_create_key_replay_window() {
+    let readme = include_str!("../../README.md");
+    for needle in [
+        "replay window",
+        "`retention.claimDays`",
+        "After the window, the same key is a new write",
+        "reads first",
+    ] {
+        assert!(readme.contains(needle), "README.md lacks {needle:?}");
+    }
+    assert!(
+        !readme.contains("same arguments returns the first call's task; the same key"),
+        "README.md still states the unbounded promise"
+    );
+}
+
 #[test]
 fn the_edit_schema_requires_the_version_it_compares_against() {
     let catalogue = definitions();

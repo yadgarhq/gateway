@@ -56,11 +56,19 @@ holds the schemas. Three behaviours a caller cannot read off a schema:
   rather than dropped. It takes at most 5 entries, and a repeated status counts
   once. `fields: "summary"` returns `id`, `number`, `title`, `status` and
   `version` only; the default `full` adds `body`, `tags` and `links`.
-- **`create_task` takes an optional `idempotency_key`.** The same key with the
-  same arguments returns the first call's task; the same key with different
-  arguments is refused (`task-db`, D9). The key is scoped to the caller and the
-  project. It is 1 to 255 printable ASCII characters with no spaces, the bound
-  of `task-db`'s `task_write.idem_key` column. Keys compare case-insensitively:
+- **`create_task` takes an optional `idempotency_key`.** It makes a retry safe
+  within the replay window, `task-db`'s `retention.claimDays`, a chart value
+  that every install sets and that has no default (ADR-1841, proto v10.0.0
+  `taskapi` and `task`). Inside the window, the same key with the same
+  arguments returns the first call's task, and the same key with different
+  arguments is refused (`task-db`, D9).
+  After the window, the same key is a new write: it creates a second task, and
+  the answer is OK, as a replay's is, so a caller cannot tell the two apart. A
+  caller that retries later than the window (a bulk import run again, for
+  example), or that needs certainty, reads first (`find_tasks` or `read_task`)
+  before it writes again. The key is scoped to the caller and the project. It
+  is 1 to 255 printable ASCII characters with no spaces, the bound of
+  `task-db`'s `task_write.idem_key` column. Keys compare case-insensitively:
   measured on MariaDB 11.8.8, `task_write` is `utf8mb4_uca1400_ai_ci`, so
   `Key-A` and `key-a` are one key, while `-`, `_`, `.` and `:` are
   significant. A replayed create returns the FIRST response's `version`, which
