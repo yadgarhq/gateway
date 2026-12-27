@@ -157,6 +157,11 @@ nil here and is refused too.
       (dict "key" "projectValidation.registryPollSeconds" "value" .Values.projectValidation.registryPollSeconds)
       (dict "key" "credentialCache.ttlSeconds" "value" .Values.credentialCache.ttlSeconds)
       (dict "key" "rateLimit.timeoutMs" "value" .Values.rateLimit.timeoutMs) }}
+{{- /* `wiki.port` (wiki W6): checked as the other upstreams' ports are, but only when `wiki.host` is set, because only then is it rendered (ADR-1851: every `wiki.*` key is optional and has no default). An absent port is refused by name in `deployment.yaml`'s `required`. */}}
+{{- $wiki := .Values.wiki | default dict }}
+{{- if and (kindIs "map" $wiki) $wiki.host (hasKey $wiki "port") (not (kindIs "invalid" $wiki.port)) }}
+{{- $checks = append $checks (dict "key" "wiki.port" "value" $wiki.port "min" 1 "max" 65535) }}
+{{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}

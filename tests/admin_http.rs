@@ -434,6 +434,7 @@ async fn gateway_with(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        wiki: None,
         // SHORT, AND NOT ZERO. Each test builds its own gateway, so nothing here
         // depends on a cached answer — but a zero would disable the cache and
         // make this suite exercise a path the deployment does not run.

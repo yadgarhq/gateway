@@ -315,7 +315,77 @@ fn a_memory_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
-/// `LISTEN` is parsed last, inside `boot::serve`, after the five dials and the
+/// The four variables of a configured wiki (wiki W6): every one valid, port 1
+/// where nothing listens.
+fn with_wiki() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("WIKI_HOST", "127.0.0.1"),
+        ("WIKI_PORT", "1"),
+        ("WIKI_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("WIKI_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Wiki W6, ADR-1851 step 1: with no `WIKI_*` variable at all the gateway
+/// boots, says it has no wiki, and dials none. `cleartext_env` sets none.
+#[test]
+fn a_gateway_with_no_wiki_variable_boots_without_a_wiki() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("WIKI_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-wiki line", BOOT_DEADLINE, |l| {
+        l.contains("no wiki configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("wiki channel ready")),
+        "no wiki is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Wiki W6: once `WIKI_HOST` or `WIKI_PORT` is set, each of the four is
+/// required, and the boot fails naming the one missing. Each case drops ONE
+/// variable from a full set.
+#[test]
+fn a_half_configured_wiki_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "WIKI_HOST",
+        "WIKI_PORT",
+        "WIKI_REQUEST_TIMEOUT_SECONDS",
+        "WIKI_TLS_ENABLED",
+    ] {
+        let mut vars = with_wiki();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Wiki W6: `WIKI_HOST` and `WIKI_PORT` name an address where nothing listens,
+/// and the boot still reaches the listener (lazy dial, ADR-0532). The boot
+/// line names the hop and the timeout it was dialled with.
+#[test]
+fn a_wiki_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_wiki());
+    let line = gateway.wait_for_line("the wiki channel line", BOOT_DEADLINE, |l| {
+        l.contains("wiki channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
+/// `LISTEN` is parsed last, inside `boot::serve`, after the dials and the
 /// project registry's own knobs resolve — so this also needs the mount
 /// namespace.
 #[test]

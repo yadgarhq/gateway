@@ -13,8 +13,13 @@ use std::str::FromStr as _;
 use prost_types::{FieldMask, Timestamp};
 use serde_json::{Map, Value};
 
+pub(super) use super::super::fields::VISIBILITIES;
+use super::super::fields::{
+    boolean, expect_version, idempotency, only, optional_string, page_size, present,
+    required_string, string, strings, visibility,
+};
 use super::super::ToolError;
-use crate::pb::yadgar::common::v1::{Idempotency, Scope, Visibility};
+use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::memoryapi::v1::{
     BatchReadMemoriesRequest, CreateMemoryRequest, EditMemoryRequest, FindMemoriesRequest,
     ReadMemoryRequest, RemoveMemoryRequest,
@@ -24,14 +29,6 @@ use crate::pb::yadgar::memoryapi::v1::{
 /// says "at most 500", and memory-db refuses more. Refused here first, so a
 /// caller learns it before any upstream is called.
 pub const BATCH_MAX: usize = 500;
-
-/// The longest key the module accepts: memoryapi's "a key longer than 255
-/// characters" is INVALID_ARGUMENT. The same bound as `create_task`'s.
-const IDEMPOTENCY_KEY_MAX: usize = 255;
-
-/// The highest `page_size` the proto can carry (`int32`). The module caps it
-/// at 500; this gateway forwards what the caller asked for and adds no cap.
-const PAGE_SIZE_MAX: u64 = i32::MAX as u64;
 
 /// The fields `edit_memory` may name, in the order the mask lists them. They
 /// are the paths `EditMemoryRequest.update_mask` allows.
@@ -45,81 +42,6 @@ pub(super) const EDITABLE: [&str; 7] = [
     "valid_until",
 ];
 
-/// The visibilities a caller may name, in the spelling the schema offers.
-pub(super) const VISIBILITIES: [&str; 4] = ["private", "team", "project", "org"];
-
-/// The arguments as an object, refusing any key outside `allowed`.
-fn only<'a>(args: &'a Value, allowed: &[&str]) -> Result<&'a Map<String, Value>, ToolError> {
-    static EMPTY: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);
-    let fields = match args {
-        Value::Object(fields) => fields,
-        // `arguments` absent: the HTTP layer sends `{}`, a direct call may not.
-        Value::Null => &EMPTY,
-        _ => return Err(ToolError::Invalid("the arguments must be an object".into())),
-    };
-    if let Some(extra) = fields.keys().find(|k| !allowed.contains(&k.as_str())) {
-        return Err(ToolError::Invalid(format!(
-            "`{extra}` is not an argument of this tool; it takes {}",
-            allowed
-                .iter()
-                .map(|a| format!("`{a}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )));
-    }
-    Ok(fields)
-}
-
-/// A field that is present and not null.
-fn present<'a>(fields: &'a Map<String, Value>, field: &str) -> Option<&'a Value> {
-    fields.get(field).filter(|v| !v.is_null())
-}
-
-fn string(value: &Value, field: &str) -> Result<String, ToolError> {
-    value
-        .as_str()
-        .map(str::to_string)
-        .ok_or_else(|| ToolError::Invalid(format!("`{field}` must be a string")))
-}
-
-fn optional_string(fields: &Map<String, Value>, field: &str) -> Result<Option<String>, ToolError> {
-    present(fields, field).map(|v| string(v, field)).transpose()
-}
-
-fn required_string(fields: &Map<String, Value>, field: &str) -> Result<String, ToolError> {
-    string(
-        present(fields, field)
-            .ok_or_else(|| ToolError::Invalid(format!("`{field}` is required")))?,
-        field,
-    )
-}
-
-fn boolean(fields: &Map<String, Value>, field: &str) -> Result<bool, ToolError> {
-    present(fields, field)
-        .map(|v| {
-            v.as_bool()
-                .ok_or_else(|| ToolError::Invalid(format!("`{field}` must be true or false")))
-        })
-        .transpose()
-        .map(Option::unwrap_or_default)
-}
-
-fn tags(fields: &Map<String, Value>) -> Result<Vec<String>, ToolError> {
-    let Some(value) = present(fields, "tags") else {
-        return Ok(Vec::new());
-    };
-    value
-        .as_array()
-        .ok_or_else(|| ToolError::Invalid("`tags` must be an array of strings".into()))?
-        .iter()
-        .map(|t| {
-            t.as_str()
-                .map(str::to_string)
-                .ok_or_else(|| ToolError::Invalid("`tags` must be an array of strings".into()))
-        })
-        .collect()
-}
-
 /// `valid_until`, an RFC 3339 time such as `2027-01-31T00:00:00Z`.
 fn valid_until(fields: &Map<String, Value>) -> Result<Option<Timestamp>, ToolError> {
     optional_string(fields, "valid_until")?
@@ -131,53 +53,6 @@ fn valid_until(fields: &Map<String, Value>) -> Result<Option<Timestamp>, ToolErr
             })
         })
         .transpose()
-}
-
-fn visibility(fields: &Map<String, Value>) -> Result<Visibility, ToolError> {
-    let Some(name) = optional_string(fields, "visibility")? else {
-        return Ok(Visibility::Unspecified);
-    };
-    VISIBILITIES
-        .contains(&name.as_str())
-        .then(|| Visibility::from_str_name(&format!("VISIBILITY_{}", name.to_ascii_uppercase())))
-        .flatten()
-        .ok_or_else(|| {
-            ToolError::Invalid(format!(
-                "`visibility` must be one of {}",
-                VISIBILITIES.join(", ")
-            ))
-        })
-}
-
-/// The caller's key, or one this gateway mints. An empty, over-long or
-/// non-printable key is refused, for `create_task`'s reasons.
-fn idempotency(
-    fields: &Map<String, Value>,
-    mint: impl FnOnce() -> String,
-) -> Result<Option<Idempotency>, ToolError> {
-    let key = match optional_string(fields, "idempotency_key")? {
-        None => mint(),
-        Some(key)
-            if key.is_empty()
-                || key.len() > IDEMPOTENCY_KEY_MAX
-                || !key.bytes().all(|b| b.is_ascii_graphic()) =>
-        {
-            return Err(ToolError::Invalid(format!(
-                "`idempotency_key` must be 1 to {IDEMPOTENCY_KEY_MAX} printable ASCII \
-                 characters with no spaces"
-            )))
-        }
-        Some(key) => key,
-    };
-    Ok(Some(Idempotency { key }))
-}
-
-/// `expect_version`, required: 0 is a version no row holds, not a wildcard.
-fn expect_version(fields: &Map<String, Value>) -> Result<u64, ToolError> {
-    present(fields, "expect_version")
-        .ok_or_else(|| ToolError::Invalid("`expect_version` is required".into()))?
-        .as_u64()
-        .ok_or_else(|| ToolError::Invalid("`expect_version` must be a non-negative integer".into()))
 }
 
 /// `create_memory`'s request. `mint` is called only when the caller sent no key.
@@ -205,7 +80,7 @@ pub(super) fn create(
         idempotency: idempotency(fields, mint)?,
         scope: Some(scope),
         content: required_string(fields, "content")?,
-        tags: tags(fields)?,
+        tags: strings(fields, "tags")?,
         source_path: optional_string(fields, "source_path")?,
         provenance_agent: optional_string(fields, "provenance_agent")?,
         is_anchor: boolean(fields, "is_anchor")?,
@@ -258,17 +133,7 @@ pub(super) fn read(scope: Scope, args: &Value) -> Result<Read, ToolError> {
 /// module decides what 0 means (ADR-0569: no second default here).
 pub(super) fn find(scope: Scope, args: &Value) -> Result<FindMemoriesRequest, ToolError> {
     let fields = only(args, &["page_size", "page_token"])?;
-    let page_size = present(fields, "page_size")
-        .map(|v| {
-            v.as_u64()
-                .filter(|n| *n <= PAGE_SIZE_MAX)
-                .map(|n| n as i32)
-                .ok_or_else(|| {
-                    ToolError::Invalid("`page_size` must be a non-negative integer".into())
-                })
-        })
-        .transpose()?
-        .unwrap_or(0);
+    let page_size = page_size(fields)?;
     Ok(FindMemoriesRequest {
         scope: Some(scope),
         page_size,
@@ -316,7 +181,7 @@ pub(super) fn edit(
         id: required_string(fields, "id")?,
         expect_version: expect_version(fields)?,
         content: optional_string(fields, "content")?.unwrap_or_default(),
-        tags: tags(fields)?,
+        tags: strings(fields, "tags")?,
         source_path: optional_string(fields, "source_path")?,
         provenance_agent: optional_string(fields, "provenance_agent")?,
         is_anchor: boolean(fields, "is_anchor")?,

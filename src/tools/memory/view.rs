@@ -16,42 +16,16 @@
 //! `project_id`. A created, edited or read memory also carries the
 //! `project_id` its `Meta` holds; `remove_memory`'s answer carries none.
 
-use std::collections::HashMap;
-
 use serde_json::{json, Map, Value};
 
+use super::super::tags::{resolved, time, visibility, warned, Names};
 use super::super::Output;
-use crate::pb::yadgar::common::v1::{Meta, Visibility};
+use crate::pb::yadgar::common::v1::Meta;
 use crate::pb::yadgar::memory::v1::{Memory, MemorySummary};
 use crate::pb::yadgar::memoryapi::v1::{
     BatchReadMemoriesResponse, FindMemoriesResponse, ReadMemoryResponse,
 };
-use crate::pb::yadgar::tag::v1::{ResolvedTag, Tag, TagStatus};
-
-/// An enum's own name, lowercased, its prefix stripped.
-fn tag_status(status: i32) -> String {
-    TagStatus::try_from(status)
-        .map(|s| {
-            s.as_str_name()
-                .trim_start_matches("TAG_STATUS_")
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_else(|_| "unspecified".into())
-}
-
-fn visibility(v: i32) -> String {
-    Visibility::try_from(v)
-        .map(|s| {
-            s.as_str_name()
-                .trim_start_matches("VISIBILITY_")
-                .to_ascii_lowercase()
-        })
-        .unwrap_or_else(|_| "unspecified".into())
-}
-
-fn time(t: Option<prost_types::Timestamp>) -> Value {
-    t.map_or(Value::Null, |t| Value::String(t.to_string()))
-}
+use crate::pb::yadgar::tag::v1::ResolvedTag;
 
 /// A write's answer: the record's id, version and project, and each tag as
 /// the module resolved it, with its status. A tag name new to the vocabulary
@@ -61,44 +35,8 @@ pub(super) fn created(meta: Meta, tags: &[ResolvedTag]) -> Value {
         "id": meta.id,
         "version": meta.version,
         "project_id": meta.project_id,
-        "tags": tags.iter().map(|t| json!({
-            "submitted": t.submitted,
-            "canonical": t.canonical,
-            "status": tag_status(t.status),
-            "substituted": t.substituted,
-            "id": t.id,
-        })).collect::<Vec<_>>(),
+        "tags": resolved(tags),
     })
-}
-
-/// Tag ids to names, from the `tag_rows` one answer carried.
-struct Names(HashMap<String, Tag>);
-
-impl Names {
-    fn of(rows: Vec<Tag>) -> Self {
-        Self(
-            rows.into_iter()
-                .map(|t| (t.meta.as_ref().map(|m| m.id.clone()).unwrap_or_default(), t))
-                .collect(),
-        )
-    }
-
-    /// The name an id is read as: an ALIAS row is followed to its target once.
-    fn name(&self, id: &str) -> String {
-        let Some(row) = self.0.get(id) else {
-            return id.to_string();
-        };
-        if row.status == TagStatus::Alias as i32 {
-            if let Some(target) = self.0.get(&row.canonical_urn) {
-                return target.name.clone();
-            }
-        }
-        row.name.clone()
-    }
-
-    fn names(&self, ids: &[String]) -> Vec<String> {
-        ids.iter().map(|id| self.name(id)).collect()
-    }
 }
 
 /// One memory, every field the tools expose.
@@ -130,14 +68,6 @@ fn memory(m: Memory, names: &Names) -> Value {
     out.insert("created_at".into(), time(meta.created_at));
     out.insert("updated_at".into(), time(meta.updated_at));
     Value::Object(out)
-}
-
-/// Add `warnings` to an answer when the module sent any.
-fn warned(mut content: Value, warnings: Vec<String>) -> Value {
-    if !warnings.is_empty() {
-        content["warnings"] = warnings.into();
-    }
-    content
 }
 
 /// `read_memory` with one `id`.

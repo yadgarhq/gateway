@@ -224,6 +224,7 @@ async fn gateway(is_admin: bool, answer: Answer) -> (Arc<AppState>, Log) {
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        wiki: None,
         credentials: Credentials::new(Duration::from_secs(30)),
         limiter: Limiter::new(
             "127.0.0.1:1",

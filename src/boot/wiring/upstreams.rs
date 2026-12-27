@@ -1,4 +1,5 @@
-//! The five gRPC upstreams: `task`, `iam`, `project`, `tag` and `memory`.
+//! The six gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` and the
+//! optional `wiki` (`super::wiki`).
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -9,13 +10,13 @@
 use std::time::Duration;
 
 use yadgar_gateway::upstream::{
-    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
 };
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the five hops uses, as this deployment configured it.
+/// What transport each of the six hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
 /// five can be cut over one at a time.** Nothing configured means the cleartext
@@ -34,6 +35,8 @@ pub struct Transports {
     pub project: Option<upstream::UpstreamTls>,
     pub tag: Option<upstream::UpstreamTls>,
     pub memory: Option<upstream::UpstreamTls>,
+    /// `None` when no wiki is configured (ADR-1851); see `super::wiki`.
+    pub wiki: Option<super::wiki::Wiki>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -44,10 +47,11 @@ pub fn transports() -> Result<Transports, Boxed> {
         project: read(upstream::PROJECT)?,
         tag: read(upstream::TAG)?,
         memory: read(upstream::MEMORY)?,
+        wiki: super::wiki::transport()?,
     })
 }
 
-/// The five dialled upstreams, each carrying the request timeout it was
+/// The dialled upstreams, each carrying the request timeout it was
 /// dialled with as its ceiling (ADR-1019).
 pub struct Dialled {
     pub task: TaskUpstream,
@@ -55,6 +59,7 @@ pub struct Dialled {
     pub project: ProjectUpstream,
     pub tag: TagUpstream,
     pub memory: MemoryUpstream,
+    pub wiki: Option<WikiUpstream>,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -74,9 +79,9 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     Ok((host, port, timeout))
 }
 
-/// Dial the five upstreams.
+/// Dial the upstreams: five always, and `wiki` when one is configured.
 ///
-/// **ALL FIVE DIALS ARE LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
+/// **EVERY DIAL IS LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
 /// bounded failure per request rather than a pod that never starts. `?` still
 /// stands on every line, and what it covers is configuration rather than
@@ -105,6 +110,8 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
 /// - `memory`: the memory module's logic tier (memory M6), reached only from the
 ///   five memory tools. An absent `memory` costs those tools a tool error; the
 ///   task tools and every other route keep answering.
+/// - `wiki`: the wiki module's logic tier (wiki W6), reached only from the six
+///   wiki tools, and dialled only when configured (ADR-1851).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -164,17 +171,20 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     );
     let memory = upstream::Upstream::new(memory, timeout);
 
+    let wiki = super::wiki::dial(tls.wiki.as_ref(), address).await?;
+
     Ok(Dialled {
         task,
         iam,
         project,
         tag,
         memory,
+        wiki,
     })
 }
 
 /// The one boot line each dial writes.
-fn announce(
+pub(super) fn announce(
     what: &'static str,
     host: &str,
     port: u16,

@@ -307,6 +307,31 @@ memory:
     # `memory.host`.
     domain: ""
 
+# THE WIKI MODULE'S LOGIC TIER (wiki W6), the sixth gRPC upstream and THE ONE
+# OPTIONAL HOP. ADR-1851 step 1: every `wiki.*` key lands optional, with no
+# default host and no default port, so the parent chart can pin this version
+# before it states a `wiki` block. With no `wiki.host`, nothing about `wiki`
+# renders: no WIKI_* variable, no CA mount, and the gateway does not offer the
+# six wiki tools. A later step makes the keys required, as for `memory`.
+#
+# Set `wiki.host` (the wiki Service, ADR-0705 R-c), `wiki.port` (the module
+# port, 50052, as on the other five) and `wiki.tls.enabled` together; the
+# template refuses a host without the other two. With TLS on,
+# `wiki.tls.caSecret` (R-a) is required as well. None of the four is given a
+# value here, by design.
+wiki:
+  # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
+  # WIKI_REQUEST_TIMEOUT_SECONDS only when `wiki.host` is set. 14..=18, the
+  # `task` range, for `memory`'s reason. 16, the `task` value.
+  requestTimeoutSeconds: 16
+  tls:
+    # The key inside `wiki.tls.caSecret` which holds the bundle, mounted as
+    # `ca.pem`.
+    caSecretKey: ca.crt
+    # The name wiki's certificate is verified against, when it is NOT
+    # `wiki.host`.
+    domain: ""
+
 # LEDGER 881: what happens to a call whose claimed workspace resolves to nothing.
 #
 # Neither value has a compiled-in default (ADR-0569) — the chart is the ONE source
@@ -376,7 +401,7 @@ projectValidation:
 # servers it reaches. This is what it PRESENTS to them, so they can authenticate
 # the caller rather than accepting anything that reaches the port.
 #
-# ONE LEAF FOR ALL FIVE UPSTREAMS, and that is why it lives here rather than
+# ONE LEAF FOR ALL SIX UPSTREAMS, and that is why it lives here rather than
 # inside each `tls` block. `gateway-client-tls` is this process's identity, not a
 # property of the hop, so it is mounted once and every hop is pointed at the
 # same two files. The per-upstream flags still decide WHICH hops present it —
@@ -462,7 +487,7 @@ clientCertificate:
 # process would go on using its day-0 material until something restarted it
 # (ADR-0523).
 #
-# So the gateway hashes the TLS files it read at boot — the seven CA bundles, and
+# So the gateway hashes the TLS files it read at boot — the eight CA bundles, and
 # the client certificate and key it presents to its peers — and when one of
 # them changes it logs which, and the old and new fingerprint, waits out this
 # pod's splay, drains, and exits 0. Kubelet restarts the container and the new

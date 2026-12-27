@@ -15,12 +15,13 @@ use yadgar_gateway::http::{router, AppState};
 use yadgar_gateway::invalidate::Broker;
 use yadgar_gateway::rotate;
 use yadgar_gateway::upstream::{
-    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
 };
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
 mod upstreams;
+mod wiki;
 
 type Boxed = Box<dyn std::error::Error>;
 
@@ -41,6 +42,9 @@ pub struct Wiring {
     /// The memory module's logic tier (memory M6), called only from the five
     /// memory tools.
     pub memory: MemoryUpstream,
+    /// The wiki module's logic tier (wiki W6), called only from the six wiki
+    /// tools. `None` when the deployment set no `WIKI_HOST` (ADR-1851).
+    pub wiki: Option<WikiUpstream>,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -52,11 +56,12 @@ pub struct Wiring {
     pub projects: Arc<yadgar_gateway::project::Validator>,
 }
 
-/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the five dials.
+/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the dials:
+/// five always, and `wiki` when the deployment configured one (ADR-1851).
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
-/// than re-read (ADR-0523). All five dials are lazy (ADR-0532), so none gates the
+/// than re-read (ADR-0523). Every dial is lazy (ADR-0532), so none gates the
 /// boot; the `?`s above them are the permanent-gap failures that do.
 pub async fn wiring(
     broker: &Option<Broker>,
@@ -97,8 +102,8 @@ pub async fn wiring(
     // becomes the baseline, and the real rotation would never be noticed.
     //
     // EVERY PEER, AND ONE CLIENT LEAF BETWEEN THEM. `gateway-client-tls` goes to
-    // `task`, `iam`, `project`, `tag`, `memory`, broker and cache, so the same
-    // paths arrive up to 7x; the fold de-duplicates, so the pair is hashed once and named once
+    // `task`, `iam`, `project`, `tag`, `memory`, `wiki`, broker and cache, so the
+    // same paths arrive up to 8x; the fold de-duplicates, so the pair is hashed once and named once
     // in the line that reports a change.
     //
     // AND THE TWO PASSWORDS, WHICH ARE NOT TRANSPORT. The broker password and
@@ -132,12 +137,7 @@ pub async fn wiring(
     // and every entry has to be a file this process ACTUALLY LOADED. Reading it
     // beside `admin_limits` further down would put the rest of boot inside a
     // window where a kubelet swap quietly becomes the baseline.
-    let (bootstrap, bootstrap_file) = bootstrap_token()?;
-    if bootstrap.is_configured() {
-        tracing::info!("{}", bootstrap_path_message(true));
-    } else {
-        tracing::warn!("{}", bootstrap_path_message(false));
-    }
+    let (bootstrap, bootstrap_file) = announced_bootstrap()?;
 
     let watch_inputs = rotate::watch_set(
         tls.task.as_ref(),
@@ -145,6 +145,7 @@ pub async fn wiring(
         tls.project.as_ref(),
         tls.tag.as_ref(),
         tls.memory.as_ref(),
+        tls.wiki.as_ref().and_then(|w| w.tls.as_ref()),
         broker.as_ref(),
         valkey_tls,
         valkey_password.as_ref().map(|(_, file)| file.as_path()),
@@ -174,8 +175,23 @@ pub async fn wiring(
         iam: dialled.iam,
         tag: dialled.tag,
         memory: dialled.memory,
+        wiki: dialled.wiki,
         projects,
     })
+}
+
+/// D73's bootstrap token and the boot line that says whether it is set.
+///
+/// Its own function since wiki W6 took [`wiring`] past the function-length
+/// ceiling; the lines are unchanged.
+fn announced_bootstrap() -> Result<(BootstrapToken, Option<PathBuf>), Boxed> {
+    let (bootstrap, bootstrap_file) = bootstrap_token()?;
+    if bootstrap.is_configured() {
+        tracing::info!("{}", bootstrap_path_message(true));
+    } else {
+        tracing::warn!("{}", bootstrap_path_message(false));
+    }
+    Ok((bootstrap, bootstrap_file))
 }
 
 /// Ledger 881's two knobs, and the registry load they start.

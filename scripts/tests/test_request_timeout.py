@@ -37,6 +37,7 @@ UPSTREAMS = (
     ("project", 30, 59),
     ("tag", 30, 59),
     ("memory", 16, 18),
+    ("wiki", 16, 18),
 )
 
 # `yadgar_dial::min_request_timeout()`; `tests/chart_request_timeout.rs` pins
@@ -44,8 +45,16 @@ UPSTREAMS = (
 MINIMUM = 14
 
 
-def overlay_with(upstream: str, value, tmp_path):
+def stated() -> dict:
+    """Every dial satisfied, and `wiki` configured: its keys are optional
+    (ADR-1851 step 1) and its timeout renders only once `wiki.host` is set."""
     body = all_enabled()
+    body["wiki"] = {"host": "wiki", "port": 50052, "tls": {"enabled": False}}
+    return body
+
+
+def overlay_with(upstream: str, value, tmp_path):
+    body = stated()
     body[upstream]["requestTimeoutSeconds"] = value
     return write_overlay(body, tmp_path)
 
@@ -59,7 +68,7 @@ def refused(path) -> str:
 
 
 def test_the_defaults_render_next_to_each_host(tmp_path):
-    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(all_enabled(), tmp_path)))
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(stated(), tmp_path)))
     assert result.returncode == 0, result.stderr
     env = deployment_env(result.stdout)
     for upstream, default, _ in UPSTREAMS:

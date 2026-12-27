@@ -169,6 +169,22 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.memoryapi.v1.rs"));
             }
         }
+        pub mod wiki {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.wiki.v1.rs"));
+            }
+        }
+        pub mod wikiapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.wikiapi.v1.rs"));
+            }
+        }
     }
 }
 

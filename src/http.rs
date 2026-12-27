@@ -194,6 +194,10 @@ pub struct AppState {
     /// The `memory` logic service (memory M6). Reached ONLY by the five memory
     /// tools, through `tools::call`.
     pub memory: crate::upstream::MemoryUpstream,
+    /// The `wiki` logic service (wiki W6). Reached ONLY by the six wiki tools,
+    /// through `tools::call`. `None` when the deployment set no `WIKI_HOST`
+    /// (ADR-1851): the six tools are then not offered at all.
+    pub wiki: Option<crate::upstream::WikiUpstream>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

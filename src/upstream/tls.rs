@@ -151,6 +151,13 @@ pub const TAG: &str = "TAG";
 /// other four.
 pub const MEMORY: &str = "MEMORY";
 
+/// The wiki module's logic tier (wiki W6). See [`TASK`].
+///
+/// A SIXTH upstream and a sixth prefix, cut over to TLS on its own like the
+/// other five. **THE ONE OPTIONAL HOP** (ADR-1851): its variables are read only
+/// when `WIKI_HOST` and `WIKI_PORT` are set (`boot/wiring/wiki.rs`).
+pub const WIKI: &str = "WIKI";
+
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsConfigError {

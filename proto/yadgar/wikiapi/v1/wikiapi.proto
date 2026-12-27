@@ -1,0 +1,250 @@
+// The wiki module's PUBLIC API (D4). The gateway calls it; only wiki calls
+// yadgar.wiki.v1.WikiDbService. Requests carry content, never identity: id,
+// version and every Meta field are assigned by the module (D42).
+//
+// WHY `wikiapi` AND NOT `wiki`: the storage contract, WikiDbService, took
+// `yadgar.wiki.v1` first and is tagged, so moving it would be a wire break.
+// The logic API takes this package, as memoryapi and tagapi do (ADR-1652). The
+// request and response types are separate from wiki/v1's because `buf lint`
+// refuses to share them between two RPCs; the entities WikiPage,
+// WikiPageSummary and WikiPageVersionSummary, and tag's ResolvedTag and Tag,
+// are shared.
+//
+// A PAGE STORES TAG IDS (ADR-1796). On a write, wiki resolves the submitted
+// names through yadgar.tagapi.v1.TagService.ResolveTags with key "wiki:<key>"
+// and stores the returned ids. When ResolveTags fails, wiki answers with its
+// status and writes nothing (ADR-1644). On a read, wiki maps the stored ids
+// to names with one BatchGetTags call and fails open (ADR-1800).
+//
+// REFUSALS wiki adds. The INVALID_ARGUMENT and RESOURCE_EXHAUSTED refusals
+// below come before any upstream call that writes:
+//   - INVALID_ARGUMENT: an empty idempotency key on a write, or a key longer
+//     than 255 characters; a field over its bound (the bounds on
+//     yadgar.wiki.v1.WikiPage); the mask and patch rules on
+//     EditWikiPageRequest.
+//   - INVALID_ARGUMENT with SECRET_DETECTED: a scanned field matches a secret
+//     rule, and nothing is written (ADR-1672; ADR-1702 QQ6). The scanned
+//     fields are name, title, content, category, tags, links, and a patch's
+//     `new` and its result. The message never repeats the flagged text.
+//   - RESOURCE_EXHAUSTED with SECRET_SCAN_INCOMPLETE: the scan could not
+//     finish (size or deadline), and nothing is written.
+//   - FAILED_PRECONDITION with VERSION_MISMATCH, BODY_SHA256_MISMATCH,
+//     PATCH_COUNT_MISMATCH or PATCH_RESULT_TOO_LARGE, as EditWikiPageRequest
+//     and RemoveWikiPageRequest state. These follow wiki's read of the page;
+//     VERSION_MISMATCH can also mark the store's CAS refusal.
+//
+// IDEMPOTENCY: a repeated key with the same payload replays the first answer
+// (D9). wiki passes the caller's key to wiki-db unchanged.
+//
+// wiki-db keeps the claim of each idempotency key for at least the replay
+// window. The window is `retention.claimDays`, a chart value that every install
+// sets and that has no default; its length is not stated here (ADR-1722
+// BGQ11). After the window the claim may be gone, and the same key is a new
+// write: a CreateWikiPage creates a second page, and an EditWikiPage or
+// RemoveWikiPage is refused on its expect_version. A caller that retries later
+// than the window must read before it writes again.
+//
+// wiki-db enforces, and this service passes through unchanged: the CAS
+// refusal FAILED_PRECONDITION; a differing payload under a used key, or a key
+// used for another RPC, INVALID_ARGUMENT (D9); the team rule; BatchReadWikiPages
+// over 500 ids INVALID_ARGUMENT and RESOURCE_EXHAUSTED naming "<n> of <m>"
+// past the message limit (D56); NOT_FOUND for a deleted, unknown or
+// out-of-reach id, and for a version the page never had. wiki-db's own
+// refusals are documented on yadgar/wiki/v1/wiki.proto. When wiki-db cannot be
+// reached, wiki answers UNAVAILABLE.
+syntax = "proto3";
+
+package yadgar.wikiapi.v1;
+
+import "google/protobuf/field_mask.proto";
+import "yadgar/common/v1/common.proto";
+import "yadgar/tag/v1/tag.proto";
+import "yadgar/wiki/v1/wiki.proto";
+
+message CreateWikiPageRequest {
+  // Required. Sent to wiki-db unchanged and to tag as "wiki:<key>".
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string name = 3;
+  string title = 4;
+  string content = 5;
+  string category = 6;
+  // Names as submitted. wiki resolves them through tag first (D51) and stores
+  // the resolved tag ids, never these strings (ADR-1796).
+  repeated string tags = 7;
+  repeated string links = 8;
+  // UNSPECIFIED stores PROJECT in an org project (ProjectKind ORG), and
+  // PRIVATE in an owned project (yadgar.project.v1.ProjectKind PRIVATE or
+  // LOCAL, ADR-1781) or with no project (ADR-1672). A project whose kind
+  // wiki-db cannot establish stores PRIVATE (fail closed, ADR-1818). TEAM
+  // needs team_id, one of Scope.team_ids.
+  yadgar.common.v1.Visibility visibility = 9;
+  // Set only with TEAM; empty for PRIVATE, PROJECT and ORG.
+  string team_id = 10;
+}
+message CreateWikiPageResponse {
+  yadgar.common.v1.Meta meta = 1;
+  // One per distinct normalised tag, as tag returned them. Empty when the
+  // request had no tags.
+  repeated yadgar.tag.v1.ResolvedTag tags = 2;
+  // "LARGE_PAGE: ..." when the content is over 65,536 bytes (ADR-1679). The
+  // page is written.
+  repeated string warnings = 3;
+}
+
+message ReadWikiPageRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  // 0 reads the current version; any other value reads that version.
+  uint64 version = 3;
+}
+message ReadWikiPageResponse {
+  yadgar.wiki.v1.WikiPage page = 1;
+  // One row per distinct tag id in the response, plus each ALIAS row's
+  // target, from one tag BatchGetTags call (ADR-1800). The read fails open:
+  // when BatchGetTags fails, this is empty and `warnings` says so.
+  repeated yadgar.tag.v1.Tag tag_rows = 2;
+  // "TAG_NAMES_UNAVAILABLE: <code>" when the BatchGetTags call failed.
+  repeated string warnings = 3;
+}
+
+message BatchReadWikiPagesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // At most 500.
+  repeated string ids = 2;
+}
+message BatchReadWikiPagesResponse {
+  // Sparse and unordered: match by meta.id, never by position (see
+  // yadgar.wiki.v1.BatchGetWikiPagesResponse).
+  repeated yadgar.wiki.v1.WikiPage pages = 1;
+  // As ReadWikiPageResponse.tag_rows. The read fails open.
+  repeated yadgar.tag.v1.Tag tag_rows = 2;
+  // As ReadWikiPageResponse.warnings.
+  repeated string warnings = 3;
+}
+
+message FindWikiPagesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+  // Exact, byte-for-byte match on WikiPage.name (ADR-1670). Absent lists
+  // every page.
+  optional string name = 4;
+  // Tag names. wiki expands them with one tag ExpandTags call (ADR-1799):
+  // an unknown name gives an empty page list, and tag unavailable fails the
+  // find UNAVAILABLE.
+  repeated string require_tags = 5;
+}
+message FindWikiPagesResponse {
+  repeated yadgar.wiki.v1.WikiPageSummary pages = 1;
+  string next_page_token = 2;
+  // As ReadWikiPageResponse.tag_rows. The read fails open.
+  repeated yadgar.tag.v1.Tag tag_rows = 3;
+  // As ReadWikiPageResponse.warnings.
+  repeated string warnings = 4;
+}
+
+message ListWikiPageVersionsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListWikiPageVersionsResponse {
+  // Newest first.
+  repeated yadgar.wiki.v1.WikiPageVersionSummary versions = 1;
+  string next_page_token = 2;
+}
+
+// A literal search-and-replace over a page body. Same fields, numbers and
+// rules as yadgar.taskapi.v1.BodyPatch (ADR-1008), declared here so wiki does
+// not depend on taskapi.
+//
+// MATCHING IS LITERAL, over the exact UTF-8 bytes of the stored body: no regex,
+// no case folding, no Unicode normalisation. OCCURRENCES ARE COUNTED
+// NON-OVERLAPPING, LEFT TO RIGHT, and every one counted is replaced.
+message BodyPatch {
+  // Non-empty, at most 65536 bytes. Refused with INVALID_ARGUMENT otherwise.
+  string old = 1;
+  // At most 65536 bytes; empty deletes each occurrence.
+  string new = 2;
+  // At least 1. The edit is refused with FAILED_PRECONDITION
+  // (PATCH_COUNT_MISMATCH) unless `old` occurs exactly this many times.
+  uint32 expect_count = 3;
+  // Empty means no guard. Present, it must be exactly 32 bytes, the SHA-256
+  // of the exact UTF-8 bytes of `new`; otherwise the edit is refused with
+  // INVALID_ARGUMENT, with the reason token PATCH_NEW_SHA256_MISMATCH when
+  // the digest differs. Checked before the page is read.
+  bytes expect_new_sha256 = 4;
+}
+
+// wiki serves an edit as yadgar.taskapi.v1.EditTask: request-only checks, the
+// secret scan, the caller fingerprint, the tag call when the mask names
+// `tags`, LookupWrite, a read of the page, and then the CAS write through
+// UpdateWikiPage. A whole-field edit is not checked against the read first.
+// A store FAILED_PRECONDITION carries VERSION_MISMATCH only when wiki's own
+// read showed another version (ADR-1042); otherwise it passes with no token.
+// wiki does not retry.
+message EditWikiPageRequest {
+  // Required. Sent to wiki-db unchanged and to tag as "wiki:<key>".
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  string name = 5;
+  string title = 6;
+  string content = 7;
+  string category = 8;
+  // Names as submitted. wiki resolves them through tag first (D51) and stores
+  // the resolved tag ids, never these strings (ADR-1796).
+  repeated string tags = 9;
+  repeated string links = 10;
+  // Paths: name, title, content, category, tags, links, patch. `content` and
+  // `patch` together, `patch` and `tags` together, an empty mask, or any
+  // other path is INVALID_ARGUMENT. `patch` is named exactly when the patch
+  // message is sent.
+  google.protobuf.FieldMask update_mask = 11;
+  // As taskapi EditTaskRequest.expect_body_sha256 (ADR-1008). Empty: no
+  // guard. Present, it must be 32 bytes, or INVALID_ARGUMENT. Mask names
+  // `content`: SHA-256 over the SENT content, a transit guard,
+  // INVALID_ARGUMENT on mismatch. Mask names `patch`: SHA-256 over the
+  // STORED body, FAILED_PRECONDITION BODY_SHA256_MISMATCH on mismatch. Mask
+  // names neither: INVALID_ARGUMENT.
+  bytes expect_body_sha256 = 12;
+  // A patch is checked against wiki's read: a version other than
+  // expect_version is FAILED_PRECONDITION VERSION_MISMATCH, because a patch
+  // computed on an older body could pass the CAS and lose an update. A result
+  // over 1,048,576 bytes is FAILED_PRECONDITION PATCH_RESULT_TOO_LARGE.
+  BodyPatch patch = 13;
+}
+message EditWikiPageResponse {
+  yadgar.common.v1.Meta meta = 1;
+  // As CreateWikiPageResponse.tags. Empty when the mask did not name `tags`.
+  repeated yadgar.tag.v1.ResolvedTag tags = 2;
+  // "LARGE_PAGE: ..." when the written content is over 65,536 bytes. The
+  // page is written.
+  repeated string warnings = 3;
+}
+
+// Soft and owner-only (D26). A store FAILED_PRECONDITION carries
+// VERSION_MISMATCH only when wiki's read found the page at another version;
+// a NOT_FOUND from that read does not refuse the call.
+message RemoveWikiPageRequest {
+  // Required. Sent to wiki-db unchanged.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+}
+message RemoveWikiPageResponse {}
+
+service WikiService {
+  rpc CreateWikiPage(CreateWikiPageRequest) returns (CreateWikiPageResponse);
+  rpc ReadWikiPage(ReadWikiPageRequest) returns (ReadWikiPageResponse);
+  rpc BatchReadWikiPages(BatchReadWikiPagesRequest) returns (BatchReadWikiPagesResponse);
+  rpc FindWikiPages(FindWikiPagesRequest) returns (FindWikiPagesResponse);
+  // The gateway tool find_wiki_page_versions calls this RPC (ADR-1671).
+  rpc ListWikiPageVersions(ListWikiPageVersionsRequest) returns (ListWikiPageVersionsResponse);
+  rpc EditWikiPage(EditWikiPageRequest) returns (EditWikiPageResponse);
+  rpc RemoveWikiPage(RemoveWikiPageRequest) returns (RemoveWikiPageResponse);
+}
