@@ -12,11 +12,12 @@
 //! `WIKI_HOST` has no `wiki`, and [`super::offered`] leaves these six tools out
 //! of `tools/list`. Nothing here is reached without a configured upstream.
 //!
-//! **`create_wiki_page` IS SYNCHRONOUS FOR NOW** (ADR-1701 makes it
-//! asynchronous later). It calls `CreateWikiPage` and answers with the id and
-//! each tag's status. The queue plan's QU12 (#1029) re-routes it to
-//! `SubmitWikiPage`: the seam is the `CREATE_WIKI_PAGE` arm of [`call`] and
-//! [`view::written`], and nothing else here changes for it.
+//! **`create_wiki_page` IS QUEUED** (queue QU12, ADR-1701): it calls
+//! `SubmitWikiPage` and answers `{"queued":true,"job_id":J,
+//! "idempotency_key":K}` with any `warnings`; a refusal the module makes later
+//! reaches the caller as a notice. It never calls `CreateWikiPage`, which stays
+//! synchronous for direct `wikiapi` callers. No wiki is live yet, so there is no
+//! synchronous path to keep here, unlike `create_memory`.
 //!
 //! **EDIT AND REMOVE TAKE NO `idempotency_key`.** Each call sends a fresh key,
 //! as `edit_task` does, so a patch retried through MCP is a new request and is
@@ -95,17 +96,14 @@ pub(super) async fn call(
     ));
     match name {
         CREATE_WIKI_PAGE => {
-            let request = args::create(scope, args, crate::idempotency_key)?;
+            let request = args::submit(args::create(scope, args, crate::idempotency_key)?);
+            let key = request.idempotency.clone().unwrap_or_default().key;
             let resp = bounded(wiki, deadline, &who, request, |r| {
-                client.create_wiki_page(r)
+                client.submit_wiki_page(r)
             })
             .await?
             .into_inner();
-            Ok(view::written(
-                resp.meta.unwrap_or_default(),
-                &resp.tags,
-                resp.warnings,
-            ))
+            Ok(view::queued(&resp.job_id, &key, resp.warnings))
         }
         READ_WIKI_PAGE => match args::read(scope, args)? {
             args::Read::One(request) => {

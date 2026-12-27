@@ -18,6 +18,7 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::wikiapi::v1::{
     BatchReadWikiPagesRequest, BodyPatch, CreateWikiPageRequest, EditWikiPageRequest,
     FindWikiPagesRequest, ListWikiPageVersionsRequest, ReadWikiPageRequest, RemoveWikiPageRequest,
+    SubmitWikiPageRequest,
 };
 
 /// The most ids one `read_wiki_page` may name: `BatchReadWikiPagesRequest.ids`
@@ -68,6 +69,26 @@ pub(super) fn create(
         visibility: visibility(fields)? as i32,
         team_id: optional_string(fields, "team_id")?.unwrap_or_default(),
     })
+}
+
+/// The queued form of a `create_wiki_page` request (queue QU12): every field
+/// of `CreateWikiPageRequest`, at the same number, moved field by field.
+/// `SubmitWikiPageRequest` carries the same fields so its bytes decode as a
+/// `CreateWikiPageRequest` at the sink; a field dropped here would be dropped
+/// from the stored page.
+pub(super) fn submit(c: CreateWikiPageRequest) -> SubmitWikiPageRequest {
+    SubmitWikiPageRequest {
+        idempotency: c.idempotency,
+        scope: c.scope,
+        name: c.name,
+        title: c.title,
+        content: c.content,
+        category: c.category,
+        tags: c.tags,
+        links: c.links,
+        visibility: c.visibility,
+        team_id: c.team_id,
+    }
 }
 
 /// Which read RPC a `read_wiki_page` call is.

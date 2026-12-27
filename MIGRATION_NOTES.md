@@ -9,6 +9,40 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `create_wiki_page` calls `SubmitWikiPage` and answers the queued job (queue QU12, yaadgaar #1029)
+
+**Not breaking.** The six wiki tools exist only where `wiki.host` is set, and
+no estate sets it: no client can have read the old answer. `tools::SERVED` and
+`is_write` are unchanged. The chart is unchanged. `PROTO_VERSION` moves from
+v11.0.0 to v11.2.0, which carries `WikiService.SubmitWikiPage` (v11.1.0) and
+two comment-only or optional-field changes in vendored files this crate does not
+compile into a new type (`Scope` doc comment, `CallRecord.subject`).
+
+**What changes (client-visible, D11):** `create_wiki_page` calls wiki's
+`SubmitWikiPage` with the attested `Scope` and the key (the caller's, or a fresh
+one), never `CreateWikiPage`. The answer is
+
+```json
+{ "queued": true, "job_id": "…", "idempotency_key": "…" }
+```
+
+in place of `id`, `version`, `project_id` and the tag statuses, with
+`"warnings": [...]` when wiki sends any (`LARGE_PAGE:`). A refusal wiki makes at
+once (`SECRET_DETECTED:`, `SECRET_SCAN_INCOMPLETE:`, a bad argument) is the tool
+error with its token, as before. A write refused later arrives as a notice on a
+later answer that names the `idempotency_key`. The `tools/list` description
+states this. `edit_wiki_page` and `remove_wiki_page` are unchanged.
+
+Unlike `create_memory`, there is no synchronous path to keep: the tool does not
+read `QUEUE_HOST`.
+
+**Order matters.** Do not point a gateway carrying this release at a wiki
+before wiki's own queue hop is wired (`wiki.queue.*` and
+`wiki.sealKey.secretName`, queue P7). Until then wiki answers every
+`SubmitWikiPage` with `UNAVAILABLE`, so every `create_wiki_page` fails. The
+notice attach (QU8) needs `gateway.queue.host`; without it a refused queued
+write reaches nobody.
+
 ## The `block` upstream and the five block tools (block B6, yaadgaar #812)
 
 **Breaking for every values file.** Three `block.*` keys have no chart

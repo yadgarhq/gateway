@@ -22,9 +22,11 @@ macro_rules! scanned {
 
 pub(super) const CREATE: &str = concat!(
     "Create a wiki page in the caller's project: curated, durable knowledge such as a \
-     convention, a runbook or how a mechanism works. The id and version are assigned by \
-     the module. The answer carries id, version, project_id, each tag as resolved, with \
-     its status, and any warnings. Without `visibility`, a page in an organisation \
+     convention, a runbook or how a mechanism works. The write is queued: the answer is \
+     {\"queued\":true,\"job_id\",\"idempotency_key\"} and any warnings, and the id is \
+     assigned when the job is applied. A write the module refuses later comes back on a \
+     later answer as a notice that names the idempotency_key; retry with the same key to \
+     repeat the same write. Without `visibility`, a page in an organisation \
      project is PROJECT: the project's teams can read it unless you set visibility to \
      private. In any other project it is PRIVATE. TEAM needs `team_id`. ",
     scanned!(),
