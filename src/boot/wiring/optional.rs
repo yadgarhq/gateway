@@ -6,12 +6,14 @@
 //! default) gets `<SVC>_PORT=tcp://<ip>:<port>` for every Service in its
 //! namespace, and no `<SVC>_HOST`. A Service named `queue` or `wiki`
 //! therefore puts a `QUEUE_PORT` or `WIKI_PORT` into every new gateway pod
-//! that no operator wrote. A `<HOP>_PORT` that is not a plain port number
-//! while `<HOP>_HOST` is unset is that injected value, and is not operator
+//! that no operator wrote. A `<HOP>_PORT` in that service-link form
+//! (`tcp://`, `udp://` or `sctp://`, the protocol in lower case) while
+//! `<HOP>_HOST` is unset is that injected value, and is not operator
 //! configuration: the hop stays off, exactly as with both unset.
 //!
-//! A real half configuration still refuses the boot: `<HOP>_HOST` with no
-//! port, or a plain-number `<HOP>_PORT` with no host. When `<HOP>_HOST` is
+//! Only the service-link form is set aside. A real half configuration still
+//! refuses the boot: `<HOP>_HOST` with no port, or any other `<HOP>_PORT`
+//! value (a number, empty, a typo) with no host. When `<HOP>_HOST` is
 //! set the chart also renders `<HOP>_PORT` as a number, which overrides the
 //! injected value; a service-link value beside a host is not a port number
 //! and the dial refuses it.
@@ -28,15 +30,17 @@ enum Presence {
     Stated,
 }
 
-/// A plain port number: ASCII digits only. Every other value (`tcp://…`,
-/// empty) is not the operator's form.
-fn plain_port(value: &str) -> bool {
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+/// The value Kubernetes injects as `<SVC>_PORT`: `<protocol>://<ip>:<port>`,
+/// with the Service port's protocol in lower case.
+fn service_link(value: &str) -> bool {
+    ["tcp://", "udp://", "sctp://"]
+        .iter()
+        .any(|scheme| value.starts_with(scheme))
 }
 
 /// The rule itself, on the two raw values.
 fn presence(host: Option<&str>, port: Option<&str>) -> Presence {
-    let port = port.filter(|p| host.is_some() || plain_port(p));
+    let port = port.filter(|p| host.is_some() || !service_link(p));
     if host.is_none() && port.is_none() {
         Presence::Off
     } else {
@@ -76,6 +80,30 @@ mod tests {
     #[test]
     fn a_plain_port_alone_is_stated() {
         assert_eq!(presence(None, Some("50052")), Presence::Stated);
+    }
+
+    #[test]
+    fn every_service_link_protocol_alone_is_off() {
+        for port in [
+            "tcp://10.0.0.5:50052",
+            "udp://10.0.0.5:50052",
+            "sctp://10.0.0.5:50052",
+        ] {
+            assert_eq!(presence(None, Some(port)), Presence::Off, "{port:?}");
+        }
+    }
+
+    #[test]
+    fn a_port_alone_that_is_not_a_service_link_is_stated() {
+        for port in [
+            "",
+            "5005x",
+            "queue:50052",
+            "http://queue:50052",
+            "TCP://10.0.0.5:1",
+        ] {
+            assert_eq!(presence(None, Some(port)), Presence::Stated, "{port:?}");
+        }
     }
 
     #[test]

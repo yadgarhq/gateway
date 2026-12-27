@@ -4,9 +4,10 @@
 //! in its namespace, `<SVC>_PORT=tcp://<ip>:<port>` and no `<SVC>_HOST`. Once a
 //! Service named `queue` or `wiki` exists, every NEW gateway pod therefore
 //! carries `QUEUE_PORT` or `WIKI_PORT` that no operator wrote. The ruling: a
-//! `<HOP>_PORT` that is not a plain port number while `<HOP>_HOST` is unset is
-//! not operator configuration, and the hop stays off exactly as with both
-//! unset. A real half configuration still refuses the boot.
+//! `<HOP>_PORT` in service-link form (`tcp://`, `udp://`, `sctp://`) while
+//! `<HOP>_HOST` is unset is not operator configuration, and the hop stays off
+//! exactly as with both unset. A real half configuration, any other port value
+//! included, still refuses the boot.
 //!
 //! The "both set: hop on" half lives in `boot_message.rs`
 //! (`a_queue_that_nothing_answers_does_not_stop_the_boot`,
@@ -81,6 +82,24 @@ fn a_plain_port_alone_refuses_boot_naming_the_host() {
         vars.push((port, "50052"));
         let line = refusal(&vars);
         assert!(line.contains(host), "the refusal must name {host}: {line}");
+    }
+}
+
+/// Only the service-link form is set aside. An empty or mistyped `<HOP>_PORT`
+/// with no host is still a half configuration, and the boot fails naming
+/// `<HOP>_HOST`, as before #1283.
+#[test]
+fn an_empty_or_mistyped_port_alone_refuses_boot_naming_the_host() {
+    for (port, host) in [("QUEUE_PORT", "QUEUE_HOST"), ("WIKI_PORT", "WIKI_HOST")] {
+        for value in ["", "5005x"] {
+            let mut vars = cleartext_env();
+            vars.push((port, value));
+            let line = refusal(&vars);
+            assert!(
+                line.contains(host),
+                "{port}={value:?}: the refusal must name {host}: {line}"
+            );
+        }
     }
 }
 

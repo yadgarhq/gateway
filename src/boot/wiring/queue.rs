@@ -8,8 +8,8 @@
 //!   variable is read and nothing is dialled. No notice is fetched, and
 //!   `create_memory` stays on the synchronous `CreateMemory` path.
 //! - Exactly one of the two set: the boot fails naming the other.
-//!   A `QUEUE_PORT` that Kubernetes injected as a service link (not a plain
-//!   port number, `QUEUE_HOST` unset) counts as unset (`super::optional`).
+//!   A `QUEUE_PORT` that Kubernetes injected as a service link (`tcp://…`,
+//!   `QUEUE_HOST` unset) counts as unset (`super::optional`).
 //! - Both set: `QUEUE_NOTICE_TIMEOUT_MILLISECONDS`,
 //!   `QUEUE_NOTICE_BREAKER_FAILURES`, `QUEUE_NOTICE_BREAKER_SECONDS` and
 //!   `QUEUE_TLS_ENABLED` are required with no fallback (ADR-0569, ADR-0845),

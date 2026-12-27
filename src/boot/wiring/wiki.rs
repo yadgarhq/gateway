@@ -9,8 +9,8 @@
 //!   offered (`tools::offered`).
 //! - Exactly one of the two set: the boot fails naming the other. A half
 //!   configured hop is a deployment mistake, the class D69 says fails boot.
-//!   A `WIKI_PORT` that Kubernetes injected as a service link (not a plain
-//!   port number, `WIKI_HOST` unset) counts as unset (`super::optional`).
+//!   A `WIKI_PORT` that Kubernetes injected as a service link (`tcp://…`,
+//!   `WIKI_HOST` unset) counts as unset (`super::optional`).
 //! - Both set: `WIKI_REQUEST_TIMEOUT_SECONDS` and `WIKI_TLS_ENABLED` are
 //!   required with no fallback, exactly as for `memory` (ADR-0569, ADR-0845),
 //!   and the dial is lazy (ADR-0532).
