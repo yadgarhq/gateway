@@ -20,6 +20,7 @@ use yadgar_gateway::upstream::{
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
+mod optional;
 mod queue;
 mod upstreams;
 mod wiki;

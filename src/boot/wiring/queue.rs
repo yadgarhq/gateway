@@ -8,6 +8,8 @@
 //!   variable is read and nothing is dialled. No notice is fetched, and
 //!   `create_memory` stays on the synchronous `CreateMemory` path.
 //! - Exactly one of the two set: the boot fails naming the other.
+//!   A `QUEUE_PORT` that Kubernetes injected as a service link (not a plain
+//!   port number, `QUEUE_HOST` unset) counts as unset (`super::optional`).
 //! - Both set: `QUEUE_NOTICE_TIMEOUT_MILLISECONDS`,
 //!   `QUEUE_NOTICE_BREAKER_FAILURES`, `QUEUE_NOTICE_BREAKER_SECONDS` and
 //!   `QUEUE_TLS_ENABLED` are required with no fallback (ADR-0569, ADR-0845),
@@ -26,20 +28,9 @@ pub struct Queue {
     knobs: Knobs,
 }
 
-/// Whether the deployment configured a queue at all: see the module comment.
-fn configured() -> Result<bool, Boxed> {
-    let set = |name: &str| std::env::var_os(name).is_some();
-    if !set("QUEUE_HOST") && !set("QUEUE_PORT") {
-        return Ok(false);
-    }
-    env_required("QUEUE_HOST")?;
-    env_required("QUEUE_PORT")?;
-    Ok(true)
-}
-
 /// The hop's transport and knobs, or `None` when no queue is configured.
 pub fn transport() -> Result<Option<Queue>, Boxed> {
-    if !configured()? {
+    if !super::optional::configured("QUEUE")? {
         return Ok(None);
     }
     let knobs = Knobs::from_lookup(|n| std::env::var(n).ok())?;
@@ -51,7 +42,8 @@ pub fn transport() -> Result<Option<Queue>, Boxed> {
 pub async fn dial(queue: Option<&Queue>) -> Result<Option<Notices>, Boxed> {
     let Some(queue) = queue else {
         tracing::info!(
-            "no queue configured: QUEUE_HOST and QUEUE_PORT are unset, so no notice is fetched \
+            "no queue configured: QUEUE_HOST is unset and QUEUE_PORT is unset or a Kubernetes \
+             service link, so no notice is fetched \
              and create_memory stays synchronous"
         );
         return Ok(None);
