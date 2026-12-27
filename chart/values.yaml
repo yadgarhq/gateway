@@ -379,7 +379,7 @@ block:
   # schema does not (ADR-0847).
   #
   # 50052, THE MODULE PORT, as on every other gRPC upstream. `block-db` serves
-  # 50051; `tests/chart_upstream_ports.rs` asserts the rule over all eight.
+  # 50051; `tests/chart_upstream_ports.rs` asserts the rule over all six.
   port: 50052
 
   # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as

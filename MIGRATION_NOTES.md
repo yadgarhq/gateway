@@ -54,11 +54,13 @@ block-tls } }`.
   or the boot refuses naming the missing one.
 - **`block` must serve proto v11.0.0 `yadgar.blockapi.v1.BlockService`**
   (block v0.1.1 does).
-- **Five more reason tokens pass through verbatim** (proto v11.0.0
-  `common.proto`, ADR-1625): `BLOCK_BUDGET`, `SEEDED_READ_ONLY`,
-  `UNRESOLVED_NAME`, `UNRESOLVED_DISCIPLINE` and `AMBIGUOUS_LEVEL`. A refusal
-  on FAILED_PRECONDITION, INVALID_ARGUMENT, NOT_FOUND or RESOURCE_EXHAUSTED
-  whose message starts with one of them used to keep tonic's rendering.
+- **Four more reason tokens pass through verbatim** (proto v11.0.0
+  `common.proto`, ADR-1625): `BLOCK_BUDGET`, `UNRESOLVED_NAME`,
+  `UNRESOLVED_DISCIPLINE` and `AMBIGUOUS_LEVEL`. A refusal on
+  FAILED_PRECONDITION, INVALID_ARGUMENT, NOT_FOUND or RESOURCE_EXHAUSTED whose
+  message starts with one of them used to keep tonic's rendering.
+  `SEEDED_READ_ONLY` already passed through since wiki W6; `edit_block` and
+  `remove_block` relay it too.
 - **Client co-change (B7):** the yadgar client's rules list the served tool
   names (`src/tools.rs` `SERVED`); the five block names are new.
 
