@@ -16,6 +16,20 @@
 {{- if not (and (kindIs "map" .Values.tag.tls) (hasKey .Values.tag.tls "enabled") (kindIs "bool" .Values.tag.tls.enabled)) }}{{ fail "tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.memory.tls) (hasKey .Values.memory.tls "enabled") (kindIs "bool" .Values.memory.tls.enabled)) }}{{ fail "memory.tls.enabled must be set to true or false; it renders MEMORY_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
+  BLOCK B6, THE K-8 EXPAND FOR THE BLOCK HOP (ADR-1851, ADR-0845). `block.host`,
+  `block.tls.enabled` and `block.tls.caSecret` are OPTIONAL in this chart
+  version and `values.yaml` declares no `block` block, so `default dict` stands
+  in for an absent one. Nothing renders from them yet: the binary does not dial
+  `block` until the contract (block B6, yaadgaar #812), which makes the switch
+  required (no default) and renders BLOCK_*. Stated, `enabled` must be a bool,
+  the same check the schema makes, kept here for a render that skips the
+  schema. Both values are accepted, so the parent fixture can state the value
+  the contract will use.
+*/}}
+{{- $block := .Values.block | default dict -}}
+{{- $blockTlsStated := and (kindIs "map" $block) (kindIs "map" $block.tls) (hasKey $block.tls "enabled") -}}
+{{- if and $blockTlsStated (not (kindIs "bool" $block.tls.enabled)) }}{{ fail "block.tls.enabled must be true or false when it is set; the block B6 contract renders BLOCK_TLS_ENABLED from it (ADR-0845, ADR-0797)" }}{{ end }}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /

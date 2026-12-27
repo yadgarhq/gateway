@@ -81,6 +81,13 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
+    # Block B6's K-8 expand (ADR-1851): declared for the parent fixture, and
+    # `values.yaml` declares no `block` block until the contract.
+    "block",
+    "block.host",
+    "block.tls",
+    "block.tls.enabled",
+    "block.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -609,6 +616,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "tag.tls.enabled": {"type": "boolean"},
     "memory.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "memory.tls.enabled": {"type": "boolean"},
+    "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
     "valkey.tls.enabled": {"type": "boolean"},

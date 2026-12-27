@@ -9,6 +9,30 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `block.host`, `block.tls.enabled` and `block.tls.caSecret` are declared, optional (block B6, K-8 expand)
+
+**Not breaking.** This chart version declares `block.host`,
+`block.tls.enabled` (an optional boolean) and `block.tls.caSecret`, under
+closed `block` and `block.tls` blocks. Absent and stated render the same
+manifest. No `BLOCK_*` variable or `block-ca` mount is rendered, and the
+binary is unchanged.
+
+It exists so the next two steps can land in order (K-8, ADR-1851):
+
+1. After this release is pinned into `yadgarhq/chart`, state
+   `gateway.block: { host: block, tls: { enabled: <bool>, caSecret:
+block-tls } }` in the parent fixture (`chart/ci/values.yaml` and the
+   `example/` values that set `gateway.memory.tls.enabled`), and in
+   `yadgarhq/argocd` `applications/yadgar.yaml`. **In argocd, state
+   `enabled: false` until `platform` mints `block-tls`**: under the
+   contract, `true` with no `block-tls` Secret stops the gateway at boot.
+2. Then the block B6 contract (yaadgaar #812) makes `block.tls.enabled`
+   required and `block.host` and `block.tls.caSecret` template-required,
+   all with no chart default, and dials `block`.
+
+Before this release, a values file that states `gateway.block` is refused
+(`additional properties 'block' not allowed`).
+
 ## `create_task`'s key replays only within the replay window (background P8, yaadgaar #912)
 
 **A narrowed promise. No value, binary input or wire shape changes.** The
