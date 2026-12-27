@@ -14,8 +14,9 @@ use std::time::Duration;
 /// through the CLI and `POST /project/create`, so no agent's catalogue names it.
 ///
 /// The five memory tools follow, in this order (memory M6, ADR-1640): the
-/// standard verbs, with no alias.
-const EXPECTED: [&str; 11] = [
+/// standard verbs, with no alias. Then the six wiki tools (wiki W6, ADR-1671),
+/// members whether or not a deployment configures a wiki (ADR-1851).
+const EXPECTED: [&str; 17] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -27,6 +28,12 @@ const EXPECTED: [&str; 11] = [
     "find_memories",
     "edit_memory",
     "remove_memory",
+    "create_wiki_page",
+    "read_wiki_page",
+    "find_wiki_pages",
+    "find_wiki_page_versions",
+    "edit_wiki_page",
+    "remove_wiki_page",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
@@ -45,7 +52,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_the_task_tools_list_projects_and_the_memory_tools() {
+fn the_served_set_is_the_task_tools_list_projects_and_the_memory_and_wiki_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -107,6 +114,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
     let err = match call(
         &channel,
         &closed_memory(),
+        None,
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -307,6 +315,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
     match call(
         &channel,
         &closed_memory(),
+        None,
         Scope::default(),
         name,
         &args,
@@ -1132,7 +1141,16 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let seen = Arc::new(hang::Seen::default());
         let task = TaskUpstream::new(hang::serve(hang::Task(Arc::clone(&seen))).await, BOUND);
         let started = Instant::now();
-        let outcome = call(&task, &closed_memory(), Scope::default(), name, &args, &[]).await;
+        let outcome = call(
+            &task,
+            &closed_memory(),
+            None,
+            Scope::default(),
+            name,
+            &args,
+            &[],
+        )
+        .await;
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),
@@ -1198,6 +1216,9 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         ),
         ("SECRET_SCAN_INCOMPLETE: the scan did not finish", true),
         ("SECRET_DETECTEDX: x", false),
+        // The seeds module's read-only refusal (proto v11.0.0 `common.proto`,
+        // ADR-1706), relayed by the wiki tools (ADR-1618).
+        ("SEEDED_READ_ONLY: the page is seeded", true),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
@@ -1251,6 +1272,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
     let text = match call(
         &task,
         &closed_memory(),
+        None,
         Scope::default(),
         "find_tasks",
         &json!({}),
@@ -1323,7 +1345,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, &closed_memory(), scope, tool, &args, &[]).await;
+        let _ = call(&task, &closed_memory(), None, scope, tool, &args, &[]).await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()
@@ -1347,3 +1369,6 @@ fn a_status_with_no_source_keeps_its_words() {
 
 /// Memory M6: the five memory tools against a `memory` stub.
 mod memory;
+
+/// Wiki W6: the six wiki tools against a `wiki` stub.
+mod wiki;

@@ -88,6 +88,12 @@ EXTRAS = (
     "block.tls",
     "block.tls.enabled",
     "block.tls.caSecret",
+    # Wiki W6 (ADR-1851 step 1): optional, no default host or port; the
+    # template reads each only when `wiki.host` is set.
+    "wiki.host",
+    "wiki.port",
+    "wiki.tls.enabled",
+    "wiki.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -616,6 +622,8 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "tag.tls.enabled": {"type": "boolean"},
     "memory.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "memory.tls.enabled": {"type": "boolean"},
+    "wiki.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "wiki.tls.enabled": {"type": "boolean"},
     "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -642,6 +650,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "tag.tls": {"required": ["enabled"]},
     "memory": {"required": ["requestTimeoutSeconds"]},
     "memory.tls": {"required": ["enabled"]},
+    # Wiki W6: the switch is NOT required yet (ADR-1851 step 1).
+    "wiki": {"required": ["requestTimeoutSeconds"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

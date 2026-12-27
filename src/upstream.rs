@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use tonic::transport::Channel;
 
-pub use tls::{TlsConfigError, UpstreamTls, IAM, MEMORY, PROJECT, TAG, TASK};
+pub use tls::{TlsConfigError, UpstreamTls, IAM, MEMORY, PROJECT, TAG, TASK, WIKI};
 
 mod tls;
 
@@ -33,7 +33,7 @@ mod tls;
 /// `call` and not by `dial`. A separate field on the state would let the
 /// ceiling and the dialled value drift.
 ///
-/// ONE type for all five upstreams, named five ways below, because the five
+/// ONE type for all six upstreams, named six ways below, because the six
 /// carry the same pair for the same reason.
 ///
 /// No `From<Channel>` and no default: the value comes from the chart (ADR-0569).
@@ -138,6 +138,10 @@ pub type TagUpstream = Upstream;
 
 /// The `memory` upstream (memory M6).
 pub type MemoryUpstream = Upstream;
+
+/// The `wiki` upstream (wiki W6). Optional: `None` where it is held means the
+/// deployment configured no wiki, and the six wiki tools are not offered.
+pub type WikiUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -332,7 +336,22 @@ pub async fn connect_memory(
     dial(host, port, tls, timeout).await
 }
 
-/// The one dial all five `connect_*` share: `tls` picks the transport and
+/// Connect to `wiki`, the wiki module's logic tier (wiki W6).
+///
+/// **LAZY, FOR `project`'s REASON**: an absent `wiki` must cost the six wiki
+/// tools a tool error, never a gateway that does not boot. Called only when
+/// the deployment configured a wiki at all (ADR-1851); what fails the boot
+/// then is what fails it for the other five.
+pub async fn connect_wiki(
+    host: &str,
+    port: u16,
+    tls: Option<&UpstreamTls>,
+    timeout: Duration,
+) -> Result<Channel, yadgar_dial::BalanceError> {
+    dial(host, port, tls, timeout).await
+}
+
+/// The one dial all six `connect_*` share: `tls` picks the transport and
 /// `timeout` is the per-request bound [`request_timeout`] read.
 async fn dial(
     host: &str,
@@ -357,7 +376,7 @@ async fn dial(
 /// vanished peer, and at 60 or above the ingress has already given up.
 ///
 /// The variable and the chart key are both built from `prefix`, the same way
-/// [`UpstreamTls::from_lookup`] builds its names, so the five hops cannot
+/// [`UpstreamTls::from_lookup`] builds its names, so the six hops cannot
 /// drift apart. The error is rendered with its whole `source()` chain: the
 /// parse reason of a non-numeric value sits one layer below the head.
 pub fn request_timeout(

@@ -61,7 +61,7 @@ pub(crate) const TRANSPORT_FAILED: &str =
 /// listed there carries no token, so a token-shaped prefix that is not on this
 /// list is prose and keeps tonic's rendering. When a proto bump adds a token,
 /// extend this list in the same change.
-const REASON_TOKENS: [&str; 9] = [
+const REASON_TOKENS: [&str; 10] = [
     "VERSION_MISMATCH",
     "PATCH_COUNT_MISMATCH",
     "PATCH_RESULT_TOO_LARGE",
@@ -77,6 +77,10 @@ const REASON_TOKENS: [&str; 9] = [
     // scan that cannot finish is RESOURCE_EXHAUSTED.
     "SECRET_DETECTED",
     "SECRET_SCAN_INCOMPLETE",
+    // The seeds module's refusal of a live write to a seeded row (proto
+    // v11.0.0 `common.proto`, ADR-1706), relayed by the wiki tools: a governed
+    // wiki page is read-only (ADR-1618, wiki W6).
+    "SEEDED_READ_ONLY",
 ];
 
 /// Whether `message` starts with one of [`REASON_TOKENS`] and a colon.

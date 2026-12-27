@@ -42,6 +42,17 @@ memory:
     enabled: true
     caSecret: memory-tls
 
+# Wiki W6 (ADR-1851 step 1): every `wiki.*` key is optional with no default,
+# and nothing renders without `wiki.host`. Stated here so the chart's own
+# checks render the hop: host, port and the switch together, with the CA
+# Secret TLS needs.
+wiki:
+  host: wiki
+  port: 50052
+  tls:
+    enabled: true
+    caSecret: wiki-tls
+
 # Block B6's K-8 expand (ADR-1851): the `block` keys the contract requires with
 # no chart default are declared and optional in this chart version, stated here
 # at the values the contract will require.

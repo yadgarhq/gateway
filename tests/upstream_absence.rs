@@ -102,7 +102,7 @@ fn gauges(snapshotter: &Snapshotter) -> (usize, Vec<(String, f64)>) {
 /// absence.
 ///
 /// **IT ALSO PROVES THE WRITE IS AT BOOT rather than on a tick.** Nothing here
-/// sleeps: the snapshot is taken the moment the five dials return, and
+/// sleeps: the snapshot is taken the moment the dials return, and
 /// `RERESOLVE` is five seconds away. An implementation that published only from
 /// the refresh loop would find every series missing.
 #[tokio::test]

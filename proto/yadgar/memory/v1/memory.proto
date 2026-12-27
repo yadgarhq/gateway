@@ -12,15 +12,20 @@
 //     INVALID_ARGUMENT. A key already used for another RPC is
 //     INVALID_ARGUMENT. A key longer than 255 characters is INVALID_ARGUMENT.
 //     An empty key records no claim. Each write names its payload below.
-//   - Reads (GetMemory, BatchGetMemories, ListMemories) refuse a Scope whose
+//     ONE EXCEPTION, AdjustHeat (ADR-1722 BGQ11): its replay is bounded. A
+//     replay is promised only within the replay window; memory-db prunes
+//     older AdjustHeat claims. The window is the memory module's, and its
+//     length is not stated here. A repeated AdjustHeat key after its claim
+//     is pruned moves heat again.
+//   - Reads (GetMemory, BatchGetMemories, ListMemories, SearchMemories) refuse a Scope whose
 //     owner_reads_own_record states no value with INVALID_ARGUMENT, as
 //     yadgar.common.v1.Scope states.
 //   - Read reach: the D12 ladder, ADR-0522's owner arm, and the PROJECT arm
-//     (ADR-1672): a PROJECT-visible memory is readable inside the Scope's
-//     project set. The PROJECT arm applies only when memory-db's chart states
-//     that the gateway enforces project membership and org grants
-//     (projectValidation enforcing); otherwise a PROJECT memory reads as
-//     owner-only (MO17). Write reach is the owner.
+//     (ADR-1672): a PROJECT-visible memory is readable inside
+//     Scope.project_id (equality, not the read set). The PROJECT arm applies
+//     only when memory-db's chart states that the gateway enforces project
+//     membership and org grants (projectValidation enforcing); otherwise a
+//     PROJECT memory reads as owner-only (MO17). Write reach is the owner.
 //   - A memory that is soft-deleted, or whose valid_until has passed, is
 //     hidden from every read and refuses every write, exactly as a missing
 //     one (ADR-1637).
@@ -31,6 +36,7 @@ package yadgar.memory.v1;
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
 import "yadgar/common/v1/common.proto";
+import "yadgar/tag/v1/tag.proto";
 
 message Memory {
   yadgar.common.v1.Meta meta = 1;
@@ -47,16 +53,20 @@ message Memory {
   // Which agent produced this. Distinct from created_by, which is the human.
   optional string provenance_agent = 19;
 
-  // Heat / plasticity / stability. Mutated by the thermodynamics module through
-  // compare-and-set like any other writer (D8).
+  // Heat / plasticity / stability. heat moves by AdjustHeat (MQ3 (b),
+  // ADR-1637): heat = heat * decay + delta, one atomic statement, and it does
+  // not change version, updated_at or updated_by. This is a stated exception
+  // to D8's compare-and-set. UpdateMemory with the mask path heat still works,
+  // and, like every UpdateMemory, it adds 1 to version. stability is written
+  // only through UpdateMemory (D8).
   double heat = 20;
   double stability = 21;
 
   bool is_anchor = 22;
   // A memory past this time is hidden from GetMemory, BatchGetMemories and
-  // ListMemories, and refuses UpdateMemory and DeleteMemory, exactly as a
-  // deleted one (ADR-1637). Compared with the current time at read time.
-  // Unset: the memory never expires.
+  // ListMemories, and refuses UpdateMemory, DeleteMemory and AdjustHeat,
+  // exactly as a deleted one (ADR-1637). Compared with the current time at
+  // read time. Unset: the memory never expires.
   optional google.protobuf.Timestamp valid_until = 23;
   // Why the memory is an anchor (ADR-1637, MQ5 (a)). Never a tag, never in
   // the content. Meaningful only with is_anchor; not refused without it.
@@ -101,7 +111,12 @@ message CreateMemoryRequest {
   // project (yadgar.project.v1.ProjectKind PRIVATE or LOCAL, ADR-1781) or
   // with no project (ADR-1672). A project whose kind memory-db cannot
   // establish stores PRIVATE (fail closed). PROJECT set in an owned project
-  // reads as owner-only.
+  // is readable inside that project like any PROJECT memory, when the PROJECT
+  // arm applies (projectValidation enforcing, MO17; otherwise it reads as
+  // owner-only). memory-db's PROJECT arm is equality with Scope.project_id,
+  // and it never reads the project's kind for read reach. It is owner-only in
+  // effect on the gateway path, because the gateway admits only the owner
+  // into an owned project (its project membership check, ADR-1781).
   Memory memory = 3;
 }
 // The envelope only. The caller sent the content and does not need it echoed;
@@ -187,6 +202,36 @@ message ListMemoriesResponse {
   string next_page_token = 2;
 }
 
+message SearchMemoriesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // Empty, or over 4,096 bytes, is INVALID_ARGUMENT.
+  string query_text = 2;
+  // 0 -> 20; above 200 -> 200; a negative value is INVALID_ARGUMENT.
+  int32 limit = 3;
+  // At most 500 ids, else INVALID_ARGUMENT.
+  repeated string exclude_ids = 4;
+  // Alias-expanded tag id sets (ADR-1796, ADR-1799): a record qualifies when
+  // its stored tags hold at least one id of every set. memory makes no tag
+  // call: recall resolves names once (ADR-1799). At most 32 sets, else
+  // INVALID_ARGUMENT. A set with no ids matches nothing.
+  repeated yadgar.tag.v1.TagIdSet require_tags = 5;
+}
+
+message MemoryHit {
+  string id = 1;
+  // The longest UTF-8 prefix of content of at most 1,024 bytes.
+  string snippet = 2;
+  // BM25 from pg_textsearch (ADR-1638). Always > 0, higher is better.
+  double score = 3;
+  // The record's stored tag ids (ADR-1796), never names (ADR-1665).
+  repeated string tags = 4;
+}
+
+message SearchMemoriesResponse {
+  // Best score first, ties by id ascending.
+  repeated MemoryHit hits = 1;
+}
+
 // One verb. Owner-only, soft (D26). No unshare, no remove-from-view. No verb
 // erases: the memory-db sweep erases a soft-deleted row after the install's
 // retention.tombstoneDays, and that erase is final (ADR-1719).
@@ -202,6 +247,78 @@ message DeleteMemoryRequest {
 }
 message DeleteMemoryResponse {}
 
+// heat := heat * decay + delta, in one atomic statement (MQ3 (b), ADR-1637).
+// version, updated_at and updated_by do not change. Reach: the owner, inside
+// Scope.project_id, on a live memory (not soft-deleted, not expired).
+//
+// REFUSALS (ADR-1621):
+//   - A missing, soft-deleted, expired or out-of-reach id is NOT_FOUND, with
+//     the same text in every case. (UpdateMemory answers FAILED_PRECONDITION
+//     for the same cases; AdjustHeat carries no expect_version.)
+//   - decay below 0 or above 1, or NaN, is INVALID_ARGUMENT.
+//   - A non-finite delta (NaN or an infinity) is INVALID_ARGUMENT.
+//   - A result that is not finite is INVALID_ARGUMENT, and nothing is stored.
+//   - heat is not clamped at 0: a negative result is stored.
+//   - A seeded memory refuses AdjustHeat (ADR-1708): once memory-db stores an
+//     origin, AdjustHeat on a seeded memory is FAILED_PRECONDITION with no
+//     reason token.
+// Precedence: reach first. A seeded memory that is missing, soft-deleted,
+// expired or out of reach answers NOT_FOUND, never FAILED_PRECONDITION.
+// The payload the key covers: id, decay and delta.
+message AdjustHeatRequest {
+  // A replay is promised only within the replay window; memory-db prunes
+  // older AdjustHeat claims. The window follows the memory module's replay
+  // window; its length is not stated here (ADR-1722 BGQ11). An empty key
+  // records no claim, as on every RPC.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  // In [0, 1]. 1 keeps the current heat; 0 discards it.
+  double decay = 4;
+  // Added after the decay. May be negative. Must be finite.
+  double delta = 5;
+}
+message AdjustHeatResponse {
+  // The stored heat after the statement.
+  double heat = 1;
+}
+
+// ListHeatTargets lists the memories the heat module decays (MO15 (a), MO19,
+// ADR-1842). It is a read: it writes nothing, heat included. It is not one of
+// the Reads in the file header, because it does not use Scope as reach.
+//
+//   - Scope is telemetry only. memory-db reads no field of it for reach. It
+//     does not refuse a Scope that states no owner_reads_own_record, and a
+//     Scope that names no user still returns the rows of every owner (MO16).
+//   - Live rows only: a soft-deleted memory and a memory whose valid_until has
+//     passed are not returned (ADR-1637). PRIVATE rows are returned: the
+//     verb returns ids and owners, never content.
+//   - A seeded memory is not returned once memory-db stores an origin
+//     (ADR-1708). Until then, every live row is returned. The filter is
+//     added by the seeds work, in the same change as the AdjustHeat refusal.
+//   - Order: keyset on id (UUIDv7, so creation order).
+//   - page_size: 0 gives 500. Above 1,000 gives 1,000. A negative value is
+//     INVALID_ARGUMENT. An unreadable page_token is INVALID_ARGUMENT.
+//   - Only memory calls it. memory-db admits it from the client certificate
+//     name of memory only (MO16 (a)). Any other name, or no name, is
+//     PERMISSION_DENIED and no row is read.
+message ListHeatTargetsRequest {
+  yadgar.common.v1.Scope scope = 1; // telemetry only; no reach (MO16)
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message HeatTarget {
+  string id = 1;
+  // user_id is the owner of the row. project_id is the project of the row,
+  // empty when the row has none. No other field is set. AdjustHeat with this
+  // Scope passes the reach of AdjustHeat (owner + project + LIVE, ADR-1834).
+  yadgar.common.v1.Scope scope = 2;
+}
+message ListHeatTargetsResponse {
+  repeated HeatTarget targets = 1;
+  string next_page_token = 2; // empty on the last page
+}
+
 // Coarse, domain-shaped, one call per business operation and per transaction
 // (D5). No generic query, no exposed begin/commit.
 service MemoryDbService {
@@ -213,4 +330,17 @@ service MemoryDbService {
   rpc DeleteMemory(DeleteMemoryRequest) returns (DeleteMemoryResponse);
   // Summaries only (D48); bodies come from BatchGetMemories.
   rpc ListMemories(ListMemoriesRequest) returns (ListMemoriesResponse);
+  // BM25 text search (ADR-1638). Deleted memories never match, and neither do
+  // expired ones (ADR-1637). Out-of-reach memories never match: read reach is
+  // the one in the file header (D12, ADR-0522, ADR-1672). A read: it writes
+  // nothing, heat included.
+  rpc SearchMemories(SearchMemoriesRequest) returns (SearchMemoriesResponse);
+  // Moves heat without a version bump (ADR-1637); every rule is on
+  // AdjustHeatRequest, the seeded-memory refusal (ADR-1708) included. Only
+  // memory calls it, for the heat module (ADR-1720).
+  rpc AdjustHeat(AdjustHeatRequest) returns (AdjustHeatResponse);
+  // The ids and owners of the live, non-seeded memories, paged, for the heat
+  // module's decay pass (ADR-1842). Every rule is on ListHeatTargetsRequest.
+  // Only memory calls it. A read: it writes nothing, heat included.
+  rpc ListHeatTargets(ListHeatTargetsRequest) returns (ListHeatTargetsResponse);
 }

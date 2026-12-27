@@ -9,6 +9,56 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The wiki upstream and the six wiki tools, optional (wiki W6, yaadgaar #786)
+
+**Not breaking.** A values file that does not state `wiki.host` renders
+exactly as before plus one inert default block (`wiki.requestTimeoutSeconds`,
+`wiki.tls.caSecretKey`, `wiki.tls.domain`). No `WIKI_*` variable and no
+`wiki-ca` mount are rendered. The binary then reads no `WIKI_*` variable,
+dials no wiki, and does not offer the six wiki tools: `tools/list` names
+none of them, and a call of one is the unknown-tool error.
+
+This is step 1 of ADR-1851: every new `wiki.*` key is optional, and
+`wiki.host` and `wiki.port` have no chart default, so the parent chart's
+dial gate (`pre_pin_parent`) stays green at this pin.
+
+To turn the wiki tools on, state all of these together:
+
+```yaml
+gateway:
+  wiki:
+    host: wiki # the wiki Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: wiki-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `wiki.host` without `wiki.tls.enabled` or without
+  `wiki.port`, and `enabled: true` without `wiki.tls.caSecret`. Each refusal
+  names the key.
+- The binary refuses a boot where only one of `WIKI_HOST` and `WIKI_PORT` is
+  set. With both set, `WIKI_REQUEST_TIMEOUT_SECONDS` and `WIKI_TLS_ENABLED`
+  are required, as for `memory`.
+- **Keep `enabled: false` until `platform` mints `wiki-tls`** and the wiki
+  chart serves TLS. A rendered `wiki-ca` mount with no Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `wiki` costs the six wiki tools a
+  tool error and nothing else.
+
+The next steps, in order (ADR-1851, K-8):
+
+1. `wiki` and `wiki-db` join `yadgarhq/chart`, so the parent renders a `wiki`
+   Service on 50052. The parent dial gate refuses a `WIKI_HOST` it cannot
+   match to a Service.
+2. The parent fixture states `gateway.wiki` and claims `WIKI_HOST` and
+   `WIKI_PORT` in `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+3. A later gateway release makes the keys required (`wiki.tls.enabled` in the
+   schema, `wiki.host` and `wiki.port` in the template), as `memory`'s are.
+
+`create_wiki_page` is synchronous in this release. The queue plan's QU12
+(yaadgaar #1029) moves it to `SubmitWikiPage`, and its answer changes then.
+
 ## `block.host`, `block.tls.enabled` and `block.tls.caSecret` are declared, optional (block B6, K-8 expand)
 
 **Not breaking.** This chart version declares `block.host`,

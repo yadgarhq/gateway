@@ -179,3 +179,38 @@ fn memory_serves_the_module_port_and_ships_no_host() {
     assert_eq!(port, MODULE_GRPC);
     assert_eq!(host, &None, "memory.host has no chart default");
 }
+
+/// Wiki W6, ADR-1851 step 1: `wiki` ships NO default host and NO default port,
+/// so it is not discovered as an upstream above, and a values file with no
+/// `wiki.host` renders nothing for it. The operator states `wiki.port`, the
+/// module port, with the host (MIGRATION_NOTES.md).
+#[test]
+fn wiki_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("wiki"),
+        "wiki has a default port; ADR-1851 step 1 forbids it"
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let children: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "wiki:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter(|l| {
+            l.starts_with("  ") && !l.starts_with("   ") && !l.trim_start().starts_with('#')
+        })
+        .collect();
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  requestTimeoutSeconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "wiki states {key}: {children:?}"
+        );
+    }
+}

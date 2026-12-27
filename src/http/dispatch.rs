@@ -110,7 +110,9 @@ pub(super) async fn handle(
 
     match request.method.as_str() {
         DISCOVER => measured(DISCOVER, || discover(&id)),
-        TOOLS_LIST => measured(TOOLS_LIST, || tools_list(&id, state.tools_poll_interval)),
+        TOOLS_LIST => measured(TOOLS_LIST, || {
+            tools_list(&id, state.tools_poll_interval, state.wiki.is_some())
+        }),
         // observe-coverage: exempt — every path out of `tools_call` records, or is
         // unrecorded by the same rule as the unknown-method arm above. An unresolved
         // tool name (dispatch.rs:251, from `resolved_tool`) records NOTHING,
@@ -152,14 +154,17 @@ pub(super) async fn handle(
 /// rather than compiled in. `yadgar-client` falls back to 10 minutes when this
 /// key is absent, so this addition is safe if it lands before or after that
 /// client's own change.
-pub(super) fn tools_list(id: &Value, poll_interval: std::time::Duration) -> Value {
+///
+/// `wiki` is whether this deployment configured a wiki: without one the six
+/// wiki tools are not listed (ADR-1851, [`tools::offered`]).
+pub(super) fn tools_list(id: &Value, poll_interval: std::time::Duration, wiki: bool) -> Value {
     mcp::result(
         id,
         as_object(json!({
-            "tools": tools::definitions(),
-            // Cacheable by anyone: the tool list is identical for every caller. It
-            // becomes `cacheScope: "private"` the day a tool is gated on who is
-            // asking.
+            "tools": tools::offered_definitions(wiki),
+            // Cacheable by anyone: the tool list is identical for every caller
+            // of one deployment. It becomes `cacheScope: "private"` the day a
+            // tool is gated on who is asking.
             "ttlMs": 300_000,
             "cacheScope": "public",
             "_meta": {
@@ -247,7 +252,7 @@ pub(super) async fn tools_call(
         .and_then(Value::as_str)
         .unwrap_or_default();
 
-    let (label, module) = match resolved_tool(name, id) {
+    let (label, module) = match resolved_tool(name, id, state.wiki.is_some()) {
         Ok(pair) => pair,
         Err(refusal) => return *refusal,
     };
@@ -327,7 +332,8 @@ pub(super) async fn tools_call(
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     // The NAME the claim resolved to, never the id, and the read set.
     let (resolution, reach) = named(attested.resolution);
-    let outcome = tools::call(&state.task, &state.memory, scope, name, &args, &reach).await;
+    let wiki = state.wiki.as_ref();
+    let outcome = tools::call(&state.task, &state.memory, wiki, scope, name, &args, &reach).await;
     let (status, rows, payload) = shape(id, outcome);
     let claimed = header(headers, "x-yadgar-project").unwrap_or_default();
     let payload = with_resolution(payload, claimed, resolution);

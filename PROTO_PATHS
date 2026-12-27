@@ -67,3 +67,16 @@ yadgar/tagapi/v1
 # `memory.proto` imports no `yadgar/recall/v1`; when a later pin adds that
 # import (memory M17), the closure brings it.
 yadgar/memoryapi/v1
+
+# The wiki module's logic tier (wiki W6). This gateway is a CLIENT of
+# `WikiService`, called from the six wiki tools: `create_wiki_page`,
+# `read_wiki_page`, `find_wiki_pages`, `find_wiki_page_versions`,
+# `edit_wiki_page` and `remove_wiki_page` (ADR-1671). Listed for the reason the
+# paths above are. The closure brings `yadgar/wiki/v1`, whose `WikiPage`,
+# `WikiPageSummary` and `WikiPageVersionSummary` the responses reuse, and
+# `yadgar/tag/v1`, which is already here.
+#
+# NOTHING HERE REACHES `WikiDbService`, which `yadgar/wiki/v1` declares. That
+# is `wiki`'s own upstream, as `MemoryDbService` is `memory`'s; build.rs
+# compiles the file for the messages only.
+yadgar/wikiapi/v1

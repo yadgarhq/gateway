@@ -208,6 +208,32 @@ impl MemoryService for Stub {
         self.seen.removes.lock().unwrap().push(request.into_inner());
         self.answer("RemoveMemory", RemoveMemoryResponse {})
     }
+    // proto v11.0.0's three new RPCs. No memory tool calls them at this pin;
+    // QU8 moves `create_memory` to `SubmitMemory`.
+    async fn submit_memory(
+        &self,
+        _: tonic::Request<SubmitMemoryRequest>,
+    ) -> Result<tonic::Response<SubmitMemoryResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "not called by any memory tool",
+        ))
+    }
+    async fn adjust_heat(
+        &self,
+        _: tonic::Request<AdjustHeatRequest>,
+    ) -> Result<tonic::Response<AdjustHeatResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "not called by any memory tool",
+        ))
+    }
+    async fn list_heat_targets(
+        &self,
+        _: tonic::Request<ListHeatTargetsRequest>,
+    ) -> Result<tonic::Response<ListHeatTargetsResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "not called by any memory tool",
+        ))
+    }
 }
 
 /// Serve a stub on an ephemeral port, bound before it is served.
@@ -259,7 +285,7 @@ fn the_scope_fixture_sets_what_a_default_scope_would_hide() {
 }
 
 async fn run(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
-    call(&closed_task(), memory, scope(), name, &args, &[]).await
+    call(&closed_task(), memory, None, scope(), name, &args, &[]).await
 }
 
 /// A `task` upstream that never dials: no memory tool may reach it.
@@ -289,7 +315,7 @@ fn refused(outcome: Result<Output, ToolError>) -> ToolError {
 #[test]
 fn served_holds_the_six_names_then_the_five_memory_names_in_order() {
     assert_eq!(SERVED, EXPECTED, "SERVED, in catalogue order");
-    assert_eq!(&SERVED[6..], &MEMORY_TOOLS);
+    assert_eq!(&SERVED[6..11], &MEMORY_TOOLS);
     let listed: Vec<String> = definitions()
         .as_array()
         .unwrap()

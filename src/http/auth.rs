@@ -132,6 +132,10 @@ pub(super) async fn login(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+        // proto v11.0.0's attributed address (ADR-0972). Not sent yet: the
+        // gateway sent none before this field existed, and wiki W6 changes
+        // nothing on the login path.
+        source_addr: None,
     };
     // A DEADLINE, because this is the first surface reachable with no credential.
     // An `iam` that accepts the connection and then stalls would otherwise hold
@@ -340,6 +344,8 @@ pub(super) async fn enrol(
         idempotency: Some(Idempotency {
             key: crate::idempotency_key(),
         }),
+        // As on `login`: not sent yet.
+        source_addr: None,
     };
     // A DEADLINE, for the reason on `login`'s: this is reachable with no
     // credential, so a stalled `iam` would otherwise let an unauthenticated caller

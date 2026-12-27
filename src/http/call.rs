@@ -68,9 +68,14 @@ pub(super) fn observed(
 /// Its own function because the bound is the point: an unknown name must not
 /// reach the metric layer or the bucket key, and that argument reads better
 /// beside the lookup than in the middle of a handler.
+///
+/// `wiki` is whether this deployment configured a wiki: without one a wiki
+/// tool is as unknown as an invented name (ADR-1851, `tools::offered`), and is
+/// refused here, before attestation, the limiter or any dial.
 pub(super) fn resolved_tool(
     name: &str,
     id: &Value,
+    wiki: bool,
 ) -> Result<(&'static str, &'static str), Box<Response>> {
     // Resolved to BOUNDED values before anything is measured. An unknown tool
     // never reaches the metric layer, so a caller cannot mint Prometheus series
@@ -88,7 +93,10 @@ pub(super) fn resolved_tool(
     // leaves `trustUnauthenticatedHeaders` at its `values.yaml` default of
     // `false`, so the var is unset and `Attestation::from_lookup` resolves
     // that to `Iam` instead.
-    let (Some(label), Some(module)) = (tools::label_for(name), tools::module_for(name)) else {
+    let offered = tools::offered(name, wiki);
+    let (Some(label), Some(module), true) =
+        (tools::label_for(name), tools::module_for(name), offered)
+    else {
         return Err(Box::new(reply(
             200,
             mcp::error(

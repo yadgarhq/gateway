@@ -129,6 +129,28 @@
       "required": ["requestTimeoutSeconds"],
       "additionalProperties": false
     },
+    "wiki": {
+      "properties": {
+        "host": {},
+        "port": {},
+        "requestTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 14,
+          "maximum": 18
+        },
+        "tls": {
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "caSecret": {},
+            "caSecretKey": {},
+            "domain": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": ["requestTimeoutSeconds"],
+      "additionalProperties": false
+    },
     "block": {
       "properties": {
         "host": {},

@@ -139,3 +139,44 @@ fn memory_tls_enabled_is_a_required_boolean() {
         .as_array()
         .is_some_and(|r| r.iter().any(|k| k == "enabled")));
 }
+
+/// Wiki W6: `wiki.requestTimeoutSeconds` is a `required` integer, 14..=18,
+/// exactly `task`'s bounds, and the chart ships 16, `task`'s value. It has a
+/// default, so `required` holds at every pin (ADR-1851 applies to keys with no
+/// default).
+#[test]
+fn wiki_takes_the_task_range_and_ships_16() {
+    let schema = schema();
+    let (wiki, task) = (knob(&schema, "wiki"), knob(&schema, "task"));
+    assert_eq!(wiki["type"], "integer");
+    assert_eq!(wiki["minimum"], task["minimum"]);
+    assert_eq!(wiki["maximum"], task["maximum"]);
+    let required = schema["properties"]["wiki"]["required"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(required.iter().any(|k| k == "requestTimeoutSeconds"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let set: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "wiki:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("  requestTimeoutSeconds:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(set, ["16"], "wiki.requestTimeoutSeconds must be 16");
+}
+
+/// Wiki W6, ADR-1851 step 1: `wiki.tls.enabled` is a boolean and is NOT
+/// required yet. The template requires it only once `wiki.host` is set.
+#[test]
+fn wiki_tls_enabled_is_an_optional_boolean() {
+    let schema = schema();
+    let tls = &schema["properties"]["wiki"]["properties"]["tls"];
+    assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
+    assert!(!tls["required"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+}
