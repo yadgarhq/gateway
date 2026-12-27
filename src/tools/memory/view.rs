@@ -39,6 +39,13 @@ pub(super) fn created(meta: Meta, tags: &[ResolvedTag]) -> Value {
     })
 }
 
+/// A queued create's answer (queue QU8, ADR-1701): the job id `memory`
+/// returned and the key the write was queued under, the correlator a later
+/// notice carries.
+pub(super) fn queued(job_id: &str, key: &str) -> Value {
+    json!({ "queued": true, "job_id": job_id, "idempotency_key": key })
+}
+
 /// One memory, every field the tools expose.
 fn memory(m: Memory, names: &Names) -> Value {
     let meta = m.meta.unwrap_or_default();

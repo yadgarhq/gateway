@@ -80,3 +80,14 @@ yadgar/memoryapi/v1
 # is `wiki`'s own upstream, as `MemoryDbService` is `memory`'s; build.rs
 # compiles the file for the messages only.
 yadgar/wikiapi/v1
+
+# The queue module's logic tier (queue QU8). This gateway is a CLIENT of
+# `QueueService`, and only of `DeliverNotices`, called beside every attested
+# `tools/call` to attach pending notices to the answer (ADR-1701 QQ4). Listed
+# for the reason the paths above are. The closure brings `yadgar/queue/v1`,
+# whose `Notice`, `NoticeStage` and `WriteTarget` the response reuses.
+#
+# NOTHING HERE REACHES `QueueDbService` or `WriteSinkService`, which these two
+# files declare. They are `queue`'s and `write`'s own hops; build.rs compiles
+# `queue.proto` for the messages only.
+yadgar/queueapi/v1

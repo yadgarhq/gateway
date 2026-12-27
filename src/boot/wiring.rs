@@ -20,6 +20,7 @@ use yadgar_gateway::upstream::{
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
+mod queue;
 mod upstreams;
 mod wiki;
 
@@ -45,6 +46,9 @@ pub struct Wiring {
     /// The wiki module's logic tier (wiki W6), called only from the six wiki
     /// tools. `None` when the deployment set no `WIKI_HOST` (ADR-1851).
     pub wiki: Option<WikiUpstream>,
+    /// The notice hop (queue QU8). `None` when the deployment set no
+    /// `QUEUE_HOST` (ADR-1851).
+    pub queue: Option<yadgar_gateway::http::Notices>,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -146,6 +150,7 @@ pub async fn wiring(
         tls.tag.as_ref(),
         tls.memory.as_ref(),
         tls.wiki.as_ref().and_then(|w| w.tls.as_ref()),
+        tls.queue.as_ref().and_then(|q| q.tls.as_ref()),
         broker.as_ref(),
         valkey_tls,
         valkey_password.as_ref().map(|(_, file)| file.as_path()),
@@ -176,6 +181,7 @@ pub async fn wiring(
         tag: dialled.tag,
         memory: dialled.memory,
         wiki: dialled.wiki,
+        queue: dialled.queue,
         projects,
     })
 }

@@ -162,6 +162,11 @@ nil here and is refused too.
 {{- if and (kindIs "map" $wiki) $wiki.host (hasKey $wiki "port") (not (kindIs "invalid" $wiki.port)) }}
 {{- $checks = append $checks (dict "key" "wiki.port" "value" $wiki.port "min" 1 "max" 65535) }}
 {{- end }}
+{{- /* `queue.port` (queue QU8): checked as `wiki.port` is, only when `queue.host` is set (ADR-1851). */}}
+{{- $queue := .Values.queue | default dict }}
+{{- if and (kindIs "map" $queue) $queue.host (hasKey $queue "port") (not (kindIs "invalid" $queue.port)) }}
+{{- $checks = append $checks (dict "key" "queue.port" "value" $queue.port "min" 1 "max" 65535) }}
+{{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}

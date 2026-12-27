@@ -9,6 +9,68 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The queue upstream, the notice attach and the queued create_memory, optional (queue QU8, yaadgaar #865)
+
+**Not breaking.** A values file that does not state `queue.host` renders
+exactly as before plus one inert default block
+(`queue.noticeTimeoutMilliseconds: 250`, `queue.noticeBreakerFailures: 5`,
+`queue.noticeBreakerSeconds: 30`, `queue.tls.caSecretKey`,
+`queue.tls.domain`). No `QUEUE_*` variable and no `queue-ca` mount are
+rendered. The binary then reads no `QUEUE_*` variable, dials no queue,
+fetches no notice, and keeps `create_memory` on the synchronous
+`CreateMemory` path with the same answer as before. Every answer is
+unchanged.
+
+This is step 1 of ADR-1851: every new `queue.*` key is optional, and
+`queue.host` and `queue.port` have no chart default, so `pre_pin_parent`
+stays green at this pin.
+
+**What changes once `queue.host` is set (client-visible, D11):**
+
+- `create_memory` calls memory's `SubmitMemory` and answers
+  `{"queued":true,"job_id":"…","idempotency_key":"…"}` in place of `id`,
+  `version`, `project_id` and the tag statuses. A write the module refuses
+  later arrives as a notice on a later answer. `tools/list` describes the
+  queued answer.
+- Every attested `tools/call` may carry notices: appended text items and
+  `result._meta["io.yadgarhq/notices"]`.
+
+**Order matters.** Set `gateway.queue.host` only after memory's own queue hop
+is wired (`memory.queue.*` and `memory.sealKey.secretName`, memory #1266
+step 2). Before that, memory answers every `SubmitMemory` with
+`UNAVAILABLE`, so every `create_memory` would fail.
+
+To turn the hop on, state all of these together:
+
+```yaml
+gateway:
+  queue:
+    host: queue # the queue Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: queue-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `queue.host` without `queue.tls.enabled` or without
+  `queue.port`, and `enabled: true` without `queue.tls.caSecret`. Each
+  refusal names the key.
+- The binary refuses a boot where only one of `QUEUE_HOST` and `QUEUE_PORT`
+  is set. With both set, the three knob variables and `QUEUE_TLS_ENABLED` are
+  required, and a knob outside its schema bounds refuses the boot naming it.
+- `queue` admits the gateway's client certificate on `DeliverNotices` only.
+  A refused fetch is a wiring fault: it is logged with its code and the
+  answer goes out without notices (fail open).
+
+The next steps, in order (ADR-1851, K-8; follow-up task yaadgaar #1281):
+
+1. The parent wires `queue` and memory's queue hop first, then states
+   `gateway.queue` and claims `QUEUE_HOST` and `QUEUE_PORT` in
+   `scripts/tests/test_dial_agreement.py`.
+2. A later gateway release makes the keys required (`queue.tls.enabled` in
+   the schema, `queue.host` and `queue.port` in the template, boot refuses an
+   unset `QUEUE_HOST`) and ships `queue.port: 50052`, as the plan states.
+
 ## The wiki upstream and the six wiki tools, optional (wiki W6, yaadgaar #786)
 
 **Not breaking.** A values file that does not state `wiki.host` renders

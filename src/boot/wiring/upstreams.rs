@@ -1,5 +1,5 @@
-//! The six gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` and the
-//! optional `wiki` (`super::wiki`).
+//! The seven gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` and the
+//! optional `wiki` (`super::wiki`) and `queue` (`super::queue`).
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -16,7 +16,7 @@ use yadgar_gateway::upstream::{
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the six hops uses, as this deployment configured it.
+/// What transport each of the seven hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
 /// five can be cut over one at a time.** Nothing configured means the cleartext
@@ -37,6 +37,8 @@ pub struct Transports {
     pub memory: Option<upstream::UpstreamTls>,
     /// `None` when no wiki is configured (ADR-1851); see `super::wiki`.
     pub wiki: Option<super::wiki::Wiki>,
+    /// `None` when no queue is configured (ADR-1851); see `super::queue`.
+    pub queue: Option<super::queue::Queue>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -48,6 +50,7 @@ pub fn transports() -> Result<Transports, Boxed> {
         tag: read(upstream::TAG)?,
         memory: read(upstream::MEMORY)?,
         wiki: super::wiki::transport()?,
+        queue: super::queue::transport()?,
     })
 }
 
@@ -60,6 +63,7 @@ pub struct Dialled {
     pub tag: TagUpstream,
     pub memory: MemoryUpstream,
     pub wiki: Option<WikiUpstream>,
+    pub queue: Option<yadgar_gateway::http::Notices>,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -112,6 +116,9 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
 ///   task tools and every other route keep answering.
 /// - `wiki`: the wiki module's logic tier (wiki W6), reached only from the six
 ///   wiki tools, and dialled only when configured (ADR-1851).
+/// - `queue`: the queue module's logic tier (queue QU8), reached only by the
+///   notice fetch beside each attested call, and dialled only when configured
+///   (ADR-1851).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -172,6 +179,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let memory = upstream::Upstream::new(memory, timeout);
 
     let wiki = super::wiki::dial(tls.wiki.as_ref(), address).await?;
+    let queue = super::queue::dial(tls.queue.as_ref()).await?;
 
     Ok(Dialled {
         task,
@@ -180,6 +188,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
         tag,
         memory,
         wiki,
+        queue,
     })
 }
 

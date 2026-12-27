@@ -297,7 +297,7 @@ fn closed_task() -> TaskUpstream {
 async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
     call(
         &closed_task(),
-        &closed_memory(),
+        sync(&closed_memory()),
         Some(wiki),
         scope(),
         name,
@@ -387,7 +387,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
         let err = refused(
             call(
                 &closed_task(),
-                &closed_memory(),
+                sync(&closed_memory()),
                 None,
                 scope(),
                 name,

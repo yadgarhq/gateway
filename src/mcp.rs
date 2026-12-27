@@ -61,6 +61,13 @@ pub mod meta_keys {
     /// RESULT's `_meta`, only under enforcement and only when the stamped path
     /// differs from the claim as typed — see `http::call::with_resolution`.
     pub const PROJECT_RESOLUTION: &str = "io.yadgarhq/projectResolution";
+
+    /// The notices attached to a `tools/call` answer (queue QU8, ADR-1701
+    /// QQ4): an array of objects with `id`, `reason`, `summary`, `detail`,
+    /// `idempotency_key`, `stage`, `collapsed_count` and `target_urn` when
+    /// set. Carried in the RESULT's `_meta`, only when a notice was delivered —
+    /// see `http::call::notices::with_notices`.
+    pub const NOTICES: &str = "io.yadgarhq/notices";
 }
 
 /// JSON-RPC and MCP error codes.

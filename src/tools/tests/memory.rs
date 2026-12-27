@@ -33,6 +33,7 @@ const ALIAS_ID: &str = "yadgar:tag:0192f3c1-8a4e-7c2d-9b11-00000000000a";
 struct Seen {
     rpcs: Mutex<Vec<&'static str>>,
     creates: Mutex<Vec<CreateMemoryRequest>>,
+    submits: Mutex<Vec<SubmitMemoryRequest>>,
     reads: Mutex<Vec<ReadMemoryRequest>>,
     batches: Mutex<Vec<BatchReadMemoriesRequest>>,
     finds: Mutex<Vec<FindMemoriesRequest>>,
@@ -208,15 +209,22 @@ impl MemoryService for Stub {
         self.seen.removes.lock().unwrap().push(request.into_inner());
         self.answer("RemoveMemory", RemoveMemoryResponse {})
     }
-    // proto v11.0.0's three new RPCs. No memory tool calls them at this pin;
-    // QU8 moves `create_memory` to `SubmitMemory`.
+    // Queue QU8: `create_memory` where the deployment has a queue. Echoes the
+    // key, as memory does, and answers job `J`.
     async fn submit_memory(
         &self,
-        _: tonic::Request<SubmitMemoryRequest>,
+        request: tonic::Request<SubmitMemoryRequest>,
     ) -> Result<tonic::Response<SubmitMemoryResponse>, tonic::Status> {
-        Err(tonic::Status::unimplemented(
-            "not called by any memory tool",
-        ))
+        let request = request.into_inner();
+        let key = request.idempotency.clone().unwrap_or_default().key;
+        self.seen.submits.lock().unwrap().push(request);
+        self.answer(
+            "SubmitMemory",
+            SubmitMemoryResponse {
+                idempotency_key: key,
+                job_id: "J".into(),
+            },
+        )
     }
     async fn adjust_heat(
         &self,
@@ -285,7 +293,25 @@ fn the_scope_fixture_sets_what_a_default_scope_would_hide() {
 }
 
 async fn run(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
-    call(&closed_task(), memory, None, scope(), name, &args, &[]).await
+    call(
+        &closed_task(),
+        sync(memory),
+        None,
+        scope(),
+        name,
+        &args,
+        &[],
+    )
+    .await
+}
+
+/// [`run`], for a deployment with a queue: `create_memory` is queued.
+async fn run_queued(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
+    let hop = MemoryHop {
+        upstream: memory,
+        queued: true,
+    };
+    call(&closed_task(), hop, None, scope(), name, &args, &[]).await
 }
 
 /// A `task` upstream that never dials: no memory tool may reach it.
@@ -816,4 +842,104 @@ async fn every_memory_rpc_states_its_deadline_and_answers_its_timeout() {
             "{rpc} stated {stated:?}, far below its {BOUND:?} deadline"
         );
     }
+}
+
+// ── queue QU8: create_memory queued ─────────────────────────────────────────
+
+/// With a queue, `create_memory` calls `SubmitMemory` with the attested scope
+/// and key `k1`, never `CreateMemory`, and answers the job (ADR-1701).
+#[tokio::test]
+async fn a_queued_create_memory_calls_submit_memory_and_answers_the_job() {
+    let (memory, seen) = stub(None).await;
+    let out = ok(run_queued(
+        &memory,
+        "create_memory",
+        json!({ "content": "c1", "idempotency_key": "k1" }),
+    )
+    .await);
+    assert_eq!(
+        out.content,
+        json!({ "queued": true, "job_id": "J", "idempotency_key": "k1" })
+    );
+    assert_eq!(out.rows, 1);
+    assert_eq!(
+        *seen.rpcs.lock().unwrap(),
+        ["SubmitMemory"],
+        "never CreateMemory"
+    );
+    let sent = seen.submits.lock().unwrap()[0].clone();
+    assert_eq!(sent.scope, Some(scope()), "the attested scope, unchanged");
+    assert_eq!(sent.idempotency.expect("a key").key, "k1");
+    assert_eq!(sent.content, "c1");
+}
+
+/// Without a key, the gateway sends a fresh one, and the answer carries the
+/// key `SubmitMemory` received.
+#[tokio::test]
+async fn a_queued_create_memory_without_a_key_sends_and_answers_a_fresh_one() {
+    let (memory, seen) = stub(None).await;
+    let out = ok(run_queued(&memory, "create_memory", json!({ "content": "c1" })).await);
+    let sent = seen.submits.lock().unwrap()[0].clone();
+    let key = sent.idempotency.expect("a key").key;
+    assert!(!key.is_empty());
+    assert_eq!(out.content["idempotency_key"], key);
+}
+
+/// Every field the caller can set reaches `SubmitMemory` at the number
+/// `CreateMemory` carries it: the two requests encode to the same bytes.
+#[tokio::test]
+async fn a_queued_create_memory_forwards_every_field() {
+    let args = json!({
+        "content": "c1",
+        "tags": ["decision", "decided"],
+        "source_path": "src/lib.rs",
+        "provenance_agent": "agent-1",
+        "is_anchor": true,
+        "anchor_reason": "why",
+        "valid_until": "2027-01-31T00:00:00Z",
+        "visibility": "team",
+        "team_id": "yadgar:team:sentinel-a",
+        "idempotency_key": "k1",
+    });
+    let (memory, seen) = stub(None).await;
+    ok(run(&memory, "create_memory", args.clone()).await);
+    ok(run_queued(&memory, "create_memory", args).await);
+    let created = seen.creates.lock().unwrap()[0].clone();
+    let submitted = seen.submits.lock().unwrap()[0].clone();
+    assert!(created.valid_until.is_some() && created.source_path.is_some());
+    assert_ne!(created.visibility, 0);
+    assert_eq!(
+        prost::Message::encode_to_vec(&submitted),
+        prost::Message::encode_to_vec(&created),
+        "every field, at the same number"
+    );
+}
+
+/// A tokened refusal from `SubmitMemory` is the tool error text byte for
+/// byte; a token-shaped PERMISSION_DENIED keeps tonic's rendering, a wiring
+/// fault and never PROJECT_NOT_MEMBER (ADR-1769).
+#[tokio::test]
+async fn a_queued_create_memory_passes_tokens_through_verbatim() {
+    let secret = "SECRET_DETECTED: field content matches secret rule generic at bytes 0..4";
+    let (memory, _) = stub(Some(tonic::Status::invalid_argument(secret))).await;
+    let err = refused(run_queued(&memory, "create_memory", json!({ "content": "c1" })).await);
+    assert_eq!(err.to_string(), secret);
+
+    let denied = "PROJECT_NOT_MEMBER: caller gateway-caller is not admitted";
+    let (memory, _) = stub(Some(tonic::Status::permission_denied(denied))).await;
+    let err = refused(run_queued(&memory, "create_memory", json!({ "content": "c1" })).await);
+    assert_ne!(err.to_string(), denied);
+    assert!(
+        err.to_string().starts_with("code: "),
+        "tonic's rendering: {err}"
+    );
+}
+
+/// The other four memory tools are the same with or without a queue.
+#[tokio::test]
+async fn only_create_memory_is_queued() {
+    let (memory, seen) = stub(None).await;
+    ok(run_queued(&memory, "read_memory", json!({ "id": MEMORY_ID })).await);
+    ok(run_queued(&memory, "find_memories", json!({})).await);
+    assert_eq!(*seen.rpcs.lock().unwrap(), ["ReadMemory", "FindMemories"]);
 }

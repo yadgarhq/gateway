@@ -151,6 +151,42 @@
       "required": ["requestTimeoutSeconds"],
       "additionalProperties": false
     },
+    "queue": {
+      "properties": {
+        "host": {},
+        "port": {},
+        "noticeTimeoutMilliseconds": {
+          "type": "integer",
+          "minimum": 50,
+          "maximum": 1000
+        },
+        "noticeBreakerFailures": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        },
+        "noticeBreakerSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "tls": {
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "caSecret": {},
+            "caSecretKey": {},
+            "domain": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "noticeTimeoutMilliseconds",
+        "noticeBreakerFailures",
+        "noticeBreakerSeconds"
+      ],
+      "additionalProperties": false
+    },
     "block": {
       "properties": {
         "host": {},

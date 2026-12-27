@@ -52,6 +52,7 @@ mod project_routes;
 mod whoami;
 
 pub use answer::{login_status, opaque_status};
+pub use call::notices::{Clock, Knobs, Notices};
 
 const SERVICE: &str = "gateway";
 
@@ -198,6 +199,10 @@ pub struct AppState {
     /// through `tools::call`. `None` when the deployment set no `WIKI_HOST`
     /// (ADR-1851): the six tools are then not offered at all.
     pub wiki: Option<crate::upstream::WikiUpstream>,
+    /// The notice hop (queue QU8): `queue`'s `DeliverNotices`, its bound and
+    /// its breaker. `None` when the deployment set no `QUEUE_HOST` (ADR-1851):
+    /// then no notice is fetched, and `create_memory` stays synchronous.
+    pub queue: Option<Notices>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

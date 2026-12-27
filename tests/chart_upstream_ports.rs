@@ -214,3 +214,86 @@ fn wiki_ships_no_default_host_or_port() {
         );
     }
 }
+
+/// The direct children of one top-level block of `chart/values.yaml`.
+fn children_of(block: &str) -> Vec<String> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let header = format!("{block}:");
+    values
+        .lines()
+        .skip_while(|l| *l != header)
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter(|l| {
+            l.starts_with("  ") && !l.starts_with("   ") && !l.trim_start().starts_with('#')
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Queue QU8, ADR-1851 step 1: `queue` ships NO default host and NO default
+/// port, so it is not discovered as an upstream above. The plan's
+/// `queue.port` 50052 is what the operator states with the host
+/// (MIGRATION_NOTES.md); step 3 ships it as the default.
+#[test]
+fn queue_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("queue"),
+        "queue has a default port; ADR-1851 step 1 forbids it"
+    );
+    let children = children_of("queue");
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  noticeTimeoutMilliseconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "queue states {key}: {children:?}"
+        );
+    }
+}
+
+/// Queue QU8: the three notice knobs ship the plan's values, and the schema
+/// requires each as an integer in the plan's bounds; `queue.tls.enabled` is a
+/// boolean, declared and not required (ADR-1851 step 1).
+#[test]
+fn queue_notice_knobs_ship_the_plan_values_and_bounds() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.schema.json");
+    let schema: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("the schema reads"))
+            .expect("the schema parses");
+    let queue = &schema["properties"]["queue"];
+    let children = children_of("queue");
+    for (key, value, min, max) in [
+        ("noticeTimeoutMilliseconds", 250, 50, 1000),
+        ("noticeBreakerFailures", 5, 1, 100),
+        ("noticeBreakerSeconds", 30, 1, 600),
+    ] {
+        let knob = &queue["properties"][key];
+        assert_eq!(knob["type"], "integer", "{key}");
+        assert_eq!(knob["minimum"], min, "{key}");
+        assert_eq!(knob["maximum"], max, "{key}");
+        assert!(
+            queue["required"]
+                .as_array()
+                .expect("a required list")
+                .iter()
+                .any(|r| r == key),
+            "{key} is required"
+        );
+        assert!(
+            children.contains(&format!("  {key}: {value}")),
+            "{key} ships {value}: {children:?}"
+        );
+    }
+    assert_eq!(
+        queue["properties"]["tls"]["properties"]["enabled"]["type"],
+        "boolean"
+    );
+    assert!(queue["properties"]["tls"].get("required").is_none());
+    assert_eq!(queue["additionalProperties"], false);
+}

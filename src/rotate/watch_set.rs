@@ -98,7 +98,7 @@ use crate::upstream::UpstreamTls;
 /// Collecting paths and reading them when the watcher first polls would put the
 /// rest of boot inside a window where a kubelet swap quietly becomes the
 /// baseline, and the real rotation would never be noticed.
-/// **TWELVE ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
+/// **THIRTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
 /// them into a struct is what clippy is asking for, and a struct that satisfied
 /// the call sites would carry `Default` — at which point `tests/assembly.rs`'s
 /// per-half cases could omit a member with `..Default::default()`, and a NEW
@@ -115,6 +115,7 @@ pub fn watch_set(
     tag: Option<&UpstreamTls>,
     memory: Option<&UpstreamTls>,
     wiki: Option<&UpstreamTls>,
+    queue: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -142,6 +143,9 @@ pub fn watch_set(
             &tag,
             &memory,
             &wiki,
+            // THE SEVENTH (queue QU8), for `wiki`'s reason: `None` where no
+            // queue is configured (ADR-1851).
+            &queue,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

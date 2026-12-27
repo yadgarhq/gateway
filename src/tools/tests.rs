@@ -45,6 +45,14 @@ fn closed_memory() -> crate::upstream::MemoryUpstream {
     )
 }
 
+/// The memory hop of a deployment with no queue: `create_memory` synchronous.
+fn sync(memory: &crate::upstream::MemoryUpstream) -> MemoryHop<'_> {
+    MemoryHop {
+        upstream: memory,
+        queued: false,
+    }
+}
+
 fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
     out.sort_unstable();
@@ -113,7 +121,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
     // trade.
     let err = match call(
         &channel,
-        &closed_memory(),
+        sync(&closed_memory()),
         None,
         Scope::default(),
         "admin_create_user",
@@ -314,7 +322,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
     );
     match call(
         &channel,
-        &closed_memory(),
+        sync(&closed_memory()),
         None,
         Scope::default(),
         name,
@@ -1143,7 +1151,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let started = Instant::now();
         let outcome = call(
             &task,
-            &closed_memory(),
+            sync(&closed_memory()),
             None,
             Scope::default(),
             name,
@@ -1271,7 +1279,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
     let task = TaskUpstream::new(channel, Duration::from_secs(2));
     let text = match call(
         &task,
-        &closed_memory(),
+        sync(&closed_memory()),
         None,
         Scope::default(),
         "find_tasks",
@@ -1345,7 +1353,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, &closed_memory(), None, scope, tool, &args, &[]).await;
+        let _ = call(&task, sync(&closed_memory()), None, scope, tool, &args, &[]).await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()

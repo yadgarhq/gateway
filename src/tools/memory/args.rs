@@ -22,7 +22,7 @@ use super::super::ToolError;
 use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::memoryapi::v1::{
     BatchReadMemoriesRequest, CreateMemoryRequest, EditMemoryRequest, FindMemoriesRequest,
-    ReadMemoryRequest, RemoveMemoryRequest,
+    ReadMemoryRequest, RemoveMemoryRequest, SubmitMemoryRequest,
 };
 
 /// The most ids one `read_memory` may name: `BatchReadMemoriesRequest.ids`
@@ -89,6 +89,27 @@ pub(super) fn create(
         team_id: optional_string(fields, "team_id")?.unwrap_or_default(),
         anchor_reason: optional_string(fields, "anchor_reason")?,
     })
+}
+
+/// The queued form of a `create_memory` request (queue QU8): every field of
+/// `CreateMemoryRequest`, at the same number, moved field by field.
+/// `SubmitMemoryRequest` carries the same fields so its bytes decode as a
+/// `CreateMemoryRequest` at the sink; a field dropped here would be dropped
+/// from the stored memory.
+pub(super) fn submit(c: CreateMemoryRequest) -> SubmitMemoryRequest {
+    SubmitMemoryRequest {
+        idempotency: c.idempotency,
+        scope: c.scope,
+        content: c.content,
+        tags: c.tags,
+        source_path: c.source_path,
+        provenance_agent: c.provenance_agent,
+        is_anchor: c.is_anchor,
+        valid_until: c.valid_until,
+        visibility: c.visibility,
+        team_id: c.team_id,
+        anchor_reason: c.anchor_reason,
+    }
 }
 
 /// Which read RPC a `read_memory` call is.

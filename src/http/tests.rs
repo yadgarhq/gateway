@@ -81,6 +81,7 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         // ONE CACHE PER STATE, for the same reason there is one limiter per state:
         // a shared one would make what a test observes depend on which test ran
         // first, which is the failure the comment above describes.
@@ -1842,6 +1843,7 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         credentials: crate::attest::Credentials::new(ttl),
         // GENEROUS, unlike the shared `state_with` above, and it is load-bearing.
         // Valkey is unreachable here so D74 falls back to its local floor of
@@ -3273,3 +3275,7 @@ mod fallback_class;
 /// Wiki W6: whether the six wiki tools are offered (ADR-1851), and that no
 /// page or tag text reaches a log line (#1247), through the real router.
 mod wiki_tools;
+
+/// Queue QU8: the notice attach, its bound and breaker, and the queued
+/// `create_memory`, through the real router.
+mod notices;

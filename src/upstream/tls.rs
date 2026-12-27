@@ -158,6 +158,14 @@ pub const MEMORY: &str = "MEMORY";
 /// when `WIKI_HOST` and `WIKI_PORT` are set (`boot/wiring/wiki.rs`).
 pub const WIKI: &str = "WIKI";
 
+/// The queue module's logic tier (queue QU8). See [`TASK`].
+///
+/// A SEVENTH upstream and a seventh prefix, cut over to TLS on its own like
+/// the other six. **OPTIONAL, AS [`WIKI`] IS** (ADR-1851): its variables are
+/// read only when `QUEUE_HOST` and `QUEUE_PORT` are set
+/// (`boot/wiring/queue.rs`).
+pub const QUEUE: &str = "QUEUE";
+
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsConfigError {
