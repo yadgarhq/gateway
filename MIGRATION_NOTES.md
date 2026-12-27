@@ -62,6 +62,118 @@ block-tls } }`.
 - **Client co-change (B7):** the yadgar client's rules list the served tool
   names (`src/tools.rs` `SERVED`); the five block names are new.
 
+## The queue upstream, the notice attach and the queued create_memory, optional (queue QU8, yaadgaar #865)
+
+**Not breaking.** A values file that does not state `queue.host` renders
+exactly as before plus one inert default block
+(`queue.noticeTimeoutMilliseconds: 250`, `queue.noticeBreakerFailures: 5`,
+`queue.noticeBreakerSeconds: 30`, `queue.tls.caSecretKey`,
+`queue.tls.domain`). No `QUEUE_*` variable and no `queue-ca` mount are
+rendered. The binary then reads no `QUEUE_*` variable, dials no queue,
+fetches no notice, and keeps `create_memory` on the synchronous
+`CreateMemory` path with the same answer as before. Every answer is
+unchanged.
+
+This is step 1 of ADR-1851: every new `queue.*` key is optional, and
+`queue.host` and `queue.port` have no chart default, so `pre_pin_parent`
+stays green at this pin.
+
+**What changes once `queue.host` is set (client-visible, D11):**
+
+- `create_memory` calls memory's `SubmitMemory` and answers
+  `{"queued":true,"job_id":"…","idempotency_key":"…"}` in place of `id`,
+  `version`, `project_id` and the tag statuses. A write the module refuses
+  later arrives as a notice on a later answer. `tools/list` describes the
+  queued answer.
+- Every attested `tools/call` may carry notices: appended text items and
+  `result._meta["io.yadgarhq/notices"]`.
+
+**Order matters.** Set `gateway.queue.host` only after memory's own queue hop
+is wired (`memory.queue.*` and `memory.sealKey.secretName`, memory #1266
+step 2). Before that, memory answers every `SubmitMemory` with
+`UNAVAILABLE`, so every `create_memory` would fail.
+
+To turn the hop on, state all of these together:
+
+```yaml
+gateway:
+  queue:
+    host: queue # the queue Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: queue-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `queue.host` without `queue.tls.enabled` or without
+  `queue.port`, and `enabled: true` without `queue.tls.caSecret`. Each
+  refusal names the key.
+- The binary refuses a boot where only one of `QUEUE_HOST` and `QUEUE_PORT`
+  is set. With both set, the three knob variables and `QUEUE_TLS_ENABLED` are
+  required, and a knob outside its schema bounds refuses the boot naming it.
+- `queue` admits the gateway's client certificate on `DeliverNotices` only.
+  A refused fetch is a wiring fault: it is logged with its code and the
+  answer goes out without notices (fail open).
+
+The next steps, in order (ADR-1851, K-8; follow-up task yaadgaar #1281):
+
+1. The parent wires `queue` and memory's queue hop first, then states
+   `gateway.queue` and claims `QUEUE_HOST` and `QUEUE_PORT` in
+   `scripts/tests/test_dial_agreement.py`.
+2. A later gateway release makes the keys required (`queue.tls.enabled` in
+   the schema, `queue.host` and `queue.port` in the template, boot refuses an
+   unset `QUEUE_HOST`) and ships `queue.port: 50052`, as the plan states.
+
+## The wiki upstream and the six wiki tools, optional (wiki W6, yaadgaar #786)
+
+**Not breaking.** A values file that does not state `wiki.host` renders
+exactly as before plus one inert default block (`wiki.requestTimeoutSeconds`,
+`wiki.tls.caSecretKey`, `wiki.tls.domain`). No `WIKI_*` variable and no
+`wiki-ca` mount are rendered. The binary then reads no `WIKI_*` variable,
+dials no wiki, and does not offer the six wiki tools: `tools/list` names
+none of them, and a call of one is the unknown-tool error.
+
+This is step 1 of ADR-1851: every new `wiki.*` key is optional, and
+`wiki.host` and `wiki.port` have no chart default, so the parent chart's
+dial gate (`pre_pin_parent`) stays green at this pin.
+
+To turn the wiki tools on, state all of these together:
+
+```yaml
+gateway:
+  wiki:
+    host: wiki # the wiki Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: wiki-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `wiki.host` without `wiki.tls.enabled` or without
+  `wiki.port`, and `enabled: true` without `wiki.tls.caSecret`. Each refusal
+  names the key.
+- The binary refuses a boot where only one of `WIKI_HOST` and `WIKI_PORT` is
+  set. With both set, `WIKI_REQUEST_TIMEOUT_SECONDS` and `WIKI_TLS_ENABLED`
+  are required, as for `memory`.
+- **Keep `enabled: false` until `platform` mints `wiki-tls`** and the wiki
+  chart serves TLS. A rendered `wiki-ca` mount with no Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `wiki` costs the six wiki tools a
+  tool error and nothing else.
+
+The next steps, in order (ADR-1851, K-8):
+
+1. `wiki` and `wiki-db` join `yadgarhq/chart`, so the parent renders a `wiki`
+   Service on 50052. The parent dial gate refuses a `WIKI_HOST` it cannot
+   match to a Service.
+2. The parent fixture states `gateway.wiki` and claims `WIKI_HOST` and
+   `WIKI_PORT` in `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+3. A later gateway release makes the keys required (`wiki.tls.enabled` in the
+   schema, `wiki.host` and `wiki.port` in the template), as `memory`'s are.
+
+`create_wiki_page` is synchronous in this release. The queue plan's QU12
+(yaadgaar #1029) moves it to `SubmitWikiPage`, and its answer changes then.
+
 ## `block.host`, `block.tls.enabled` and `block.tls.caSecret` are declared, optional (block B6, K-8 expand)
 
 **Not breaking.** This chart version declares `block.host`,

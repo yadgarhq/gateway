@@ -145,6 +145,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // `MemoryService` the five memory tools call.
                 "proto/yadgar/memory/v1/memory.proto",
                 "proto/yadgar/memoryapi/v1/memoryapi.proto",
+                // THE WIKI MODULE (wiki W6). `wiki.proto` is compiled for the
+                // `WikiPage` and summary messages `wikiapi.proto` reuses; its
+                // `WikiDbService` client goes unused for the reason given on
+                // `project.proto` above. `wikiapi.proto` is the `WikiService`
+                // the six wiki tools call.
+                "proto/yadgar/wiki/v1/wiki.proto",
+                "proto/yadgar/wikiapi/v1/wikiapi.proto",
+                // THE QUEUE MODULE (queue QU8). `queue.proto` is compiled for
+                // the `Notice` message `queueapi.proto` reuses; its
+                // `QueueDbService` client goes unused for the reason given on
+                // `project.proto` above. `queueapi.proto` is the `QueueService`
+                // whose `DeliverNotices` the notice attach calls; its
+                // `WriteSinkService` is `write`'s hop and goes unused here.
+                "proto/yadgar/queue/v1/queue.proto",
+                "proto/yadgar/queueapi/v1/queueapi.proto",
                 // THE BLOCK MODULE (block B6). `block.proto` is compiled for the
                 // `Block`, `BlockSummary` and `Ambiguous` messages
                 // `blockapi.proto` reuses; its `BlockDbService` client goes

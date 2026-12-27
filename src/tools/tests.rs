@@ -14,9 +14,10 @@ use std::time::Duration;
 /// through the CLI and `POST /project/create`, so no agent's catalogue names it.
 ///
 /// The five memory tools follow, in this order (memory M6, ADR-1640): the
-/// standard verbs, with no alias. The five block tools follow them (block B6,
-/// ADR-1692), in the same verb order.
-const EXPECTED: [&str; 16] = [
+/// standard verbs, with no alias. Then the six wiki tools (wiki W6, ADR-1671),
+/// members whether or not a deployment configures a wiki (ADR-1851). The five
+/// block tools follow them (block B6, ADR-1692), in the same verb order.
+const EXPECTED: [&str; 22] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -28,6 +29,12 @@ const EXPECTED: [&str; 16] = [
     "find_memories",
     "edit_memory",
     "remove_memory",
+    "create_wiki_page",
+    "read_wiki_page",
+    "find_wiki_pages",
+    "find_wiki_page_versions",
+    "edit_wiki_page",
+    "remove_wiki_page",
     "create_block",
     "read_blocks",
     "find_blocks",
@@ -42,6 +49,14 @@ fn closed_memory() -> crate::upstream::MemoryUpstream {
         tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
         Duration::from_secs(16),
     )
+}
+
+/// The memory hop of a deployment with no queue: `create_memory` synchronous.
+fn sync(memory: &crate::upstream::MemoryUpstream) -> MemoryHop<'_> {
+    MemoryHop {
+        upstream: memory,
+        queued: false,
+    }
 }
 
 /// A `block` upstream that never dials, for `memory`'s reason.
@@ -59,7 +74,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_the_task_tools_list_projects_the_memory_and_the_block_tools() {
+fn the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -120,7 +135,8 @@ async fn call_refuses_a_name_outside_the_served_set() {
     // trade.
     let err = match call(
         &channel,
-        &closed_memory(),
+        sync(&closed_memory()),
+        None,
         &closed_block(),
         Scope::default(),
         "admin_create_user",
@@ -321,7 +337,8 @@ async fn refusal(name: &str, args: Value) -> ToolError {
     );
     match call(
         &channel,
-        &closed_memory(),
+        sync(&closed_memory()),
+        None,
         &closed_block(),
         Scope::default(),
         name,
@@ -1150,7 +1167,8 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let started = Instant::now();
         let outcome = call(
             &task,
-            &closed_memory(),
+            sync(&closed_memory()),
+            None,
             &closed_block(),
             Scope::default(),
             name,
@@ -1223,6 +1241,9 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         ),
         ("SECRET_SCAN_INCOMPLETE: the scan did not finish", true),
         ("SECRET_DETECTEDX: x", false),
+        // The seeds module's read-only refusal (proto v11.0.0 `common.proto`,
+        // ADR-1706), relayed by the wiki tools (ADR-1618).
+        ("SEEDED_READ_ONLY: the page is seeded", true),
         // proto v11.0.0 `common.proto`: agent-prompt's three (ADR-1625), seeds'
         // SEEDED_READ_ONLY (ADR-1706) and block's BLOCK_BUDGET (ADR-1689).
         ("UNRESOLVED_NAME: no candidate for \"x\"", true),
@@ -1284,7 +1305,8 @@ async fn an_unreachable_task_is_reported_without_its_address() {
     let task = TaskUpstream::new(channel, Duration::from_secs(2));
     let text = match call(
         &task,
-        &closed_memory(),
+        sync(&closed_memory()),
+        None,
         &closed_block(),
         Scope::default(),
         "find_tasks",
@@ -1360,7 +1382,8 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
         };
         let _ = call(
             &task,
-            &closed_memory(),
+            sync(&closed_memory()),
+            None,
             &closed_block(),
             scope,
             tool,
@@ -1391,3 +1414,6 @@ fn a_status_with_no_source_keeps_its_words() {
 
 /// Memory M6: the five memory tools against a `memory` stub.
 mod memory;
+
+/// Wiki W6: the six wiki tools against a `wiki` stub.
+mod wiki;

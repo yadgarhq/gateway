@@ -319,6 +319,166 @@ fn a_memory_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
+/// The four variables of a configured wiki (wiki W6): every one valid, port 1
+/// where nothing listens.
+fn with_wiki() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("WIKI_HOST", "127.0.0.1"),
+        ("WIKI_PORT", "1"),
+        ("WIKI_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("WIKI_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Wiki W6, ADR-1851 step 1: with no `WIKI_*` variable at all the gateway
+/// boots, says it has no wiki, and dials none. `cleartext_env` sets none.
+#[test]
+fn a_gateway_with_no_wiki_variable_boots_without_a_wiki() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("WIKI_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-wiki line", BOOT_DEADLINE, |l| {
+        l.contains("no wiki configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("wiki channel ready")),
+        "no wiki is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Wiki W6: once `WIKI_HOST` or `WIKI_PORT` is set, each of the four is
+/// required, and the boot fails naming the one missing. Each case drops ONE
+/// variable from a full set.
+#[test]
+fn a_half_configured_wiki_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "WIKI_HOST",
+        "WIKI_PORT",
+        "WIKI_REQUEST_TIMEOUT_SECONDS",
+        "WIKI_TLS_ENABLED",
+    ] {
+        let mut vars = with_wiki();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Wiki W6: `WIKI_HOST` and `WIKI_PORT` name an address where nothing listens,
+/// and the boot still reaches the listener (lazy dial, ADR-0532). The boot
+/// line names the hop and the timeout it was dialled with.
+#[test]
+fn a_wiki_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_wiki());
+    let line = gateway.wait_for_line("the wiki channel line", BOOT_DEADLINE, |l| {
+        l.contains("wiki channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
+/// The six variables of a configured queue (queue QU8): every one valid,
+/// port 1 where nothing listens.
+fn with_queue() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("QUEUE_HOST", "127.0.0.1"),
+        ("QUEUE_PORT", "1"),
+        ("QUEUE_NOTICE_TIMEOUT_MILLISECONDS", "250"),
+        ("QUEUE_NOTICE_BREAKER_FAILURES", "5"),
+        ("QUEUE_NOTICE_BREAKER_SECONDS", "30"),
+        ("QUEUE_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Queue QU8, ADR-1851 step 1: with no `QUEUE_*` variable at all the gateway
+/// boots, says it has no queue, and dials none.
+#[test]
+fn a_gateway_with_no_queue_variable_boots_without_a_queue() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("QUEUE_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-queue line", BOOT_DEADLINE, |l| {
+        l.contains("no queue configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("queue channel ready")),
+        "no queue is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Queue QU8: once `QUEUE_HOST` or `QUEUE_PORT` is set, each of the six is
+/// required, and the boot fails naming the one missing.
+#[test]
+fn a_half_configured_queue_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "QUEUE_HOST",
+        "QUEUE_PORT",
+        "QUEUE_NOTICE_TIMEOUT_MILLISECONDS",
+        "QUEUE_NOTICE_BREAKER_FAILURES",
+        "QUEUE_NOTICE_BREAKER_SECONDS",
+        "QUEUE_TLS_ENABLED",
+    ] {
+        let mut vars = with_queue();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Queue QU8: a knob outside its schema bounds refuses the boot naming it.
+#[test]
+fn a_queue_knob_out_of_range_refuses_boot_naming_it() {
+    for (var, bad) in [
+        ("QUEUE_NOTICE_TIMEOUT_MILLISECONDS", "2000"),
+        ("QUEUE_NOTICE_BREAKER_FAILURES", "0"),
+        ("QUEUE_NOTICE_BREAKER_SECONDS", "601"),
+    ] {
+        let mut vars = with_queue();
+        vars.retain(|(k, _)| *k != var);
+        vars.push((var, bad));
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Queue QU8: `QUEUE_HOST` names an address where nothing listens, and the
+/// boot still reaches the listener (lazy dial, ADR-0532; the fetch fails
+/// open). The boot line names the hop and its knobs.
+#[test]
+fn a_queue_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_queue());
+    let line = gateway.wait_for_line("the queue channel line", BOOT_DEADLINE, |l| {
+        l.contains("queue channel ready")
+    });
+    assert!(
+        line.contains("\"notice_timeout_ms\":250") && line.contains("\"breaker_failures\":5"),
+        "the boot line carries the knobs it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
 /// Block B6: `BLOCK_HOST` and `BLOCK_PORT` are `env_required` as `MEMORY_HOST`
 /// and `MEMORY_PORT` are, and `BLOCK_TLS_ENABLED` is required as every hop's
 /// switch is. `BLOCK_REQUEST_TIMEOUT_SECONDS` is in the timeout case above.
@@ -375,7 +535,7 @@ fn a_block_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
-/// `LISTEN` is parsed last, inside `boot::serve`, after the six dials and the
+/// `LISTEN` is parsed last, inside `boot::serve`, after the dials and the
 /// project registry's own knobs resolve — so this also needs the mount
 /// namespace.
 #[test]

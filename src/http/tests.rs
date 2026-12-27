@@ -80,6 +80,8 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        wiki: None,
+        queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
@@ -1844,6 +1846,8 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
+        wiki: None,
+        queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
@@ -3275,6 +3279,14 @@ mod project_class;
 
 /// P15: the `ResolveProject` fallback words a refusal and never stamps a Scope.
 mod fallback_class;
+
+/// Wiki W6: whether the six wiki tools are offered (ADR-1851), and that no
+/// page or tag text reaches a log line (#1247), through the real router.
+mod wiki_tools;
+
+/// Queue QU8: the notice attach, its bound and breaker, and the queued
+/// `create_memory`, through the real router.
+mod notices;
 
 /// Block B6: the five block tools (ADR-1692) against a `block` stub that
 /// records what reached it.

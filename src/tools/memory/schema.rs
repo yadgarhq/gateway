@@ -31,6 +31,22 @@ pub(super) const CREATE: &str = concat!(
     "Where a capture belongs: see the capture-routing block."
 );
 
+/// `create_memory`'s description where the deployment queues it (queue QU8,
+/// ADR-1701): the answer is the job, and a refusal arrives later as a notice.
+pub(super) const CREATE_QUEUED: &str = concat!(
+    "Create a memory in the caller's project: a working fact or gotcha worth keeping \
+     across sessions. The write is queued: the answer is {\"queued\":true,\"job_id\",\
+     \"idempotency_key\"}, and the id is assigned when the job is applied. A write the \
+     module refuses later comes back on a later answer as a notice that names the \
+     idempotency_key; retry with the same key to repeat the same write. Tags are names. ",
+    proposed_tags!(),
+    " Without `visibility`, a memory in an organisation project is PROJECT and any other \
+     is PRIVATE; TEAM needs `team_id`. content, anchor_reason and tags are scanned for \
+     secrets: a match is refused with a message starting SECRET_DETECTED:, and a scan \
+     that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is stored either way.\n",
+    "Where a capture belongs: see the capture-routing block."
+);
+
 pub(super) const READ: &str = "Read memories by id. Send `id` for one memory, or `ids` for up \
      to 500; not both. A batch answer is sparse and unordered: match by id. An id that \
      is deleted, expired or out of reach is not found. Tags are shown as names; when \

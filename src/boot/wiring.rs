@@ -16,12 +16,16 @@ use yadgar_gateway::invalidate::Broker;
 use yadgar_gateway::rotate;
 use yadgar_gateway::upstream::{
     self, BlockUpstream, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+    WikiUpstream,
 };
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
 mod block;
+mod optional;
+mod queue;
 mod upstreams;
+mod wiki;
 
 type Boxed = Box<dyn std::error::Error>;
 
@@ -42,6 +46,12 @@ pub struct Wiring {
     /// The memory module's logic tier (memory M6), called only from the five
     /// memory tools.
     pub memory: MemoryUpstream,
+    /// The wiki module's logic tier (wiki W6), called only from the six wiki
+    /// tools. `None` when the deployment set no `WIKI_HOST` (ADR-1851).
+    pub wiki: Option<WikiUpstream>,
+    /// The notice hop (queue QU8). `None` when the deployment set no
+    /// `QUEUE_HOST` (ADR-1851).
+    pub queue: Option<yadgar_gateway::http::Notices>,
     /// The block module's logic tier (block B6), called only from the five
     /// block tools.
     pub block: BlockUpstream,
@@ -56,11 +66,13 @@ pub struct Wiring {
     pub projects: Arc<yadgar_gateway::project::Validator>,
 }
 
-/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the six dials.
+/// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the dials:
+/// six always, and `wiki` and `queue` when the deployment configured them
+/// (ADR-1851).
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
-/// than re-read (ADR-0523). All six dials are lazy (ADR-0532), so none gates the
+/// than re-read (ADR-0523). Every dial is lazy (ADR-0532), so none gates the
 /// boot; the `?`s above them are the permanent-gap failures that do.
 pub async fn wiring(
     broker: &Option<Broker>,
@@ -101,9 +113,9 @@ pub async fn wiring(
     // becomes the baseline, and the real rotation would never be noticed.
     //
     // EVERY PEER, AND ONE CLIENT LEAF BETWEEN THEM. `gateway-client-tls` goes to
-    // `task`, `iam`, `project`, `tag`, `memory`, `block`, broker and cache, so the
-    // same paths arrive up to 8x; the fold de-duplicates, so the pair is hashed
-    // once and named once in the line that reports a change.
+    // `task`, `iam`, `project`, `tag`, `memory`, `wiki`, `queue`, `block`, broker and
+    // cache, so the same paths arrive up to 10x; the fold de-duplicates, so the pair is
+    // hashed once and named once in the line that reports a change.
     //
     // AND THE TWO PASSWORDS, WHICH ARE NOT TRANSPORT. The broker password and
     // the cache password are files this process read at boot and is about to
@@ -136,7 +148,7 @@ pub async fn wiring(
     // and every entry has to be a file this process ACTUALLY LOADED. Reading it
     // beside `admin_limits` further down would put the rest of boot inside a
     // window where a kubelet swap quietly becomes the baseline.
-    let (bootstrap, bootstrap_file) = announced_bootstrap_token()?;
+    let (bootstrap, bootstrap_file) = announced_bootstrap()?;
 
     let watch_inputs = rotate::watch_set(
         tls.task.as_ref(),
@@ -144,6 +156,8 @@ pub async fn wiring(
         tls.project.as_ref(),
         tls.tag.as_ref(),
         tls.memory.as_ref(),
+        tls.wiki.as_ref().and_then(|w| w.tls.as_ref()),
+        tls.queue.as_ref().and_then(|q| q.tls.as_ref()),
         tls.block.as_ref(),
         broker.as_ref(),
         valkey_tls,
@@ -174,18 +188,18 @@ pub async fn wiring(
         iam: dialled.iam,
         tag: dialled.tag,
         memory: dialled.memory,
+        wiki: dialled.wiki,
+        queue: dialled.queue,
         block: dialled.block,
         projects,
     })
 }
 
-/// D73's bootstrap token, read, and the one boot line that says whether it is
-/// configured.
+/// D73's bootstrap token and the boot line that says whether it is set.
 ///
-/// Its own function for [`wiring`]'s function-length ceiling (block B6 added
-/// the sixth dial), and a real seam: the read and its line belong together, and
-/// neither is about transport.
-fn announced_bootstrap_token() -> Result<(BootstrapToken, Option<PathBuf>), Boxed> {
+/// Its own function since wiki W6 took [`wiring`] past the function-length
+/// ceiling; the lines are unchanged.
+fn announced_bootstrap() -> Result<(BootstrapToken, Option<PathBuf>), Boxed> {
     let (bootstrap, bootstrap_file) = bootstrap_token()?;
     if bootstrap.is_configured() {
         tracing::info!("{}", bootstrap_path_message(true));

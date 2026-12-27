@@ -91,7 +91,11 @@ fn target_task(args: &Value) -> Result<(String, u32, u64), ToolError> {
 /// **IN PATCH MODE THE DIGEST IS FORWARDED UNCHECKED** (ADR-1008). It is then
 /// over the PRE-edit body, which only `task` reads, so only `task` can compare
 /// it. A `task` that predates patch mode refuses the whole call on its mask.
-fn body_digest(args: &Value, body: Option<&str>, patching: bool) -> Result<Vec<u8>, ToolError> {
+pub(super) fn body_digest(
+    args: &Value,
+    body: Option<&str>,
+    patching: bool,
+) -> Result<Vec<u8>, ToolError> {
     let Some(hex) = optional_str(args, "expect_body_sha256")? else {
         return Ok(Vec::new());
     };
@@ -121,7 +125,7 @@ fn body_digest(args: &Value, body: Option<&str>, patching: bool) -> Result<Vec<u
 /// refused rather than truncated. Whether `old` is empty, how long each side
 /// is and how often `old` occurs are `task`'s rules, applied in one place so
 /// that no caller path can disagree with another.
-fn body_patch(args: &Value) -> Result<Option<BodyPatch>, ToolError> {
+pub(super) fn body_patch(args: &Value) -> Result<Option<BodyPatch>, ToolError> {
     let Some(patch) = present(args, "patch") else {
         return Ok(None);
     };

@@ -52,6 +52,7 @@ mod project_routes;
 mod whoami;
 
 pub use answer::{login_status, opaque_status};
+pub use call::notices::{Clock, Knobs, Notices};
 
 const SERVICE: &str = "gateway";
 
@@ -194,6 +195,14 @@ pub struct AppState {
     /// The `memory` logic service (memory M6). Reached ONLY by the five memory
     /// tools, through `tools::call`.
     pub memory: crate::upstream::MemoryUpstream,
+    /// The `wiki` logic service (wiki W6). Reached ONLY by the six wiki tools,
+    /// through `tools::call`. `None` when the deployment set no `WIKI_HOST`
+    /// (ADR-1851): the six tools are then not offered at all.
+    pub wiki: Option<crate::upstream::WikiUpstream>,
+    /// The notice hop (queue QU8): `queue`'s `DeliverNotices`, its bound and
+    /// its breaker. `None` when the deployment set no `QUEUE_HOST` (ADR-1851):
+    /// then no notice is fetched, and `create_memory` stays synchronous.
+    pub queue: Option<Notices>,
     /// The `block` logic service (block B6). Reached ONLY by the five block
     /// tools, through `tools::call`.
     pub block: crate::upstream::BlockUpstream,

@@ -82,7 +82,11 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
             Duration::from_secs(5),
             call(
                 &channel,
-                &closed_memory(),
+                yadgar_gateway::tools::MemoryHop {
+                    upstream: &closed_memory(),
+                    queued: false,
+                },
+                None,
                 &closed_block(),
                 Scope::default(),
                 name,

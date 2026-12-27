@@ -1,18 +1,17 @@
-//! [`bounded`], the one wrapper every tool's upstream RPC runs through.
+//! [`bounded`]: the one wrapper every module RPC a tool sends goes through.
 //!
-//! Its own file since block B6 added the third module the tools reach, which
-//! took [`super`] past the `complexity` file ceiling. The seam is real: this is
-//! the deadline and the transport-failure log line, and nothing here knows a
-//! tool's arguments or answer.
+//! Its own file since wiki W6, for the 500-line ceiling on `tools.rs` (#793
+//! allows the split). The body is unchanged.
 
 use super::{module_for, ToolError};
 use crate::upstream::{CallError, Upstream};
 
 /// Send one upstream RPC under `deadline`, and await it for no longer.
 ///
-/// **EVERY `TaskServiceClient`, `MemoryServiceClient` AND `BlockServiceClient`
-/// call goes through this** (yaadgaar #361; memory M6; block B6), and
-/// through [`Upstream::call`] (ADR-1019): `task` is sent the deadline as
+/// **EVERY `TaskServiceClient`, `MemoryServiceClient`, `WikiServiceClient` AND
+/// `BlockServiceClient` call goes through this** (yaadgaar #361; memory M6;
+/// wiki W6; block B6), and
+/// through [`TaskUpstream::call`] (ADR-1019): `task` is sent the deadline as
 /// `grpc-timeout`, so it and the hops behind it stop when this gateway does,
 /// and the wait for a ready endpoint is bounded by the same value.
 ///
@@ -23,7 +22,7 @@ use crate::upstream::{CallError, Upstream};
 ///
 /// The module named in the timeout's words and in the log is the tool's own,
 /// read from [`module_for`], so a `memory` timeout never says `task`.
-pub(super) async fn bounded<M, T, F, Fut>(
+pub(in crate::tools) async fn bounded<M, T, F, Fut>(
     upstream: &Upstream,
     deadline: yadgar_dial::Deadline,
     who: &(String, &str),

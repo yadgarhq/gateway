@@ -212,11 +212,11 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// SIX UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// EIGHT UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the six prefixes; `project`, `tag`, `memory` and `block` each have a prefix
-/// of their own on the same rule.
+/// the eight prefixes; `project`, `tag`, `memory`, `wiki`, `queue` and `block`
+/// each have a prefix of their own on the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -495,7 +495,7 @@ fn gauge_for(emitted: &[Emitted], upstream: &str, want: f64) -> bool {
 
 /// ADR-0925 Q-C1: the per-request bound has NO compiled-in default (ADR-0569).
 /// An unset variable refuses the boot, and the refusal names BOTH the variable
-/// and the chart key that renders it, for each of the six upstreams.
+/// and the chart key that renders it, for each of the eight upstreams.
 #[test]
 fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
     for (prefix, var, key) in [

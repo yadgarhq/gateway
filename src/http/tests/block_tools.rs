@@ -211,7 +211,11 @@ fn closed() -> crate::upstream::Upstream {
 
 async fn run(block: &BlockUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
     let (task, memory): (TaskUpstream, MemoryUpstream) = (closed(), closed());
-    tools::call(&task, &memory, block, scope(), name, &args, &[]).await
+    let memory = tools::MemoryHop {
+        upstream: &memory,
+        queued: false,
+    };
+    tools::call(&task, memory, None, block, scope(), name, &args, &[]).await
 }
 
 fn ok(outcome: Result<Output, ToolError>) -> Output {
@@ -242,7 +246,8 @@ fn tool(name: &str) -> Value {
 
 #[test]
 fn served_ends_with_the_five_block_tools_each_once() {
-    assert_eq!(&tools::SERVED[11..], &BLOCK_TOOLS);
+    // After the eleven task, project and memory names and the six wiki names.
+    assert_eq!(&tools::SERVED[17..], &BLOCK_TOOLS);
     for name in BLOCK_TOOLS {
         assert_eq!(
             tools::SERVED.iter().filter(|n| **n == name).count(),

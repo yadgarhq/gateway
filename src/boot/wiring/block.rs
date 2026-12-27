@@ -1,8 +1,9 @@
-//! The sixth gRPC upstream: `block`, the block module's logic tier (block B6).
+//! The eighth gRPC upstream: `block`, the block module's logic tier (block B6).
 //!
-//! Its own file for the `complexity` ceiling (#793): [`super`] and
-//! [`super::upstreams`] carry the other five hops, and the block hop is one
-//! hop's configuration and its lazy dial, as each of those is.
+//! Its own file for the `complexity` ceiling (#793): [`super::upstreams`]
+//! carries the other five required hops, and `super::wiki` and `super::queue`
+//! the two optional ones. The block hop is one hop's configuration and its lazy
+//! dial, as each of those is. Unlike `wiki` and `queue`, it is required.
 //!
 //! `block` is reached only from the five block tools. An absent `block` costs
 //! those tools a tool error; the other tools and every other route keep

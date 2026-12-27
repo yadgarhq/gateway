@@ -78,15 +78,17 @@ const REASON_TOKENS: [&str; 14] = [
     // scan that cannot finish is RESOURCE_EXHAUSTED.
     "SECRET_DETECTED",
     "SECRET_SCAN_INCOMPLETE",
+    // The seeds module's refusal of a live write to a seeded row (proto
+    // v11.0.0 `common.proto`, ADR-1706), relayed by the wiki tools: a governed
+    // wiki page is read-only (ADR-1618, wiki W6). Also relayed by `edit_block`
+    // and `remove_block` (block B6).
+    "SEEDED_READ_ONLY",
     // proto v11.0.0 `common.proto` (ADR-1625). Agent-prompt's three
     // (agentpromptapi), listed with the proto bump that brought them, as this
     // list's own rule says: NOT_FOUND and FAILED_PRECONDITION.
     "UNRESOLVED_NAME",
     "UNRESOLVED_DISCIPLINE",
     "AMBIGUOUS_LEVEL",
-    // Seeds' FAILED_PRECONDITION on a live write to a seeded row (ADR-1706),
-    // relayed by `edit_block` and `remove_block` (block B6).
-    "SEEDED_READ_ONLY",
     // Block's RESOURCE_EXHAUSTED over the owner budget (ADR-1689), relayed by
     // `create_block` and `edit_block` (block B6).
     "BLOCK_BUDGET",

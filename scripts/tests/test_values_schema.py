@@ -81,6 +81,18 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
+    # Wiki W6 (ADR-1851 step 1): optional, no default host or port; the
+    # template reads each only when `wiki.host` is set.
+    "wiki.host",
+    "wiki.port",
+    "wiki.tls.enabled",
+    "wiki.tls.caSecret",
+    # Queue QU8 (ADR-1851 step 1): optional, no default host or port; the
+    # template reads each only when `queue.host` is set.
+    "queue.host",
+    "queue.port",
+    "queue.tls.enabled",
+    "queue.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -615,6 +627,12 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "memory.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "block.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "memory.tls.enabled": {"type": "boolean"},
+    "wiki.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "wiki.tls.enabled": {"type": "boolean"},
+    "queue.noticeTimeoutMilliseconds": {"type": "integer", "minimum": 50, "maximum": 1000},
+    "queue.noticeBreakerFailures": {"type": "integer", "minimum": 1, "maximum": 100},
+    "queue.noticeBreakerSeconds": {"type": "integer", "minimum": 1, "maximum": 600},
+    "queue.tls.enabled": {"type": "boolean"},
     "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -641,6 +659,11 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "tag.tls": {"required": ["enabled"]},
     "memory": {"required": ["requestTimeoutSeconds"]},
     "memory.tls": {"required": ["enabled"]},
+    # Wiki W6: the switch is NOT required yet (ADR-1851 step 1).
+    "wiki": {"required": ["requestTimeoutSeconds"]},
+    # Queue QU8: the three knobs ship values and are required; the switch is
+    # NOT required yet (ADR-1851 step 1).
+    "queue": {"required": ["noticeTimeoutMilliseconds", "noticeBreakerFailures", "noticeBreakerSeconds"]},
     "block": {"required": ["requestTimeoutSeconds"]},
     "block.tls": {"required": ["enabled"]},
     "credentialCache": {"required": ["ttlSeconds"]},

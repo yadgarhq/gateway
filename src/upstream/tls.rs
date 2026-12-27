@@ -151,10 +151,26 @@ pub const TAG: &str = "TAG";
 /// other four.
 pub const MEMORY: &str = "MEMORY";
 
-/// The block module's logic tier (block B6). See [`TASK`].
+/// The wiki module's logic tier (wiki W6). See [`TASK`].
 ///
 /// A SIXTH upstream and a sixth prefix, cut over to TLS on its own like the
-/// other five.
+/// other five. **THE ONE OPTIONAL HOP** (ADR-1851): its variables are read only
+/// when `WIKI_HOST` and `WIKI_PORT` are set (`boot/wiring/wiki.rs`).
+pub const WIKI: &str = "WIKI";
+
+/// The queue module's logic tier (queue QU8). See [`TASK`].
+///
+/// A SEVENTH upstream and a seventh prefix, cut over to TLS on its own like
+/// the other six. **OPTIONAL, AS [`WIKI`] IS** (ADR-1851): its variables are
+/// read only when `QUEUE_HOST` and `QUEUE_PORT` are set
+/// (`boot/wiring/queue.rs`).
+pub const QUEUE: &str = "QUEUE";
+
+/// The block module's logic tier (block B6). See [`TASK`].
+///
+/// An EIGHTH upstream and an eighth prefix, cut over to TLS on its own like
+/// the other seven. **REQUIRED**, unlike [`WIKI`] and [`QUEUE`]: its variables
+/// are read at every boot (`boot/wiring/block.rs`).
 pub const BLOCK: &str = "BLOCK";
 
 /// What a deployment got wrong about the transport, before anything is dialled.

@@ -77,8 +77,8 @@ mount --bind "$1/shared" /etc/yadgar/config/shared
 mount --bind "$1/gateway" /etc/yadgar/config/gateway
 exec "$2""#;
 
-/// A full, cleartext boot, down to the six upstream ports (`task`, `iam`,
-/// `project`, `tag`, `memory`, `block`) and the project registry's own cadence. Port 0 on both
+/// A full, cleartext boot, down to the ports of `task`, `iam`, `project`,
+/// `tag`, `memory` and `block` (never the optional `wiki` or `queue`, ADR-1851) and the project registry's own cadence. Port 0 on both
 /// listeners, because the cases in a
 /// target run in parallel. Every `*_HOST` is an address rather than a name, so
 /// no case depends on DNS: every dial is lazy (ADR-0532), so nothing needs to

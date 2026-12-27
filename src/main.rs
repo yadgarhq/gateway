@@ -147,6 +147,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         iam,
         tag,
         memory,
+        wiki,
+        queue,
         block,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
@@ -158,10 +160,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let broadcast = start_broadcast(broker.clone(), &projects);
 
-    // AFTER THE EXPORTER, NEVER BEFORE IT. A value recorded before there is a
-    // recorder is a value nobody ever sees. This process serves no certificate,
-    // so the only series it publishes is the CLIENT leaf's — which under
-    // ADR-0516 is the one whose expiry stops a hop.
+    // AFTER THE EXPORTER, NEVER BEFORE IT. A value recorded before there is a recorder is a
+    // value nobody ever sees. This process serves no certificate, so the only series it
+    // publishes is the CLIENT leaf's — which under ADR-0516 is the one whose expiry stops a hop.
     watch_inputs.export_not_after();
 
     let (allowed_origins, trust, credential_limits, admin_limits) = boot::http_configuration()?;
@@ -175,6 +176,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         iam,
         tag,
         memory,
+        wiki,
+        queue,
         block,
         credentials,
         limiter,
@@ -189,11 +192,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         broadcast,
     });
 
-    // SPAWNED, NEVER AWAITED (D69/ADR-0555, ledger 1430): `Limiter::warm` gives
-    // the cache connection a head start in the background, but this boot must
-    // not wait on a downstream any more than it ever did — `tokio::spawn`
-    // returns at once. A Valkey that is down at boot is retried by that task
-    // until it answers (ledger 1438), so no request has to pay for the connect.
+    // SPAWNED, NEVER AWAITED (D69/ADR-0555, ledger 1430): `Limiter::warm` gives the cache
+    // connection a head start in the background, but this boot must not wait on a downstream any
+    // more than it ever did — `tokio::spawn` returns at once. A Valkey that is down at boot is
+    // retried by that task until it answers (ledger 1438), so no request has to pay for the connect.
     let warming = tokio::spawn({
         let state = Arc::clone(&state);
         async move { state.limiter.warm().await }

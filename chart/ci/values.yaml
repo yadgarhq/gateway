@@ -43,6 +43,27 @@ memory:
     enabled: true
     caSecret: memory-tls
 
+# Wiki W6 (ADR-1851 step 1): every `wiki.*` key is optional with no default,
+# and nothing renders without `wiki.host`. Stated here so the chart's own
+# checks render the hop: host, port and the switch together, with the CA
+# Secret TLS needs.
+wiki:
+  host: wiki
+  port: 50052
+  tls:
+    enabled: true
+    caSecret: wiki-tls
+
+# Queue QU8 (ADR-1851 step 1): every `queue.*` key is optional with no default
+# host or port, and nothing renders without `queue.host`. Stated here so the
+# chart's own checks render the hop.
+queue:
+  host: queue
+  port: 50052
+  tls:
+    enabled: true
+    caSecret: queue-tls
+
 # Block B6: `block.host` and `block.tls.caSecret` have no chart default either
 # (ADR-0705 R-c and R-a), so this file states them with the switch.
 block:

@@ -17,10 +17,39 @@
 {{- if not (and (kindIs "map" .Values.memory.tls) (hasKey .Values.memory.tls "enabled") (kindIs "bool" .Values.memory.tls.enabled)) }}{{ fail "memory.tls.enabled must be set to true or false; it renders MEMORY_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.block.tls) (hasKey .Values.block.tls "enabled") (kindIs "bool" .Values.block.tls.enabled)) }}{{ fail "block.tls.enabled must be set to true or false; it renders BLOCK_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
+  WIKI W6, THE OPTIONAL SIXTH HOP (ADR-1851 step 1, ADR-0845). Every `wiki.*`
+  key is optional and `wiki.host` and `wiki.port` have no default, so a values
+  file with no `wiki.host` renders nothing about `wiki`: no WIKI_* variable and
+  no CA mount, and the gateway then offers no wiki tool. Once `wiki.host` is
+  set, `wiki.tls.enabled` must be a bool and `wiki.port` is required, so a
+  half-configured hop fails the render here rather than the boot. Stated with
+  no host, `enabled` must still be a bool, the check the schema makes.
+*/}}
+{{- $wiki := .Values.wiki | default dict -}}
+{{- $wikiOn := and (kindIs "map" $wiki) $wiki.host -}}
+{{- $wikiTlsStated := and (kindIs "map" $wiki) (kindIs "map" $wiki.tls) (hasKey $wiki.tls "enabled") -}}
+{{- if and $wikiTlsStated (not (kindIs "bool" $wiki.tls.enabled)) }}{{ fail "wiki.tls.enabled must be true or false; it renders WIKI_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $wikiOn (not $wikiTlsStated) }}{{ fail "wiki.tls.enabled must be set to true or false whenever wiki.host is set; it renders WIKI_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $wikiTls := and $wikiOn $wiki.tls.enabled -}}
+{{/*
+  QUEUE QU8, THE OPTIONAL SEVENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
+  `wiki` is. Every `queue.*` key is optional and `queue.host` and `queue.port`
+  have no default, so a values file with no `queue.host` renders nothing about
+  `queue`: no QUEUE_* variable and no CA mount. The gateway then fetches no
+  notice and `create_memory` stays synchronous. Once `queue.host` is set,
+  `queue.tls.enabled` must be a bool and `queue.port` is required.
+*/}}
+{{- $queue := .Values.queue | default dict -}}
+{{- $queueOn := and (kindIs "map" $queue) $queue.host -}}
+{{- $queueTlsStated := and (kindIs "map" $queue) (kindIs "map" $queue.tls) (hasKey $queue.tls "enabled") -}}
+{{- if and $queueTlsStated (not (kindIs "bool" $queue.tls.enabled)) }}{{ fail "queue.tls.enabled must be true or false; it renders QUEUE_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $queueOn (not $queueTlsStated) }}{{ fail "queue.tls.enabled must be set to true or false whenever queue.host is set; it renders QUEUE_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $queueTls := and $queueOn $queue.tls.enabled -}}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
-  `hasKey` / `kindIs "bool"` guard as the six dials above — `required` in the
+  `hasKey` / `kindIs "bool"` guard as the gRPC dials above — `required` in the
   schema cannot see `tls: null`, which helm coalesces away — and `true` is a
   real value: the binary dials the broker over TLS from this release.
 */}}
@@ -45,7 +74,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, SIX UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, EIGHT UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -62,8 +91,8 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS A SEVENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
-  `nats.tls.enabled` joins the six dials here. Without it, the B-N4.2 shape —
+  THE BROKER HOP IS A NINTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  `nats.tls.enabled` joins the gRPC dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
@@ -73,7 +102,7 @@
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled .Values.block.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -410,7 +439,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, six upstreams.
+            # one leaf, one mount, eight upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -459,7 +488,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, six upstreams — see the `iam` block above.
+            # One leaf, one mount, eight upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -493,7 +522,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, six upstreams — see the `iam` block above.
+            # One leaf, one mount, eight upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -527,7 +556,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, six upstreams — see the `iam` block above.
+            # One leaf, one mount, eight upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -538,7 +567,75 @@ spec:
               value: {{ .Values.memory.tls.domain | quote }}
             {{- end }}
             {{- end }}
-            # THE BLOCK MODULE'S LOGIC TIER (block B6), the sixth hop: where the
+            {{- if $wikiOn }}
+            # THE WIKI MODULE'S LOGIC TIER (wiki W6), the sixth hop and the one
+            # optional hop (ADR-1851): where the six wiki tools are sent, and
+            # nothing else. Rendered only when `wiki.host` is set; without it the
+            # gateway reads no WIKI_* variable and offers no wiki tool. The dial is
+            # lazy (ADR-0532), so an absent `wiki` costs those six tools a tool
+            # error.
+            - name: WIKI_HOST
+              value: {{ $wiki.host | quote }}
+            - name: WIKI_PORT
+              value: {{ required "wiki.port names the port of the wiki service and has no default; set it (50052, the module port) whenever wiki.host is set" .Values.wiki.port | int64 | quote }}
+            - name: WIKI_REQUEST_TIMEOUT_SECONDS
+              value: {{ required "wiki.requestTimeoutSeconds is the per-request bound on the wiki hop; see the chart's values.yaml" .Values.wiki.requestTimeoutSeconds | quote }}
+            - name: WIKI_TLS_ENABLED
+              value: {{ ternary "1" "0" $wiki.tls.enabled | quote }}
+            {{- if $wikiTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: WIKI_TLS_CA_FILE
+              value: /var/run/config/wiki-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: WIKI_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: WIKI_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $wiki.tls.domain }}
+            - name: WIKI_TLS_DOMAIN
+              value: {{ $wiki.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $queueOn }}
+            # THE QUEUE MODULE'S LOGIC TIER (queue QU8), the seventh hop and the
+            # second optional one (ADR-1851): where the notice fetch beside each
+            # attested call goes, and nothing else. Rendered only when
+            # `queue.host` is set; without it the gateway reads no QUEUE_*
+            # variable, fetches no notice and keeps `create_memory` synchronous.
+            # The dial is lazy (ADR-0532) and the fetch fails open.
+            - name: QUEUE_HOST
+              value: {{ $queue.host | quote }}
+            - name: QUEUE_PORT
+              value: {{ required "queue.port names the port of the queue service and has no default; set it (50052, the module port) whenever queue.host is set" .Values.queue.port | int64 | quote }}
+            - name: QUEUE_NOTICE_TIMEOUT_MILLISECONDS
+              value: {{ required "queue.noticeTimeoutMilliseconds bounds the notice fetch on every call; see the chart's values.yaml" .Values.queue.noticeTimeoutMilliseconds | quote }}
+            - name: QUEUE_NOTICE_BREAKER_FAILURES
+              value: {{ required "queue.noticeBreakerFailures is how many failed fetches open the breaker; see the chart's values.yaml" .Values.queue.noticeBreakerFailures | quote }}
+            - name: QUEUE_NOTICE_BREAKER_SECONDS
+              value: {{ required "queue.noticeBreakerSeconds is how long an open breaker skips the fetch; see the chart's values.yaml" .Values.queue.noticeBreakerSeconds | quote }}
+            - name: QUEUE_TLS_ENABLED
+              value: {{ ternary "1" "0" $queue.tls.enabled | quote }}
+            {{- if $queueTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: QUEUE_TLS_CA_FILE
+              value: /var/run/config/queue-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: QUEUE_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: QUEUE_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $queue.tls.domain }}
+            - name: QUEUE_TLS_DOMAIN
+              value: {{ $queue.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            # THE BLOCK MODULE'S LOGIC TIER (block B6), the eighth hop: where the
             # five block tools are sent, and nothing else. A name that does not
             # resolve still starts this pod: the dial is lazy (ADR-0532), so an
             # absent `block` costs those five tools a tool error. `block.host`
@@ -561,7 +658,7 @@ spec:
             - name: BLOCK_TLS_CA_FILE
               value: /var/run/config/block-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, six upstreams — see the `iam` block above.
+            # One leaf, one mount, every upstream — see the `iam` block above.
             - name: BLOCK_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: BLOCK_TLS_CLIENT_KEY_FILE
@@ -610,7 +707,7 @@ spec:
             # See values.yaml.
             - name: NATS_URL
               value: {{ .Values.nats.url | quote }}
-            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the six
+            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the gRPC
             # dials' switches: the binary requires it whenever NATS_URL is set
             # and refuses to boot without it. `nats.tls.enabled` is guarded at
             # the top of this file, so this ternary never sees anything else.
@@ -1075,6 +1172,18 @@ spec:
               mountPath: /var/run/config/memory-ca
               readOnly: true
             {{- end }}
+            {{- if $wikiTls }}
+            # SEPARATE AGAIN, for project's reason (wiki W6).
+            - name: wiki-ca
+              mountPath: /var/run/config/wiki-ca
+              readOnly: true
+            {{- end }}
+            {{- if $queueTls }}
+            # SEPARATE AGAIN, for project's reason (queue QU8).
+            - name: queue-ca
+              mountPath: /var/run/config/queue-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.block.tls.enabled }}
             # SEPARATE AGAIN, for project's reason.
             - name: block-ca
@@ -1106,7 +1215,7 @@ spec:
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL SIX UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL EIGHT UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1314,6 +1423,26 @@ spec:
             optional: true
             items:
               - key: {{ required "memory.tls.caSecretKey names the key inside memory.tls.caSecret that holds the CA bundle and must be set whenever memory.tls.enabled is; see the chart's values.yaml" .Values.memory.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $wikiTls }}
+        - name: wiki-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for memory.
+            secretName: {{ required "wiki.tls.caSecret holds the CA bundle wiki is verified against, has no default, and must be set whenever wiki.tls.enabled is; see the chart's values.yaml" .Values.wiki.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "wiki.tls.caSecretKey names the key inside wiki.tls.caSecret that holds the CA bundle and must be set whenever wiki.tls.enabled is; see the chart's values.yaml" .Values.wiki.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $queueTls }}
+        - name: queue-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for wiki.
+            secretName: {{ required "queue.tls.caSecret holds the CA bundle queue is verified against, has no default, and must be set whenever queue.tls.enabled is; see the chart's values.yaml" .Values.queue.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "queue.tls.caSecretKey names the key inside queue.tls.caSecret that holds the CA bundle and must be set whenever queue.tls.enabled is; see the chart's values.yaml" .Values.queue.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if .Values.block.tls.enabled }}

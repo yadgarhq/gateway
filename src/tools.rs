@@ -10,22 +10,31 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{BlockUpstream, MemoryUpstream, TaskUpstream};
+use crate::upstream::{BlockUpstream, TaskUpstream, WikiUpstream};
 
 mod block;
+mod bounded;
 mod change;
 mod child;
 mod create;
-mod deadline;
+mod fields;
 mod find;
+mod list;
 mod memory;
 pub(crate) mod reason;
+mod tags;
 mod view;
+mod wiki;
 
 pub use block::{CREATE_BLOCK, EDIT_BLOCK, FIND_BLOCKS, READ_BLOCKS, REMOVE_BLOCK};
-use deadline::bounded;
+use bounded::bounded;
+pub use memory::{queued_catalogue, Hop as MemoryHop};
 use view::status_name;
 pub use view::TaskView;
+pub use wiki::{
+    CREATE_WIKI_PAGE, EDIT_WIKI_PAGE, FIND_WIKI_PAGES, FIND_WIKI_PAGE_VERSIONS, READ_WIKI_PAGE,
+    REMOVE_WIKI_PAGE,
+};
 
 /// A tool's name, as a bounded value.
 ///
@@ -80,7 +89,10 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-pub const SERVED: [&str; 16] = [
+/// The six wiki tools (wiki W6, ADR-1671) are members whether or not the
+/// deployment configured a wiki: membership is what the code serves, and
+/// [`offered`] is what one deployment advertises (ADR-1851).
+pub const SERVED: [&str; 22] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -92,6 +104,12 @@ pub const SERVED: [&str; 16] = [
     FIND_MEMORIES,
     EDIT_MEMORY,
     REMOVE_MEMORY,
+    CREATE_WIKI_PAGE,
+    READ_WIKI_PAGE,
+    FIND_WIKI_PAGES,
+    FIND_WIKI_PAGE_VERSIONS,
+    EDIT_WIKI_PAGE,
+    REMOVE_WIKI_PAGE,
     CREATE_BLOCK,
     READ_BLOCKS,
     FIND_BLOCKS,
@@ -104,7 +122,7 @@ pub const SERVED: [&str; 16] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_the_task_tools_list_projects_the_memory_and_the_block_tools`
+/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
@@ -138,6 +156,9 @@ pub fn is_write(name: &str) -> bool {
             | LIST_PROJECTS
             | READ_MEMORY
             | FIND_MEMORIES
+            | READ_WIKI_PAGE
+            | FIND_WIKI_PAGES
+            | FIND_WIKI_PAGE_VERSIONS
             | READ_BLOCKS
             | FIND_BLOCKS
     )
@@ -167,6 +188,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         // `project.read` pair takes the configured fallback (`Limits::effective`).
         LIST_PROJECTS => Some("project"),
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => Some("memory"),
+        name if wiki::TOOLS.contains(&name) => Some("wiki"),
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
         _ => None,
     }
@@ -182,6 +204,26 @@ pub fn module_for(name: &str) -> Option<&'static str> {
 /// membership authority does not carry, and cannot silently drop one it does.
 pub fn definitions() -> Value {
     Value::Array(SERVED.iter().map(|&name| definition(name)).collect())
+}
+
+/// Whether one deployment OFFERS `name`: a member of [`SERVED`] whose module
+/// it configured. Only `wiki` can be absent (ADR-1851): with no `WIKI_HOST`
+/// the six wiki tools are left out of `tools/list` and a call of one is the
+/// unknown-tool error, so a client never sees a tool that cannot work here.
+pub fn offered(name: &str, wiki: bool) -> bool {
+    is_served(name) && (wiki || module_for(name) != Some("wiki"))
+}
+
+/// The `tools/list` payload one deployment sends: [`definitions`], less any
+/// tool it does not [`offered`].
+pub fn offered_definitions(wiki: bool) -> Value {
+    Value::Array(
+        SERVED
+            .iter()
+            .filter(|&&name| offered(name, wiki))
+            .map(|&name| definition(name))
+            .collect(),
+    )
 }
 
 /// One catalogue entry.
@@ -272,10 +314,11 @@ fn definition(name: &str) -> Value {
                 "required": ["expect_version", "to"],
             }),
         ),
-        LIST_PROJECTS => list_definition(),
+        LIST_PROJECTS => list::definition(),
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => {
             memory::definition(name)
         }
+        name if wiki::TOOLS.contains(&name) => wiki::definition(name),
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => {
             block::definition(name)
         }
@@ -288,31 +331,6 @@ fn definition(name: &str) -> Value {
         "description": description,
         "inputSchema": input_schema,
     })
-}
-
-/// `list_projects`' catalogue entry, split out of [`definition`] for the
-/// function-size ceiling.
-fn list_definition() -> (&'static str, &'static str, Value) {
-    (
-        "List your projects",
-        "List the projects you may reach: every organisation project one of \
-         your teams is granted, with `access` read or readWrite, and your own \
-         private and local projects, with `access` owner. Each entry carries \
-         `name`, `id`, `status` (active or archived), `kind` (root, project, \
-         private or local) and `access`. \
-         Needs no x-yadgar-project header. Takes no arguments except \
-         `page_token`, the `next_page_token` of the previous page.",
-        json!({
-            "type": "object",
-            "properties": {
-                "page_token": {
-                    "type": "string",
-                    "description": "The next_page_token a previous call answered",
-                },
-            },
-            "additionalProperties": false,
-        }),
-    )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -356,12 +374,17 @@ pub struct Output {
 /// (ADR-1785 OQ1): `find_tasks` names a descendant's rows from it, and a by-id
 /// write is checked against it ([`child`]).
 ///
-/// `memory` is reached only by the five memory tools, and `block` only by the
-/// five block tools: [`module_for`] names the upstream, so a tool routed here
-/// and a bucket spent elsewhere cannot happen.
+/// `memory` is reached only by the five memory tools, `wiki` only by the six
+/// wiki tools and `block` only by the five block tools: [`module_for`] names
+/// the upstream. `wiki` is `None` where the deployment configured none, and a
+/// wiki tool is then unknown (ADR-1851). [`MemoryHop::queued`] routes
+/// `create_memory` (queue QU8).
+///
+#[allow(clippy::too_many_arguments)] // One per hop the tools reach, then the call.
 pub async fn call(
     task: &TaskUpstream,
-    memory: &MemoryUpstream,
+    memory: MemoryHop<'_>,
+    wiki: Option<&WikiUpstream>,
     block: &BlockUpstream,
     scope: Scope,
     name: &str,
@@ -381,6 +404,10 @@ pub async fn call(
     }
     match module_for(name) {
         Some("memory") => return memory::call(memory, scope, name, args).await,
+        Some("wiki") => {
+            let wiki = wiki.ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+            return wiki::call(wiki, scope, name, args).await;
+        }
         Some("block") => return block::call(block, scope, name, args).await,
         _ => {}
     }

@@ -1,0 +1,455 @@
+// THE STORAGE CONTRACT for wiki pages, served by wiki-db. Only the wiki module
+// calls this service (D4, ADR-0610). Agents and the gateway call
+// yadgar.wikiapi.v1.WikiService, served by wiki.
+//
+// EVERY REFUSAL AND SEMANTIC CHANGE wiki-db enforces is documented on the
+// message or field it applies to (ADR-1621). Each one counts as breaking under
+// ADR-1257. No refusal here carries a reason token.
+//
+// RULES THAT APPLY TO EVERY RPC:
+//   - Idempotency (D9). A repeated key with the same payload replays the
+//     first answer. The same key with a different payload is
+//     INVALID_ARGUMENT. A key already used for another RPC is
+//     INVALID_ARGUMENT. A key longer than 255 characters is INVALID_ARGUMENT.
+//     An empty key records no claim. Each write names its payload below.
+//   - The replay window (ADR-1722 BGQ11). wiki-db keeps the claim of each
+//     idempotency key for at least the replay window, then its claim sweep
+//     erases it. The window is `retention.claimDays`, a chart value that every
+//     install sets and that has no default; its length is not stated here.
+//     After the window the claim may be gone, and the same key is a new
+//     write: a CreateWikiPage creates a second page, and an UpdateWikiPage or
+//     DeleteWikiPage is refused on its expect_version. A caller that retries
+//     later than the window must read before it writes again.
+//   - Reads (GetWikiPage, BatchGetWikiPages, ListWikiPages,
+//     ListWikiPageVersions, GetWikiPageVersion) refuse a Scope whose
+//     owner_reads_own_record states no value with INVALID_ARGUMENT, as
+//     yadgar.common.v1.Scope states.
+//   - Read reach: the D12 ladder, ADR-0522's owner arm, and the PROJECT arm
+//     (ADR-1672): a PROJECT-visible page is readable inside Scope.project_id,
+//     the project every read already filters on. The PROJECT arm applies only
+//     when wiki-db's chart states that the gateway enforces project
+//     membership and org grants (projectValidation enforcing); otherwise a
+//     PROJECT page reads as owner-only (yadgar.common.v1.Visibility; wiki
+//     plan WO18 (g)). wiki-db reads no membership table: the gateway's
+//     project check, run before any module is called, is the membership
+//     source (WO18 (a)). Write reach is the owner.
+//   - A soft-deleted page is hidden from every read and refuses every write,
+//     exactly as a missing one (D26).
+//   - Contention (ADR-1616, ADR-1638). A write that meets a deadlock (SQLSTATE
+//     40P01) is retried whole up to 3 times; on the fourth deadlock it answers
+//     UNAVAILABLE. A lock that is not available (SQLSTATE 55P03) answers
+//     UNAVAILABLE with no retry.
+syntax = "proto3";
+
+package yadgar.wiki.v1;
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "yadgar/common/v1/common.proto";
+import "yadgar/tag/v1/tag.proto";
+
+message WikiPage {
+  yadgar.common.v1.Meta meta = 1;
+
+  // Display name. NOT an identifier and NOT unique — ten pages may share one
+  // (D42). The corpus is kept clean by the three-scope dedup and surprise gate
+  // (D41), not by a uniqueness constraint, which never caught "deploy-notes" vs
+  // "deploy_notes" anyway. Name -> URN resolution is an INDEX on this column
+  // (project_id, name, id), never a second table. The reach and summary
+  // columns are read from the row, so the index is not covering (ADR-1670).
+  // A name is matched byte for byte, with no normalisation. At most 255 code
+  // points; may be empty.
+  string name = 16;
+  // What a reader sees. 1 to 256 code points.
+  string title = 17;
+  // At most 1,048,576 UTF-8 bytes (ADR-1679).
+  string content = 18;
+  // Free text. At most 64 code points.
+  string category = 19;
+  // Tag ids (`yadgar:tag:<uuid>`), never names (ADR-1796). The writer stores
+  // the ids ResolveTags returned (ResolvedTag.id), distinct, in
+  // first-occurrence order. A later alias is followed at read time; a stored
+  // id is never rewritten. At most 32 entries.
+  repeated string tags = 20;
+
+  // Outbound references, stored as URNs that the caller supplies (WQ8 (a)).
+  // Each matches `^yadgar:[a-z-]+:.+$` and is at most 160 bytes; at most 100
+  // entries. The format is checked, not the target: a link may dangle (O7). A
+  // module owns only its own outbound edges; reverse lookup is a fanout (O4).
+  repeated string links = 21;
+}
+
+// One row of a ListWikiPages page: what a caller filters on, never the body
+// (D48). Fetch bodies with BatchGetWikiPages.
+message WikiPageSummary {
+  string id = 1;
+  uint64 version = 2;
+  string name = 3;
+  string title = 4;
+  string category = 5;
+  // Tag ids (`yadgar:tag:<uuid>`, ADR-1796), never names.
+  repeated string tags = 6;
+  yadgar.common.v1.Visibility visibility = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // The UTF-8 length of content, as stored on every write.
+  uint64 content_bytes = 9;
+}
+
+// REFUSALS (ADR-1621), each INVALID_ARGUMENT naming the field:
+//   - A non-empty Meta field this comment does not name as ignored or read:
+//     project_id, owner_user_id, created_by, updated_by, deleted_at or
+//     derived_from. wiki-db assigns them.
+//   - The team rule: TEAM needs a meta.team_id that is one of
+//     Scope.team_ids. PRIVATE, PROJECT and ORG need an empty meta.team_id.
+//   - A field over its bound, as stated on WikiPage: content over 1,048,576
+//     UTF-8 bytes; a title of 0 or more than 256 code points; a name over 255
+//     code points; a category over 64 code points; more than 32 tags; more
+//     than 100 links, or a link that does not match `^yadgar:[a-z-]+:.+$` or
+//     is over 160 bytes.
+//   - A key longer than 255 characters (wiki refuses it first).
+//   - The same key with a different payload, or a key used for another RPC
+//     (D9).
+// A deadlock on the fourth attempt, or a lock that is not available, is
+// UNAVAILABLE (see Contention in the file header).
+// The payload the key covers: name, title, content, category, tags (in
+// order), links (in order), meta.visibility and meta.team_id.
+//
+// wiki-db assigns the id `yadgar:wiki:<uuidv7>`, version 1, the owner,
+// created_by and the project from Scope, and writes version row 1 in the same
+// transaction.
+message CreateWikiPageRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  // meta.id, version, created_at and updated_at are ignored on input.
+  // meta.visibility and meta.team_id are read. VISIBILITY_UNSPECIFIED stores
+  // PROJECT in an org project (ProjectKind ORG), and PRIVATE in an owned
+  // project (yadgar.project.v1.ProjectKind PRIVATE or LOCAL, ADR-1781) or
+  // with no project (ADR-1672). A project whose kind wiki-db cannot establish
+  // stores PRIVATE (fail closed, ADR-1818). PROJECT set in an owned project
+  // is readable inside that project like any PROJECT page, when the PROJECT
+  // arm applies (see the file header).
+  WikiPage page = 3;
+}
+message CreateWikiPageResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// REFUSALS (ADR-1621):
+//   - The CAS refusal: see expect_version.
+//   - The mask: see update_mask.
+//   - A masked field over its bound, with the bounds stated on
+//     CreateWikiPageRequest: INVALID_ARGUMENT naming the field.
+//   - caller_fingerprint not empty and not 32 bytes: INVALID_ARGUMENT.
+//   - A key longer than 255 characters: INVALID_ARGUMENT (wiki refuses it
+//     first).
+//   - The same key with a different payload, or a key used for another
+//     RPC: INVALID_ARGUMENT (D9).
+//   - A deadlock on the fourth attempt, or a lock that is not available:
+//     UNAVAILABLE (see Contention in the file header).
+//   - A seeded page (ADR-1706): once wiki-db stores an origin (the seeds
+//     plan's SD-W2), an update of a seeded page gets the CAS refusal, with the
+//     same text and no token. wiki refuses it first with SEEDED_READ_ONLY.
+// The payload the key covers: id, expect_version, the mask paths sorted, and
+// the value of each masked field. It excludes caller_fingerprint.
+message UpdateWikiPageRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  // Mismatch returns FAILED_PRECONDITION; the caller re-reads, recomputes, and
+  // retries. Recomputation must be idempotent.
+  //
+  // One FAILED_PRECONDITION text answers a version mismatch, a missing or
+  // deleted row, and a row out of write reach; the reason is not told apart,
+  // and the message carries no reason token.
+  uint64 expect_version = 4;
+  // Only the fields the mask names are read. Meta is not read.
+  WikiPage page = 5;
+  // Allowed paths: name, title, content, category, tags, links. Any other
+  // path, or an empty mask, is INVALID_ARGUMENT. Every successful update adds
+  // 1 to version and writes the version row of the new version in the same
+  // transaction.
+  google.protobuf.FieldMask update_mask = 6;
+
+  // THE CALLER FINGERPRINT (ADR-1051), with the rules of
+  // yadgar.task.v1.UpdateTaskRequest.caller_fingerprint: what wiki sent this
+  // write in answer to, as 32 raw SHA-256 bytes. Its derivation is stated on
+  // LookupWriteRequest.caller_fingerprint, and these bytes must equal the ones
+  // the same call sent to LookupWrite.
+  //
+  // EMPTY MEANS ABSENT. Present, it must be exactly 32 bytes, or the write is
+  // refused with INVALID_ARGUMENT. The claim stores it beside the claim's own
+  // request fingerprint.
+  //
+  // IT DECIDES A CLAIM COLLISION WHEN IT CAN. When this key is already
+  // claimed and BOTH the stored claim and this request carry a caller
+  // fingerprint, that comparison decides: equal replays the recorded outcome,
+  // even when the store payload differs (a retry that raced a concurrent edit
+  // computes another patched body); different is refused with
+  // INVALID_ARGUMENT. Otherwise the store's own request fingerprint decides.
+  bytes caller_fingerprint = 7;
+}
+message UpdateWikiPageResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// Addressed by URN only. There is no by-name arm: a name is not unique (D42), so
+// a by-name get would have to pick one of several matches. Named entry points are
+// bookmarks, which map a stable name to a URN per scope (D41). Find pages by
+// name with ListWikiPagesRequest.name.
+//
+// REFUSALS (ADR-1621): a Scope whose owner_reads_own_record states no value is
+// INVALID_ARGUMENT. An unknown, deleted or out-of-reach id is NOT_FOUND.
+message GetWikiPageRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+}
+message GetWikiPageResponse {
+  WikiPage page = 1;
+}
+
+// REFUSALS (ADR-1621): a Scope whose owner_reads_own_record states no value is
+// INVALID_ARGUMENT.
+message BatchGetWikiPagesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // At most 500. Asking for more than 500 is INVALID_ARGUMENT, before anything
+  // is read. When the encoded response would pass 4,194,304 bytes, the answer
+  // is RESOURCE_EXHAUSTED with a message that contains "<n> of <m>": n
+  // records fit, in request order, of the m found (D56).
+  repeated string ids = 2;
+}
+message BatchGetWikiPagesResponse {
+  // A REQUESTED ID THAT MATCHES NOTHING IS OMITTED, and the response is still
+  // `Ok`. Absence is the negative answer: no such page, none visible at this
+  // scope, or soft-deleted (D26) — deliberately indistinguishable, because an
+  // answer that told them apart would report the existence of a record the
+  // caller may not see. An empty list is a valid answer, not an error.
+  //
+  // WHAT THE CONSUMER OWES: MATCH BY `meta.id`, NEVER BY POSITION. This list is
+  // SPARSE and carries NO ORDER GUARANTEE — it is shorter than `ids` whenever
+  // anything is missing — so index-aligned iteration pairs the wrong id with the
+  // wrong page and reports it as success. That is a live hazard here: a batch of
+  // URNs is how a link fan-out is resolved, so the mistake renders one page's
+  // body under another page's link. Nothing about it fails to compile, which is
+  // why the rule is stated on the message a consumer receives rather than left
+  // to be noticed (ADR-0512). A caller that needs to know WHICH ids were missing
+  // subtracts what came back from what it asked for.
+  repeated WikiPage pages = 1;
+}
+
+// One verb. Owner-only, soft (D26). No version row is written. After a
+// delete, the page and every one of its versions read NOT_FOUND.
+//
+// REFUSALS (ADR-1621):
+//   - The CAS refusal: one FAILED_PRECONDITION text, with no reason token, for
+//     a version mismatch, a missing or deleted row, and a caller that is not
+//     the owner, as UpdateWikiPageRequest.expect_version describes.
+//   - caller_fingerprint not empty and not 32 bytes: INVALID_ARGUMENT.
+//   - A key longer than 255 characters: INVALID_ARGUMENT (wiki refuses it
+//     first).
+//   - The same key with a different payload, or a key used for another
+//     RPC: INVALID_ARGUMENT (D9).
+//   - A deadlock on the fourth attempt, or a lock that is not available:
+//     UNAVAILABLE (see Contention in the file header).
+//   - A seeded page (ADR-1706): once wiki-db stores an origin (the seeds
+//     plan's SD-W2), a delete of a seeded page gets the CAS refusal, with the
+//     same text and no token. wiki refuses it first with SEEDED_READ_ONLY.
+// The payload the key covers: id and expect_version. It excludes
+// caller_fingerprint.
+message DeleteWikiPageRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+
+  // THE CALLER FINGERPRINT (ADR-1051), with exactly the rules on
+  // UpdateWikiPageRequest.caller_fingerprint: empty means absent, any length
+  // other than 32 is INVALID_ARGUMENT, the claim stores it, it decides a claim
+  // collision when both sides carry one, and the store's request fingerprint
+  // excludes it.
+  bytes caller_fingerprint = 5;
+}
+message DeleteWikiPageResponse {}
+
+// REFUSALS: a Scope whose owner_reads_own_record states no value is
+// INVALID_ARGUMENT. Deleted and out-of-reach pages are never listed.
+message ListWikiPagesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // 0 -> 50; above 500 -> 500.
+  int32 page_size = 2;
+  string page_token = 3;
+  // Exact, byte-for-byte match on WikiPage.name, with no normalisation:
+  // "deploy-notes" and "deploy_notes" are different names (ADR-1670). Absent
+  // lists every page. The D42 name index. Several pages may match.
+  optional string name = 4;
+  // Alias-expanded tag id sets (`yadgar:tag:<uuid>`, ADR-1796, ADR-1799),
+  // never names: a page qualifies when its stored tags hold at least one id
+  // of every set. wiki-db makes no tag call: wiki expands names with one tag
+  // ExpandTags call first.
+  repeated yadgar.tag.v1.TagIdSet require_tags = 5;
+}
+message ListWikiPagesResponse {
+  // Keyset order on id (UUIDv7, so creation order).
+  repeated WikiPageSummary pages = 1;
+  string next_page_token = 2;
+}
+
+// One row of a ListWikiPageVersions page. No body (D48).
+message WikiPageVersionSummary {
+  uint64 version = 1;
+  string title = 2;
+  string updated_by = 3;
+  google.protobuf.Timestamp created_at = 4;
+  // The UTF-8 length of that version's content.
+  uint64 content_bytes = 5;
+}
+
+// History reads are gated on the CURRENT page's read reach: a version is
+// readable exactly when the page is.
+//
+// REFUSALS: a Scope whose owner_reads_own_record states no value is
+// INVALID_ARGUMENT. An unknown, deleted or out-of-reach page is NOT_FOUND,
+// with one text for every case, so a history read is no existence oracle.
+message ListWikiPageVersionsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  // 0 -> 50; above 500 -> 500.
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListWikiPageVersionsResponse {
+  // Newest first, keyset on version.
+  repeated WikiPageVersionSummary versions = 1;
+  string next_page_token = 2;
+}
+
+// Every successful create or update stores the whole page as a version row,
+// kept (ADR-1668). Version 1 is the create, and the current version equals
+// the page. A restore is a read of an old version plus a compare-and-set
+// UpdateWikiPage.
+//
+// REFUSALS: a Scope whose owner_reads_own_record states no value is
+// INVALID_ARGUMENT. An unknown, deleted or out-of-reach page, and a version
+// the page never had, are NOT_FOUND, with the one text that
+// ListWikiPageVersionsRequest states.
+message GetWikiPageVersionRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  uint64 version = 3;
+}
+message GetWikiPageVersionResponse {
+  // page.meta.version is the version asked for.
+  WikiPage page = 1;
+}
+
+// The write RPC a claim was recorded for. Each value names the WikiDbService
+// RPC, not the logic-service RPC that called it: wiki's EditWikiPage writes
+// through UpdateWikiPage, and RemoveWikiPage through DeleteWikiPage.
+enum WriteRpc {
+  // Refused with INVALID_ARGUMENT.
+  WRITE_RPC_UNSPECIFIED = 0;
+  WRITE_RPC_CREATE_WIKI_PAGE = 1;
+  WRITE_RPC_UPDATE_WIKI_PAGE = 2;
+  WRITE_RPC_DELETE_WIKI_PAGE = 3;
+}
+
+// Look up a recorded write by its idempotency key, without writing (ADR-1051),
+// as yadgar.task.v1.LookupWriteRequest.
+//
+// WHY IT EXISTS. wiki reads a page before it edits or removes it. A same-key
+// retry whose first attempt was applied can then fail that read, or fail a
+// check made on what the read returned, before the store ever sees the key.
+// This RPC lets wiki ask the claim ledger first, so the retry is replayed (D9)
+// rather than refused.
+message LookupWriteRequest {
+  // As on every WikiDbService RPC.
+  yadgar.common.v1.Scope scope = 1;
+
+  // THE KEY TO LOOK UP. AN EMPTY KEY IS REFUSED WITH INVALID_ARGUMENT: a write
+  // with no key records no claim, so a lookup of one could only ever miss.
+  yadgar.common.v1.Idempotency idempotency = 2;
+
+  // The write RPC the caller is about to make. WRITE_RPC_UNSPECIFIED is
+  // refused with INVALID_ARGUMENT.
+  WriteRpc rpc = 3;
+
+  // THE CALLER FINGERPRINT: REQUIRED, EXACTLY 32 BYTES. Empty, or any other
+  // length, is refused with INVALID_ARGUMENT. The same bytes travel on the
+  // write that follows a miss (UpdateWikiPageRequest.caller_fingerprint,
+  // DeleteWikiPageRequest.caller_fingerprint).
+  //
+  // THE DERIVATION (ADR-1051 rule 5). wiki computes SHA-256 over the
+  // concatenation of:
+  //   1. the fully-qualified gRPC method path of the yadgar.wikiapi.v1
+  //      WikiService RPC it is serving, as UTF-8 bytes — exactly
+  //      "/yadgar.wikiapi.v1.WikiService/EditWikiPage" or
+  //      "/yadgar.wikiapi.v1.WikiService/RemoveWikiPage";
+  //   2. one 0x00 byte;
+  //   3. the prost encoding of the wikiapi request message as decoded, with
+  //      `scope` and `idempotency` set to absent, and the `update_mask` paths
+  //      sorted and deduplicated.
+  //
+  // It is a re-encoding of the decoded message, not the bytes on the wire.
+  // It is computed after wiki's request-only checks and before any read of
+  // the page or any patch computation, so a patch retry compares the patch,
+  // not the computed body. Known-answer tests in wiki pin the bytes.
+  bytes caller_fingerprint = 4;
+}
+
+// The recorded outcome, or nothing.
+//
+// AN UNSET `outcome` IS A MISS, AND IT ARRIVES AS OK, never as an error
+// status. A HIT RETURNS THE OUTCOME EXACTLY AS RECORDED, set in the arm that
+// matches the request's `rpc`.
+message LookupWriteResponse {
+  oneof outcome {
+    CreateWikiPageResponse create = 1;
+    UpdateWikiPageResponse update = 2;
+    DeleteWikiPageResponse delete = 3;
+  }
+}
+
+// Coarse, domain-shaped, one call per business operation and per transaction
+// (D5). No generic query, no exposed begin/commit.
+service WikiDbService {
+  rpc CreateWikiPage(CreateWikiPageRequest) returns (CreateWikiPageResponse);
+  rpc UpdateWikiPage(UpdateWikiPageRequest) returns (UpdateWikiPageResponse);
+  rpc GetWikiPage(GetWikiPageRequest) returns (GetWikiPageResponse);
+  // Batch reads exist so a fanout never becomes an N+1 across the network.
+  rpc BatchGetWikiPages(BatchGetWikiPagesRequest) returns (BatchGetWikiPagesResponse);
+  // The page is soft-deleted (D26). wiki-db erases the page row and every
+  // version row once deleted_at is older than retention.tombstoneDays, a
+  // chart value that every install sets and that has no default (ADR-1719).
+  // After the erase no operator can restore the page, and every read answers
+  // as for an id that never existed: GetWikiPage and the history reads answer
+  // NOT_FOUND, and ListWikiPages does not return it.
+  //
+  // WHAT A CALLER SEES AFTER THE ERASE. A same-key retry of this RPC is
+  // replayed from its claim for as long as the claim is kept (see the replay
+  // window in the file header), and the claim does not need the row, so the
+  // retry answers as the first attempt did. Once the claim is gone, the same
+  // key is a new write, and it is refused with FAILED_PRECONDITION, with the
+  // same code and the same text as for an id that never existed.
+  rpc DeleteWikiPage(DeleteWikiPageRequest) returns (DeleteWikiPageResponse);
+  // Summaries only (D48); bodies come from BatchGetWikiPages.
+  rpc ListWikiPages(ListWikiPagesRequest) returns (ListWikiPagesResponse);
+  rpc ListWikiPageVersions(ListWikiPageVersionsRequest) returns (ListWikiPageVersionsResponse);
+  rpc GetWikiPageVersion(GetWikiPageVersionRequest) returns (GetWikiPageVersionResponse);
+
+  // Look up a write's claim by its idempotency key (ADR-1051).
+  //
+  // A READ. It takes no lock. wiki-db's claim stays authoritative: a miss here
+  // followed by a collision at the write's claim is decided there, by the
+  // rules on UpdateWikiPageRequest.caller_fingerprint.
+  //
+  // THE CLAIM IS FOUND BY EQUALITY ON (project_id, user_id, idempotency key),
+  // taken from `scope` and `idempotency`. The page's reach takes no part.
+  //
+  // A HIT IS REFUSED WITH INVALID_ARGUMENT when the claim was recorded for
+  // another write RPC than `rpc`, or stores a caller fingerprint that differs
+  // from the request's. A claim recorded for the same `rpc` that stores no
+  // caller fingerprint replays.
+  //
+  // KEYS ARE KEPT FOR THE REPLAY WINDOW, `retention.claimDays`, and then the
+  // claim sweep erases them. A key the sweep has erased is a miss.
+  rpc LookupWrite(LookupWriteRequest) returns (LookupWriteResponse);
+}

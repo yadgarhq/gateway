@@ -68,6 +68,30 @@ yadgar/tagapi/v1
 # import (memory M17), the closure brings it.
 yadgar/memoryapi/v1
 
+# The wiki module's logic tier (wiki W6). This gateway is a CLIENT of
+# `WikiService`, called from the six wiki tools: `create_wiki_page`,
+# `read_wiki_page`, `find_wiki_pages`, `find_wiki_page_versions`,
+# `edit_wiki_page` and `remove_wiki_page` (ADR-1671). Listed for the reason the
+# paths above are. The closure brings `yadgar/wiki/v1`, whose `WikiPage`,
+# `WikiPageSummary` and `WikiPageVersionSummary` the responses reuse, and
+# `yadgar/tag/v1`, which is already here.
+#
+# NOTHING HERE REACHES `WikiDbService`, which `yadgar/wiki/v1` declares. That
+# is `wiki`'s own upstream, as `MemoryDbService` is `memory`'s; build.rs
+# compiles the file for the messages only.
+yadgar/wikiapi/v1
+
+# The queue module's logic tier (queue QU8). This gateway is a CLIENT of
+# `QueueService`, and only of `DeliverNotices`, called beside every attested
+# `tools/call` to attach pending notices to the answer (ADR-1701 QQ4). Listed
+# for the reason the paths above are. The closure brings `yadgar/queue/v1`,
+# whose `Notice`, `NoticeStage` and `WriteTarget` the response reuses.
+#
+# NOTHING HERE REACHES `QueueDbService` or `WriteSinkService`, which these two
+# files declare. They are `queue`'s and `write`'s own hops; build.rs compiles
+# `queue.proto` for the messages only.
+yadgar/queueapi/v1
+
 # The block module's logic tier (block B6). This gateway is a CLIENT of
 # `BlockService`, called from the five block tools: `create_block`,
 # `read_blocks`, `find_blocks`, `edit_block` and `remove_block` (ADR-1692).
