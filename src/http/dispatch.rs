@@ -13,6 +13,7 @@
 //! [`super::call`]'s, and none of that is reachable from a route arm.
 
 use super::answer::*;
+use super::call::notices;
 use super::call::*;
 use super::gate::*;
 use super::*;
@@ -110,9 +111,7 @@ pub(super) async fn handle(
 
     match request.method.as_str() {
         DISCOVER => measured(DISCOVER, || discover(&id)),
-        TOOLS_LIST => measured(TOOLS_LIST, || {
-            tools_list(&id, state.tools_poll_interval, state.wiki.is_some())
-        }),
+        TOOLS_LIST => measured(TOOLS_LIST, || tools_list(&id, &state)),
         // observe-coverage: exempt — every path out of `tools_call` records, or is
         // unrecorded by the same rule as the unknown-method arm above. An unresolved
         // tool name (dispatch.rs:251, from `resolved_tool`) records NOTHING,
@@ -155,13 +154,19 @@ pub(super) async fn handle(
 /// key is absent, so this addition is safe if it lands before or after that
 /// client's own change.
 ///
-/// `wiki` is whether this deployment configured a wiki: without one the six
-/// wiki tools are not listed (ADR-1851, [`tools::offered`]).
-pub(super) fn tools_list(id: &Value, poll_interval: std::time::Duration, wiki: bool) -> Value {
+/// Without a wiki the six wiki tools are not listed (ADR-1851,
+/// [`tools::offered`]); with a queue `create_memory` describes its queued
+/// answer (queue QU8, [`tools::queued_catalogue`]).
+pub(super) fn tools_list(id: &Value, state: &AppState) -> Value {
+    let poll_interval = state.tools_poll_interval;
+    let mut catalogue = tools::offered_definitions(state.wiki.is_some());
+    if state.queue.is_some() {
+        catalogue = tools::queued_catalogue(catalogue);
+    }
     mcp::result(
         id,
         as_object(json!({
-            "tools": tools::offered_definitions(wiki),
+            "tools": catalogue,
             // Cacheable by anyone: the tool list is identical for every caller
             // of one deployment. It becomes `cacheScope: "private"` the day a
             // tool is gated on who is asking.
@@ -332,9 +337,7 @@ pub(super) async fn tools_call(
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     // The NAME the claim resolved to, never the id, and the read set.
     let (resolution, reach) = named(attested.resolution);
-    let wiki = state.wiki.as_ref();
-    let outcome = tools::call(&state.task, &state.memory, wiki, scope, name, &args, &reach).await;
-    let (status, rows, payload) = shape(id, outcome);
+    let (status, rows, payload) = with_notices(&state, id, scope, name, &args, &reach).await;
     let claimed = header(headers, "x-yadgar-project").unwrap_or_default();
     let payload = with_resolution(payload, claimed, resolution);
 
@@ -359,6 +362,33 @@ pub(super) async fn tools_call(
         rendered,
     )
         .into_response()
+}
+
+/// One tool's shaped answer, with the caller's notices attached (queue QU8).
+///
+/// **THE NOTICE FETCH RUNS BESIDE THE TOOL, not after it**, and only from
+/// here: after attestation and the throttle, so a refused or throttled call
+/// fetches nothing. Joined before `with_resolution`, success or tool error,
+/// so the resolution note follows the notice items. Split out of
+/// [`tools_call`] for the function-size ceiling.
+async fn with_notices(
+    state: &AppState,
+    id: &Value,
+    scope: crate::pb::yadgar::common::v1::Scope,
+    name: &str,
+    args: &Value,
+    reach: &[(String, String)],
+) -> (&'static str, u32, Value) {
+    let memory = tools::MemoryHop {
+        upstream: &state.memory,
+        queued: state.queue.is_some(),
+    };
+    let fetch = notices::fetched(state.queue.as_ref(), &scope);
+    let wiki = state.wiki.as_ref();
+    let run = tools::call(&state.task, memory, wiki, scope.clone(), name, args, reach);
+    let (outcome, delivered) = tokio::join!(run, fetch);
+    let (status, rows, payload) = shape(id, outcome);
+    (status, rows, notices::with_notices(payload, &delivered))
 }
 
 /// The read set: each project id with the caller's name for it.

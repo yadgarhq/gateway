@@ -44,6 +44,7 @@ fn state() -> Arc<AppState> {
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         // Never reached either: identity comes from a trusted header on this path,
         // so no credential is resolved and nothing is cached.
         credentials: yadgar_gateway::attest::Credentials::new(std::time::Duration::from_secs(30)),

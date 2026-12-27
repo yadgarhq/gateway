@@ -10,7 +10,7 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{MemoryUpstream, TaskUpstream, WikiUpstream};
+use crate::upstream::{TaskUpstream, WikiUpstream};
 
 mod bounded;
 mod change;
@@ -25,6 +25,7 @@ mod view;
 mod wiki;
 
 use bounded::bounded;
+pub use memory::{queued_catalogue, Hop as MemoryHop};
 use view::status_name;
 pub use view::TaskView;
 pub use wiki::{
@@ -385,12 +386,12 @@ pub struct Output {
 /// write is checked against it ([`child`]).
 ///
 /// `memory` is reached only by the five memory tools and `wiki` only by the
-/// six wiki tools: [`module_for`] names the upstream, so a tool routed here
-/// and a bucket spent elsewhere cannot happen. `wiki` is `None` where the
-/// deployment configured none, and a wiki tool is then unknown (ADR-1851).
+/// six wiki tools: [`module_for`] names the upstream. `wiki` is `None` where
+/// the deployment configured none, and a wiki tool is then unknown
+/// (ADR-1851). [`MemoryHop::queued`] routes `create_memory` (queue QU8).
 pub async fn call(
     task: &TaskUpstream,
-    memory: &MemoryUpstream,
+    memory: MemoryHop<'_>,
     wiki: Option<&WikiUpstream>,
     scope: Scope,
     name: &str,

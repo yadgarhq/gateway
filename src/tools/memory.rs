@@ -10,9 +10,12 @@
 //! **NO ALIAS TOOLS** (ADR-1640). `memorize`, `forget`, `memory_get`,
 //! `memory_update` and `recall_memory` are not names here or in `SERVED`.
 //!
-//! **`create_memory` IS SYNCHRONOUS** (MO4 (a)): it calls `CreateMemory` and
-//! answers with the id and each tag's status. The queue plan's QU8 moves it to
-//! `SubmitMemory` (ADR-1701).
+//! **`create_memory` IS QUEUED WHERE THE DEPLOYMENT HAS A QUEUE** (queue QU8,
+//! ADR-1701 QQ3): it calls `SubmitMemory` and answers
+//! `{"queued":true,"job_id":J,"idempotency_key":K}`; a refusal reaches the
+//! caller later as a notice. With no queue (ADR-1851 step 1, [`Hop::queued`]
+//! false) it calls `CreateMemory` and answers with the id and each tag's
+//! status (MO4 (a)), as before QU8.
 //!
 //! **EVERY RPC RUNS UNDER ONE DEADLINE** of the chart's
 //! `memory.requestTimeoutSeconds`, through [`super::bounded`], which sends it
@@ -32,6 +35,28 @@ mod args;
 mod schema;
 mod view;
 
+/// The memory hop as one deployment configured it: the upstream, and whether
+/// `create_memory` is queued. `queued` is whether the deployment configured a
+/// queue (`QUEUE_HOST`), so the notice that reports a refused queued write
+/// can reach the caller.
+#[derive(Clone, Copy)]
+pub struct Hop<'a> {
+    pub upstream: &'a MemoryUpstream,
+    pub queued: bool,
+}
+
+/// The `tools/list` catalogue for a deployment that queues `create_memory`:
+/// `definitions` with that tool's description stating the queued answer.
+pub fn queued_catalogue(mut definitions: Value) -> Value {
+    let create = definitions
+        .as_array_mut()
+        .and_then(|tools| tools.iter_mut().find(|t| t["name"] == CREATE_MEMORY));
+    if let Some(tool) = create {
+        tool["description"] = Value::from(schema::CREATE_QUEUED);
+    }
+    definitions
+}
+
 /// One memory tool's catalogue entry: its title, description and
 /// `inputSchema`. The name is stamped by [`super::definition`].
 pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
@@ -50,11 +75,12 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
 /// Every argument check runs BEFORE the client is used, so a refused call
 /// reaches no upstream. The scope is the attested one, forwarded unchanged.
 pub(super) async fn call(
-    memory: &MemoryUpstream,
+    hop: Hop<'_>,
     scope: Scope,
     name: &str,
     args: &Value,
 ) -> Result<Output, ToolError> {
+    let memory = hop.upstream;
     let deadline = yadgar_dial::Deadline::after(memory.timeout());
     let who = (scope.request_id.clone(), name);
     let mut client = MemoryServiceClient::new(crate::upstream::request_id::carrying(
@@ -62,6 +88,17 @@ pub(super) async fn call(
         &scope.request_id,
     ));
     match name {
+        CREATE_MEMORY if hop.queued => {
+            let request = args::submit(args::create(scope, args, crate::idempotency_key)?);
+            let key = request.idempotency.clone().unwrap_or_default().key;
+            let resp = bounded(memory, deadline, &who, request, |r| client.submit_memory(r))
+                .await?
+                .into_inner();
+            Ok(Output {
+                content: view::queued(&resp.job_id, &key),
+                rows: 1,
+            })
+        }
         CREATE_MEMORY => {
             let request = args::create(scope, args, crate::idempotency_key)?;
             let resp = bounded(memory, deadline, &who, request, |r| client.create_memory(r))

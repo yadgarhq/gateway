@@ -148,6 +148,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tag,
         memory,
         wiki,
+        queue,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
@@ -176,6 +177,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         tag,
         memory,
         wiki,
+        queue,
         credentials,
         limiter,
         allowed_origins,

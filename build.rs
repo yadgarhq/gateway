@@ -152,6 +152,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // the six wiki tools call.
                 "proto/yadgar/wiki/v1/wiki.proto",
                 "proto/yadgar/wikiapi/v1/wikiapi.proto",
+                // THE QUEUE MODULE (queue QU8). `queue.proto` is compiled for
+                // the `Notice` message `queueapi.proto` reuses; its
+                // `QueueDbService` client goes unused for the reason given on
+                // `project.proto` above. `queueapi.proto` is the `QueueService`
+                // whose `DeliverNotices` the notice attach calls; its
+                // `WriteSinkService` is `write`'s hop and goes unused here.
+                "proto/yadgar/queue/v1/queue.proto",
+                "proto/yadgar/queueapi/v1/queueapi.proto",
             ],
             &includes[..],
         )?;

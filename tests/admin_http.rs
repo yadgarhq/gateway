@@ -435,6 +435,7 @@ async fn gateway_with(
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         // SHORT, AND NOT ZERO. Each test builds its own gateway, so nothing here
         // depends on a cached answer — but a zero would disable the cache and
         // make this suite exercise a path the deployment does not run.

@@ -115,6 +115,7 @@ fn state_with_admin(
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         credentials: Credentials::new(Duration::from_secs(30)),
         limiter: Limiter::new(
             // Nothing listens on port 1, so every call degrades onto the local

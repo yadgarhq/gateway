@@ -332,6 +332,40 @@ wiki:
     # `wiki.host`.
     domain: ""
 
+# THE QUEUE MODULE'S LOGIC TIER (queue QU8), the seventh gRPC upstream and the
+# second optional hop. ADR-1851 step 1: every `queue.*` key lands optional,
+# with no default host and no default port, so the parent chart can pin this
+# version before it states a `queue` block. With no `queue.host`, nothing about
+# `queue` renders: no QUEUE_* variable and no CA mount. The gateway then
+# fetches no notice and `create_memory` stays synchronous (`CreateMemory`).
+# With `queue.host` set, `create_memory` is queued through memory's
+# `SubmitMemory`, so set it only once memory's own queue hop is wired.
+#
+# Set `queue.host` (the queue Service, ADR-0705 R-c), `queue.port` (the module
+# port, 50052, as on the other six) and `queue.tls.enabled` together; the
+# template refuses a host without the other two. With TLS on,
+# `queue.tls.caSecret` (R-a) is required as well. None of the four is given a
+# value here, by design.
+queue:
+  # THE BOUND ON EACH NOTICE FETCH, in milliseconds, rendered as
+  # QUEUE_NOTICE_TIMEOUT_MILLISECONDS only when `queue.host` is set. The fetch
+  # runs beside every attested call, `recall`'s included (D11), so it is bounded
+  # well below the 16 s upstream default; a late fetch leaves the answer
+  # unchanged (fail open). 50..=1000.
+  noticeTimeoutMilliseconds: 250
+  # THE BREAKER (ADR-1703 QQ11): after this many consecutive failed or late
+  # fetches, the gateway skips the fetch for `noticeBreakerSeconds`. 1..=100.
+  noticeBreakerFailures: 5
+  # How long an open breaker skips the fetch, in seconds. 1..=600.
+  noticeBreakerSeconds: 30
+  tls:
+    # The key inside `queue.tls.caSecret` which holds the bundle, mounted as
+    # `ca.pem`.
+    caSecretKey: ca.crt
+    # The name queue's certificate is verified against, when it is NOT
+    # `queue.host`.
+    domain: ""
+
 # LEDGER 881: what happens to a call whose claimed workspace resolves to nothing.
 #
 # Neither value has a compiled-in default (ADR-0569) — the chart is the ONE source
@@ -401,7 +435,7 @@ projectValidation:
 # servers it reaches. This is what it PRESENTS to them, so they can authenticate
 # the caller rather than accepting anything that reaches the port.
 #
-# ONE LEAF FOR ALL SIX UPSTREAMS, and that is why it lives here rather than
+# ONE LEAF FOR ALL SEVEN UPSTREAMS, and that is why it lives here rather than
 # inside each `tls` block. `gateway-client-tls` is this process's identity, not a
 # property of the hop, so it is mounted once and every hop is pointed at the
 # same two files. The per-upstream flags still decide WHICH hops present it —
@@ -487,7 +521,7 @@ clientCertificate:
 # process would go on using its day-0 material until something restarted it
 # (ADR-0523).
 #
-# So the gateway hashes the TLS files it read at boot — the eight CA bundles, and
+# So the gateway hashes the TLS files it read at boot — the nine CA bundles, and
 # the client certificate and key it presents to its peers — and when one of
 # them changes it logs which, and the old and new fingerprint, waits out this
 # pod's splay, drains, and exits 0. Kubelet restarts the container and the new

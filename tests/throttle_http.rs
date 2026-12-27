@@ -123,6 +123,7 @@ async fn an_empty_bucket_is_429_with_an_exact_retry_after_and_a_record() {
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         // Never reached either: the trusted-header path resolves no credential, so
         // there is nothing to cache. Present because AppState holds it, not because
         // this file exercises it.

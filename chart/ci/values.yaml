@@ -53,6 +53,16 @@ wiki:
     enabled: true
     caSecret: wiki-tls
 
+# Queue QU8 (ADR-1851 step 1): every `queue.*` key is optional with no default
+# host or port, and nothing renders without `queue.host`. Stated here so the
+# chart's own checks render the hop.
+queue:
+  host: queue
+  port: 50052
+  tls:
+    enabled: true
+    caSecret: queue-tls
+
 # Block B6's K-8 expand (ADR-1851): the `block` keys the contract requires with
 # no chart default are declared and optional in this chart version, stated here
 # at the values the contract will require.

@@ -185,6 +185,22 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.wikiapi.v1.rs"));
             }
         }
+        pub mod queue {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.queue.v1.rs"));
+            }
+        }
+        pub mod queueapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.queueapi.v1.rs"));
+            }
+        }
     }
 }
 

@@ -525,6 +525,7 @@ fn state(iam: Channel, r: &Replica) -> Arc<yadgar_gateway::http::AppState> {
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        queue: None,
         credentials: Credentials::new(Duration::from_secs(30)),
         limiter: yadgar_gateway::limit::Limiter::new(
             "127.0.0.1:1",
