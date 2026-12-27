@@ -14,8 +14,9 @@ use std::time::Duration;
 /// through the CLI and `POST /project/create`, so no agent's catalogue names it.
 ///
 /// The five memory tools follow, in this order (memory M6, ADR-1640): the
-/// standard verbs, with no alias.
-const EXPECTED: [&str; 11] = [
+/// standard verbs, with no alias. The five block tools follow them (block B6,
+/// ADR-1692), in the same verb order.
+const EXPECTED: [&str; 16] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -27,12 +28,25 @@ const EXPECTED: [&str; 11] = [
     "find_memories",
     "edit_memory",
     "remove_memory",
+    "create_block",
+    "read_blocks",
+    "find_blocks",
+    "edit_block",
+    "remove_block",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
 /// refused memory call must not either.
 fn closed_memory() -> crate::upstream::MemoryUpstream {
     crate::upstream::MemoryUpstream::new(
+        tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        Duration::from_secs(16),
+    )
+}
+
+/// A `block` upstream that never dials, for `memory`'s reason.
+fn closed_block() -> crate::upstream::BlockUpstream {
+    crate::upstream::BlockUpstream::new(
         tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
         Duration::from_secs(16),
     )
@@ -45,7 +59,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_the_task_tools_list_projects_and_the_memory_tools() {
+fn the_served_set_is_the_task_tools_list_projects_the_memory_and_the_block_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -107,6 +121,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
     let err = match call(
         &channel,
         &closed_memory(),
+        &closed_block(),
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -307,6 +322,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
     match call(
         &channel,
         &closed_memory(),
+        &closed_block(),
         Scope::default(),
         name,
         &args,
@@ -1132,7 +1148,16 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let seen = Arc::new(hang::Seen::default());
         let task = TaskUpstream::new(hang::serve(hang::Task(Arc::clone(&seen))).await, BOUND);
         let started = Instant::now();
-        let outcome = call(&task, &closed_memory(), Scope::default(), name, &args, &[]).await;
+        let outcome = call(
+            &task,
+            &closed_memory(),
+            &closed_block(),
+            Scope::default(),
+            name,
+            &args,
+            &[],
+        )
+        .await;
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),
@@ -1198,6 +1223,15 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         ),
         ("SECRET_SCAN_INCOMPLETE: the scan did not finish", true),
         ("SECRET_DETECTEDX: x", false),
+        // proto v11.0.0 `common.proto`: agent-prompt's three (ADR-1625), seeds'
+        // SEEDED_READ_ONLY (ADR-1706) and block's BLOCK_BUDGET (ADR-1689).
+        ("UNRESOLVED_NAME: no candidate for \"x\"", true),
+        ("UNRESOLVED_DISCIPLINE: d", true),
+        ("AMBIGUOUS_LEVEL: two teams", true),
+        ("SEEDED_READ_ONLY: governed", true),
+        ("BLOCK_BUDGET: 10 blocks, 4096 of 16384 bytes", true),
+        ("BLOCK_BUDGETS: x", false),
+        ("SEEDED_READ_ONLYX: x", false),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
@@ -1251,6 +1285,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
     let text = match call(
         &task,
         &closed_memory(),
+        &closed_block(),
         Scope::default(),
         "find_tasks",
         &json!({}),
@@ -1323,7 +1358,16 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, &closed_memory(), scope, tool, &args, &[]).await;
+        let _ = call(
+            &task,
+            &closed_memory(),
+            &closed_block(),
+            scope,
+            tool,
+            &args,
+            &[],
+        )
+        .await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()

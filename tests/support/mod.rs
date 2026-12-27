@@ -77,17 +77,17 @@ mount --bind "$1/shared" /etc/yadgar/config/shared
 mount --bind "$1/gateway" /etc/yadgar/config/gateway
 exec "$2""#;
 
-/// A full, cleartext boot, down to the five upstream ports (`task`, `iam`,
-/// `project`, `tag`, `memory`) and the project registry's own cadence. Port 0 on both
+/// A full, cleartext boot, down to the six upstream ports (`task`, `iam`,
+/// `project`, `tag`, `memory`, `block`) and the project registry's own cadence. Port 0 on both
 /// listeners, because the cases in a
 /// target run in parallel. Every `*_HOST` is an address rather than a name, so
 /// no case depends on DNS: every dial is lazy (ADR-0532), so nothing needs to
-/// answer on it. The five gRPC `*_TLS_ENABLED` are stated as `"0"` rather
+/// answer on it. The six gRPC `*_TLS_ENABLED` are stated as `"0"` rather
 /// than left absent. `VALKEY_TLS_ENABLED` joins them (B-V3, ADR-0852):
 /// unlike `NATS_TLS_ENABLED`, which is only required once `NATS_URL` is set
 /// (absent here, so it is never reached), `YADGAR_VALKEY_ADDR` above is
 /// always required, so `VALKEY_TLS_ENABLED` is unconditionally required too.
-/// The five `*_REQUEST_TIMEOUT_SECONDS` carry the chart defaults (ADR-0925
+/// The six `*_REQUEST_TIMEOUT_SECONDS` carry the chart defaults (ADR-0925
 /// Q-C1): each is required with no binary default.
 /// `LISTEN_HEADER_READ_TIMEOUT_SECS` carries the chart default too (ADR-1006),
 /// for the same reason.
@@ -110,6 +110,8 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("TAG_PORT", "50054"),
         ("MEMORY_HOST", "127.0.0.1"),
         ("MEMORY_PORT", "50055"),
+        ("BLOCK_HOST", "127.0.0.1"),
+        ("BLOCK_PORT", "50056"),
         ("YADGAR_ALLOWED_ORIGINS", ""),
         ("YADGAR_TRUSTED_PROXY_CIDRS", ""),
         ("YADGAR_ALLOWED_ORIGINS_ALLOW_HTTP", "0"),
@@ -125,12 +127,14 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("PROJECT_TLS_ENABLED", "0"),
         ("TAG_TLS_ENABLED", "0"),
         ("MEMORY_TLS_ENABLED", "0"),
+        ("BLOCK_TLS_ENABLED", "0"),
         ("VALKEY_TLS_ENABLED", "0"),
         ("TASK_REQUEST_TIMEOUT_SECONDS", "16"),
         ("IAM_REQUEST_TIMEOUT_SECONDS", "30"),
         ("PROJECT_REQUEST_TIMEOUT_SECONDS", "30"),
         ("TAG_REQUEST_TIMEOUT_SECONDS", "30"),
         ("MEMORY_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("BLOCK_REQUEST_TIMEOUT_SECONDS", "16"),
         ("LISTEN_HEADER_READ_TIMEOUT_SECS", "10"),
         ("YADGAR_ADMIN_REFUSE_PRE_MINTED_USER_ID", "0"),
     ]

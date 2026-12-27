@@ -1,4 +1,5 @@
-//! The five gRPC upstreams: `task`, `iam`, `project`, `tag` and `memory`.
+//! The gRPC upstreams: `task`, `iam`, `project`, `tag` and `memory` here, and
+//! `block` in [`super::block`] (block B6), all six collected in [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -9,16 +10,16 @@
 use std::time::Duration;
 
 use yadgar_gateway::upstream::{
-    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+    self, BlockUpstream, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
 };
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the five hops uses, as this deployment configured it.
+/// What transport each of the six hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
-/// five can be cut over one at a time.** Nothing configured means the cleartext
+/// six can be cut over one at a time.** Nothing configured means the cleartext
 /// dial this gateway has always done.
 ///
 /// `.to_string()` on the way out. It dates from when `main` returned `Result`
@@ -34,6 +35,7 @@ pub struct Transports {
     pub project: Option<upstream::UpstreamTls>,
     pub tag: Option<upstream::UpstreamTls>,
     pub memory: Option<upstream::UpstreamTls>,
+    pub block: Option<upstream::UpstreamTls>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -44,10 +46,11 @@ pub fn transports() -> Result<Transports, Boxed> {
         project: read(upstream::PROJECT)?,
         tag: read(upstream::TAG)?,
         memory: read(upstream::MEMORY)?,
+        block: super::block::transport()?,
     })
 }
 
-/// The five dialled upstreams, each carrying the request timeout it was
+/// The six dialled upstreams, each carrying the request timeout it was
 /// dialled with as its ceiling (ADR-1019).
 pub struct Dialled {
     pub task: TaskUpstream,
@@ -55,6 +58,7 @@ pub struct Dialled {
     pub project: ProjectUpstream,
     pub tag: TagUpstream,
     pub memory: MemoryUpstream,
+    pub block: BlockUpstream,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -65,7 +69,7 @@ pub struct Dialled {
 /// the variable too, and the timeout refuses unset or outside 14..=59 naming the
 /// variable and its chart key (ADR-0925 Q-C1). Those are deployment mistakes,
 /// which is the class D69 says fails boot.
-fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
+pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     let host = env_required(&format!("{prefix}_HOST"))?;
     let port: u16 = env_required(&format!("{prefix}_PORT"))?
         .parse()
@@ -74,9 +78,9 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     Ok((host, port, timeout))
 }
 
-/// Dial the five upstreams.
+/// Dial the six upstreams.
 ///
-/// **ALL FIVE DIALS ARE LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
+/// **ALL SIX DIALS ARE LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
 /// bounded failure per request rather than a pod that never starts. `?` still
 /// stands on every line, and what it covers is configuration rather than
@@ -164,17 +168,21 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     );
     let memory = upstream::Upstream::new(memory, timeout);
 
+    // THE SIXTH (block B6), whose configuration and dial are its own file.
+    let block = super::block::dial(&tls.block).await?;
+
     Ok(Dialled {
         task,
         iam,
         project,
         tag,
         memory,
+        block,
     })
 }
 
 /// The one boot line each dial writes.
-fn announce(
+pub(super) fn announce(
     what: &'static str,
     host: &str,
     port: u16,

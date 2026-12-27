@@ -194,6 +194,9 @@ pub struct AppState {
     /// The `memory` logic service (memory M6). Reached ONLY by the five memory
     /// tools, through `tools::call`.
     pub memory: crate::upstream::MemoryUpstream,
+    /// The `block` logic service (block B6). Reached ONLY by the five block
+    /// tools, through `tools::call`.
+    pub block: crate::upstream::BlockUpstream,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

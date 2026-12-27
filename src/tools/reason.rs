@@ -19,7 +19,8 @@
 ///
 /// The four codes are ADR-1625's, as `common.proto`'s cross-module list
 /// states them: the two ADR-1042 named, plus NOT_FOUND (`UNKNOWN_TAG`) and
-/// RESOURCE_EXHAUSTED (`SECRET_SCAN_INCOMPLETE`, memory M6).
+/// RESOURCE_EXHAUSTED (`SECRET_SCAN_INCOMPLETE`, memory M6; `BLOCK_BUDGET`,
+/// block B6).
 ///
 /// Every other answer keeps tonic's rendering, which names the code. A token
 /// shape on any other code (UNAVAILABLE, say) is not a refusal and gets no
@@ -61,7 +62,7 @@ pub(crate) const TRANSPORT_FAILED: &str =
 /// listed there carries no token, so a token-shaped prefix that is not on this
 /// list is prose and keeps tonic's rendering. When a proto bump adds a token,
 /// extend this list in the same change.
-const REASON_TOKENS: [&str; 9] = [
+const REASON_TOKENS: [&str; 14] = [
     "VERSION_MISMATCH",
     "PATCH_COUNT_MISMATCH",
     "PATCH_RESULT_TOO_LARGE",
@@ -77,6 +78,18 @@ const REASON_TOKENS: [&str; 9] = [
     // scan that cannot finish is RESOURCE_EXHAUSTED.
     "SECRET_DETECTED",
     "SECRET_SCAN_INCOMPLETE",
+    // proto v11.0.0 `common.proto` (ADR-1625). Agent-prompt's three
+    // (agentpromptapi), listed with the proto bump that brought them, as this
+    // list's own rule says: NOT_FOUND and FAILED_PRECONDITION.
+    "UNRESOLVED_NAME",
+    "UNRESOLVED_DISCIPLINE",
+    "AMBIGUOUS_LEVEL",
+    // Seeds' FAILED_PRECONDITION on a live write to a seeded row (ADR-1706),
+    // relayed by `edit_block` and `remove_block` (block B6).
+    "SEEDED_READ_ONLY",
+    // Block's RESOURCE_EXHAUSTED over the owner budget (ADR-1689), relayed by
+    // `create_block` and `edit_block` (block B6).
+    "BLOCK_BUDGET",
 ];
 
 /// Whether `message` starts with one of [`REASON_TOKENS`] and a colon.

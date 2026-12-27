@@ -1,0 +1,115 @@
+// The block module's PUBLIC API, served by block over
+// yadgar.block.v1.BlockDbService (ADR-1652). Requests carry content fields
+// only: no Meta, and no `level`. A caller never names a level; a write makes a
+// USER row in Scope.project_id, and a read resolves (ADR-1618, ADR-1688).
+//
+// The refusal tokens BLOCK_BUDGET and SEEDED_READ_ONLY are on the cross-module
+// list in common.proto (ADR-1625). On every RPC, a call whose caller's deadline
+// (grpc-timeout) has passed answers DEADLINE_EXCEEDED or CANCELLED (ADR-1019).
+//
+// THE REPLAY WINDOW (ADR-1722). block-db keeps the claim of each idempotency
+// key for at least the replay window. The window is `retention.claimDays`, a
+// chart value that every install sets and that has no default. After the
+// window the claim may be gone, and the same key is a new write: a CreateBlock
+// of a live name is ALREADY_EXISTS, and an EditBlock or RemoveBlock is refused
+// on its expect_version. A caller that retries later than the window must read
+// before it writes again.
+syntax = "proto3";
+
+package yadgar.blockapi.v1;
+
+import "google/protobuf/field_mask.proto";
+import "yadgar/block/v1/block.proto";
+import "yadgar/common/v1/common.proto";
+
+message CreateBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): a committed key replays while its claim
+  // lives, at least the days block-db's retention.claimDays sets.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  // The rule of yadgar.block.v1.CreateBlockRequest.name:
+  // ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640).
+  string name = 3;
+  // 1 to 8,192. Zero means 2,048 (ADR-1689).
+  uint32 byte_cap = 4;
+  string content = 5;
+  // Refusals: ALREADY_EXISTS, naming the URN, for a live name of the same
+  // owner, level and project, and for a name that a live SYSTEM, ORG or
+  // caller's TEAM row holds (BQ12, seeds OR4 (c)); a name that only a STARTER
+  // row holds is created as an overlay. RESOURCE_EXHAUSTED, message
+  // "BLOCK_BUDGET: ", over the owner budget of 10 blocks and 16,384 bytes of
+  // byte_cap per project (ADR-1689).
+}
+message CreateBlockResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// Reads the resolved set for the caller in Scope.project_id (ADR-1618). It is
+// what a client injects at session start.
+message ReadBlocksRequest {
+  yadgar.common.v1.Scope scope = 1;
+}
+// The two fields of yadgar.block.v1.ResolveBlocksResponse. Ordered SYSTEM, ORG,
+// TEAM, USER, then by name. THE READ IS NEVER REFUSED FOR SIZE (ADR-1689) AND
+// NEVER FOR AN AMBIGUITY (ADR-1691).
+message ReadBlocksResponse {
+  repeated yadgar.block.v1.Block blocks = 1;
+  // Names that two or more of the caller's teams define, left out of `blocks`.
+  repeated yadgar.block.v1.Ambiguous ambiguous = 2;
+}
+
+// Lists the blocks the caller owns (ADR-1692). THE READ PREDICATE: the caller's
+// own USER rows in every project, plus the TEAM rows of Scope.team_ids and the
+// ORG and SYSTEM rows. It does not resolve or inject. A row that a higher level
+// holds is listed with `shadowed` set.
+message FindBlocksRequest {
+  yadgar.common.v1.Scope scope = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+message FindBlocksResponse {
+  repeated yadgar.block.v1.BlockSummary blocks = 1;
+  string next_page_token = 2;
+}
+
+// Replaces the whole content (ADR-1690). There is no partial edit.
+message EditBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): as CreateBlockRequest.idempotency.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // Paths: content, byte_cap. Any other path, or an empty mask, is
+  // INVALID_ARGUMENT. The name is immutable. `content` is the whole new
+  // content (ADR-1690).
+  google.protobuf.FieldMask mask = 5;
+  // Over the new or the current byte_cap is INVALID_ARGUMENT.
+  string content = 6;
+  // 1 to 8,192.
+  uint32 byte_cap = 7;
+  // Refusals: FAILED_PRECONDITION, message "SEEDED_READ_ONLY: ", for a row that
+  // the seeder writes (ADR-1706); RESOURCE_EXHAUSTED, message "BLOCK_BUDGET: ",
+  // when a raised byte_cap exceeds the owner budget (ADR-1621).
+}
+message EditBlockResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message RemoveBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): as CreateBlockRequest.idempotency.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // Refusal: FAILED_PRECONDITION, message "SEEDED_READ_ONLY: ", for a row that
+  // the seeder writes (ADR-1706).
+}
+message RemoveBlockResponse {}
+
+service BlockService {
+  rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
+  rpc ReadBlocks(ReadBlocksRequest) returns (ReadBlocksResponse);
+  rpc FindBlocks(FindBlocksRequest) returns (FindBlocksResponse);
+  rpc EditBlock(EditBlockRequest) returns (EditBlockResponse);
+  rpc RemoveBlock(RemoveBlockRequest) returns (RemoveBlockResponse);
+}

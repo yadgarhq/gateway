@@ -10,16 +10,20 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{CallError, MemoryUpstream, TaskUpstream, Upstream};
+use crate::upstream::{BlockUpstream, MemoryUpstream, TaskUpstream};
 
+mod block;
 mod change;
 mod child;
 mod create;
+mod deadline;
 mod find;
 mod memory;
 pub(crate) mod reason;
 mod view;
 
+pub use block::{CREATE_BLOCK, EDIT_BLOCK, FIND_BLOCKS, READ_BLOCKS, REMOVE_BLOCK};
+use deadline::bounded;
 use view::status_name;
 pub use view::TaskView;
 
@@ -76,7 +80,7 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-pub const SERVED: [&str; 11] = [
+pub const SERVED: [&str; 16] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -88,6 +92,11 @@ pub const SERVED: [&str; 11] = [
     FIND_MEMORIES,
     EDIT_MEMORY,
     REMOVE_MEMORY,
+    CREATE_BLOCK,
+    READ_BLOCKS,
+    FIND_BLOCKS,
+    EDIT_BLOCK,
+    REMOVE_BLOCK,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -95,7 +104,7 @@ pub const SERVED: [&str; 11] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_tools`
+/// `the_served_set_is_the_task_tools_list_projects_the_memory_and_the_block_tools`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
@@ -124,7 +133,13 @@ pub fn label_for(name: &str) -> Option<&'static str> {
 pub fn is_write(name: &str) -> bool {
     !matches!(
         name,
-        READ_TASK | FIND_TASKS | LIST_PROJECTS | READ_MEMORY | FIND_MEMORIES
+        READ_TASK
+            | FIND_TASKS
+            | LIST_PROJECTS
+            | READ_MEMORY
+            | FIND_MEMORIES
+            | READ_BLOCKS
+            | FIND_BLOCKS
     )
 }
 
@@ -152,6 +167,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         // `project.read` pair takes the configured fallback (`Limits::effective`).
         LIST_PROJECTS => Some("project"),
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => Some("memory"),
+        CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
         _ => None,
     }
 }
@@ -260,6 +276,9 @@ fn definition(name: &str) -> Value {
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => {
             memory::definition(name)
         }
+        CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => {
+            block::definition(name)
+        }
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -337,11 +356,13 @@ pub struct Output {
 /// (ADR-1785 OQ1): `find_tasks` names a descendant's rows from it, and a by-id
 /// write is checked against it ([`child`]).
 ///
-/// `memory` is reached only by the five memory tools: [`module_for`] names the
-/// upstream, so a tool routed here and a bucket spent elsewhere cannot happen.
+/// `memory` is reached only by the five memory tools, and `block` only by the
+/// five block tools: [`module_for`] names the upstream, so a tool routed here
+/// and a bucket spent elsewhere cannot happen.
 pub async fn call(
     task: &TaskUpstream,
     memory: &MemoryUpstream,
+    block: &BlockUpstream,
     scope: Scope,
     name: &str,
     args: &Value,
@@ -358,8 +379,10 @@ pub async fn call(
     if !is_served(name) {
         return Err(ToolError::Unknown(name.to_string()));
     }
-    if module_for(name) == Some("memory") {
-        return memory::call(memory, scope, name, args).await;
+    match module_for(name) {
+        Some("memory") => return memory::call(memory, scope, name, args).await,
+        Some("block") => return block::call(block, scope, name, args).await,
+        _ => {}
     }
 
     // ONE DEADLINE FOR THE CALL, built before its own work (ADR-1019): the
@@ -436,53 +459,6 @@ pub async fn call(
 
         other => Err(ToolError::Unknown(other.to_string())),
     }
-}
-
-/// Send one upstream RPC under `deadline`, and await it for no longer.
-///
-/// **EVERY `TaskServiceClient` AND `MemoryServiceClient` call goes through
-/// this** (yaadgaar #361; memory M6), and
-/// through [`TaskUpstream::call`] (ADR-1019): `task` is sent the deadline as
-/// `grpc-timeout`, so it and the hops behind it stop when this gateway does,
-/// and the wait for a ready endpoint is bounded by the same value.
-///
-/// A timeout is `DEADLINE_EXCEEDED`, the code the `iam` and `attest` deadlines
-/// already use, so it reaches the caller as the same class of failure. The
-/// gateway's OWN timeout carries the bound and nothing from the peer; a
-/// `DEADLINE_EXCEEDED` that `task` answered itself keeps its own words.
-///
-/// The module named in the timeout's words and in the log is the tool's own,
-/// read from [`module_for`], so a `memory` timeout never says `task`.
-pub(super) async fn bounded<M, T, F, Fut>(
-    upstream: &Upstream,
-    deadline: yadgar_dial::Deadline,
-    who: &(String, &str),
-    request: M,
-    rpc: F,
-) -> Result<tonic::Response<T>, ToolError>
-where
-    F: FnOnce(tonic::Request<M>) -> Fut,
-    Fut: std::future::Future<Output = Result<tonic::Response<T>, tonic::Status>>,
-{
-    let (request_id, tool) = (who.0.as_str(), who.1);
-    let module = module_for(tool).unwrap_or("task");
-    upstream
-        .call(deadline, request, rpc)
-        .await
-        .map_err(|e| match e {
-            CallError::Expired => ToolError::Upstream(tonic::Status::deadline_exceeded(format!(
-                "{module} did not answer within {}s",
-                upstream.timeout().as_secs()
-            ))),
-            CallError::Answered(status) => {
-                // THE ONLY PLACE A TRANSPORT FAILURE'S DETAIL IS WRITTEN DOWN
-                // (yaadgaar #452): the caller reads `reason::TRANSPORT_FAILED`.
-                if std::error::Error::source(&status).is_some() {
-                    tracing::warn!(request_id, tool, module, error = ?status, "an upstream call failed below gRPC");
-                }
-                ToolError::Upstream(status)
-            }
-        })
 }
 
 #[cfg(test)]

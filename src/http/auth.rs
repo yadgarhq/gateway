@@ -132,6 +132,10 @@ pub(super) async fn login(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+        // proto v11.0.0 (iam v1.x): the attributed source address for iam's
+        // audit outbox. Not sent yet: this change only moves the pin (block
+        // B6), and an absent value is what every earlier pin sent.
+        source_addr: None,
     };
     // A DEADLINE, because this is the first surface reachable with no credential.
     // An `iam` that accepts the connection and then stalls would otherwise hold
@@ -340,6 +344,8 @@ pub(super) async fn enrol(
         idempotency: Some(Idempotency {
             key: crate::idempotency_key(),
         }),
+        // As on `login`: not sent yet (proto v11.0.0, block B6's pin move).
+        source_addr: None,
     };
     // A DEADLINE, for the reason on `login`'s: this is reachable with no
     // credential, so a stalled `iam` would otherwise let an unauthenticated caller

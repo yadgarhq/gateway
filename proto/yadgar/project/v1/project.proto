@@ -526,6 +526,12 @@ message SyncProjectsResponse {
 // owned rows only (ADR-1784, ADR-1785); their caller is `project`, for the
 // `ProjectService` verbs of the same names. A sync's archive is a status flip
 // inside `SyncProjects`, not a call to `ArchiveProject`.
+//
+// project-db keeps the claim of each idempotency key for at least the replay
+// window. The window is `retention.claimDays`, a chart value that every install
+// sets and that has no default. After the window the claim may be gone, and
+// the same key is a new write. A caller that retries later than the window must
+// read before it writes again.
 service ProjectDbService {
   // A repeat for the caller's own existing private path returns the existing
   // row's `Meta` (ADR-1767, ruled 2026-12-19). A `project-db` release before

@@ -145,6 +145,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // `MemoryService` the five memory tools call.
                 "proto/yadgar/memory/v1/memory.proto",
                 "proto/yadgar/memoryapi/v1/memoryapi.proto",
+                // THE BLOCK MODULE (block B6). `block.proto` is compiled for the
+                // `Block`, `BlockSummary` and `Ambiguous` messages
+                // `blockapi.proto` reuses; its `BlockDbService` client goes
+                // unused, as `MemoryDbService`'s does. `blockapi.proto` is the
+                // `BlockService` the five block tools call.
+                "proto/yadgar/block/v1/block.proto",
+                "proto/yadgar/blockapi/v1/blockapi.proto",
             ],
             &includes[..],
         )?;

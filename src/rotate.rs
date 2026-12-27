@@ -61,12 +61,11 @@
 //! warned. It is also the ONLY certificate this process holds, so it is the only
 //! one the expiry gauge can speak for.
 //!
-//! **ONE LEAF, EVERY PEER.** `gateway-client-tls` is presented to the five gRPC
-//! upstreams (`task`, `iam`, `project`, `tag` and `memory`), and to the broker
-//! and the shared cache when their TLS is on, so the same pair of paths arrives
-//! up to seven times. The crate's fold de-duplicates, which is what keeps the pair from
-//! being hashed more than once, named more than once in the change log line,
-//! and counted more than once by anything asserting membership.
+//! **ONE LEAF, EVERY PEER.** `gateway-client-tls` goes to the six gRPC upstreams
+//! (`task`, `iam`, `project`, `tag`, `memory`, `block`), and to the broker and
+//! the cache when their TLS is on: the pair arrives up to eight times. The
+//! crate's fold de-duplicates, so the pair is hashed once, named once in the
+//! change log line, and counted once by anything asserting membership.
 //!
 //! In-process hot reload was rejected and is not available anyway: nothing
 //! re-reads a dialled channel's material. A reloader operator was rejected
@@ -365,11 +364,10 @@ pub enum ToolsPollError {
 /// because every hop is cleartext is the ordinary deployment today, and
 /// [`yadgar_lifecycle::rotate::watch`] never ends on one.
 ///
-/// **THE SHARED CLIENT PAIR IS HASHED ONCE.** `gateway-client-tls` is presented
-/// to every peer, so the same two paths arrive up to seven times; the fold watches
-/// a path once, in the position it first appeared.
+/// **THE SHARED CLIENT PAIR IS HASHED ONCE.** It goes to every peer, so its two
+/// paths arrive up to eight times; the fold watches a path once, first seen.
 ///
-/// **THE TWO PASSWORDS ARE MEMBERS SIX AND EIGHT, and neither is transport.**
+/// **THE TWO PASSWORDS ARE MEMBERS SEVEN AND NINE, and neither is transport.**
 /// `broker` is `crate::invalidate::Broker`, which keeps the path beside the
 /// value precisely so this set can be built from the RESOLVED credential rather
 /// than by reading the environment a second time; a second reading could name a
@@ -392,10 +390,10 @@ pub enum ToolsPollError {
 /// [`WATCHED_FILES_UNREADABLE`] off zero by watching a path that never
 /// existed.
 ///
-/// **THE CACHE HOP'S TRANSPORT IS MEMBER SEVEN, RIGHT AFTER `broker` AND
+/// **THE CACHE HOP'S TRANSPORT IS MEMBER EIGHT, RIGHT AFTER `broker` AND
 /// BEFORE `cache_password` (B-V3, ADR-0852).** `valkey` is `Option<&
-/// UpstreamTls>`, the same type [`task`], [`iam`], [`project`], `tag` and `memory`
-/// already are — unlike `broker`'s own TLS, which folds into `Broker`'s own
+/// UpstreamTls>`, the same type [`task`], [`iam`], [`project`], `tag`, `memory`
+/// and `block` already are — unlike `broker`'s own TLS, which folds into `Broker`'s own
 /// [`Material`] impl because `async-nats` re-reads its paths on every
 /// reconnect. `redis::Client::build_with_tls` instead bakes the cache hop's
 /// bytes into the `Client` once, in `limit::Limiter::new`, so there is no
@@ -409,7 +407,7 @@ pub enum ToolsPollError {
 /// as a rotated `task` bundle does, rather than being the one hop whose
 /// rotation is silent.
 ///
-/// **D73'S BOOTSTRAP TOKEN IS MEMBER NINE, AND IT IS ABSENT ON THE DEPLOYMENT
+/// **D73'S BOOTSTRAP TOKEN IS MEMBER TEN, AND IT IS ABSENT ON THE DEPLOYMENT
 /// RUNNING TODAY.** The chart mounts no `admin-bootstrap-token` Secret yet
 /// (ledger 638's step 7), so this arm folds to nothing and the reference pod
 /// watches what it always did. What it buys on the day the mount lands: the token
@@ -421,7 +419,7 @@ pub enum ToolsPollError {
 /// a [`Material`] on, and inventing one to satisfy the shape would be a
 /// restructuring rather than a fix.
 ///
-/// **THE MOUNTED CONFIGURATION DOCUMENT IS MEMBER TEN (step 2a).**
+/// **THE MOUNTED CONFIGURATION DOCUMENT IS MEMBER ELEVEN (step 2a).**
 /// `config` is `shared/shared.yaml`, mounted from `yadgarhq/config`'s `shared`
 /// ConfigMap, and it is a [`Material`] like the others: `Configuration`
 /// implements the trait by returning the one file it read its schedule from
@@ -431,7 +429,7 @@ pub enum ToolsPollError {
 /// operator editing `shared.yaml` restarts this pod exactly as editing a CA
 /// bundle would.
 ///
-/// **`gateway.yaml` IS MEMBER ELEVEN, THE LAST, and the first gateway-only
+/// **`gateway.yaml` IS MEMBER TWELVE, THE LAST, and the first gateway-only
 /// document this service ever watched.** Until the `tools/list` poll interval, `config-gateway` was
 /// mounted and unread — see `chart/templates/deployment.yaml`'s volume-mount
 /// comment, which named this exact gap and said the fix belongs in the same
@@ -444,7 +442,7 @@ pub enum ToolsPollError {
 /// Collecting paths and reading them when the watcher first polls would put the
 /// rest of boot inside a window where a kubelet swap quietly becomes the
 /// baseline, and the real rotation would never be noticed.
-/// **ELEVEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
+/// **TWELVE ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
 /// them into a struct is what clippy is asking for, and a struct that satisfied
 /// the call sites would carry `Default` — at which point `tests/assembly.rs`'s
 /// per-half cases could omit a member with `..Default::default()`, and a NEW
@@ -460,6 +458,7 @@ pub fn watch_set(
     project: Option<&UpstreamTls>,
     tag: Option<&UpstreamTls>,
     memory: Option<&UpstreamTls>,
+    block: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -481,9 +480,10 @@ pub fn watch_set(
             // as a rotated `task` bundle does, rather than being the one upstream
             // whose rotation is silent.
             &project,
-            // THE FOURTH (tag S8) and FIFTH (memory M6), for the third's reason.
+            // THE FOURTH TO SIXTH (tag S8, memory M6, block B6), for the third's reason.
             &tag,
             &memory,
+            &block,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

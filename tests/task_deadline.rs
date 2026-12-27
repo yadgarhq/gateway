@@ -32,6 +32,15 @@ fn closed_memory() -> yadgar_gateway::upstream::MemoryUpstream {
     )
 }
 
+/// A `block` that never dials, for `memory`'s reason. The block tools' own
+/// deadline is `src/http/tests/block_tools.rs`.
+fn closed_block() -> yadgar_gateway::upstream::BlockUpstream {
+    yadgar_gateway::upstream::BlockUpstream::new(
+        Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        BOUND,
+    )
+}
+
 /// A server that accepts every connection and then says nothing, so the HTTP/2
 /// handshake never completes.
 async fn silent_task() -> std::net::SocketAddr {
@@ -74,6 +83,7 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
             call(
                 &channel,
                 &closed_memory(),
+                &closed_block(),
                 Scope::default(),
                 name,
                 &args,

@@ -212,11 +212,11 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// FIVE UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// SIX UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the five prefixes; `project`, `tag` and `memory` each have a prefix of their
-/// own on the same rule.
+/// the six prefixes; `project`, `tag`, `memory` and `block` each have a prefix
+/// of their own on the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -495,7 +495,7 @@ fn gauge_for(emitted: &[Emitted], upstream: &str, want: f64) -> bool {
 
 /// ADR-0925 Q-C1: the per-request bound has NO compiled-in default (ADR-0569).
 /// An unset variable refuses the boot, and the refusal names BOTH the variable
-/// and the chart key that renders it, for each of the five upstreams.
+/// and the chart key that renders it, for each of the six upstreams.
 #[test]
 fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
     for (prefix, var, key) in [
@@ -523,6 +523,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             MEMORY,
             "MEMORY_REQUEST_TIMEOUT_SECONDS",
             "memory.requestTimeoutSeconds",
+        ),
+        (
+            BLOCK,
+            "BLOCK_REQUEST_TIMEOUT_SECONDS",
+            "block.requestTimeoutSeconds",
         ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
@@ -590,6 +595,41 @@ fn the_memory_request_timeout_names_its_variable_and_chart_key() {
     assert_eq!(
         request_timeout(MEMORY, lookup(&pairs)),
         Ok(std::time::Duration::from_secs(16))
+    );
+}
+
+/// Block B6: `BLOCK_REQUEST_TIMEOUT_SECONDS` refuses outside `yadgar_dial`'s
+/// range naming the variable and `block.requestTimeoutSeconds`; 16 is accepted.
+#[test]
+fn the_block_request_timeout_names_its_variable_and_chart_key() {
+    for value in ["13", "60"] {
+        let pairs = [("BLOCK_REQUEST_TIMEOUT_SECONDS", value)];
+        let refusal = request_timeout(BLOCK, lookup(&pairs)).expect_err("outside 14..=59");
+        assert!(
+            refusal.contains("BLOCK_REQUEST_TIMEOUT_SECONDS")
+                && refusal.contains("block.requestTimeoutSeconds"),
+            "{value}: the refusal must name the variable and the chart key: {refusal}"
+        );
+    }
+    let pairs = [("BLOCK_REQUEST_TIMEOUT_SECONDS", "16")];
+    assert_eq!(
+        request_timeout(BLOCK, lookup(&pairs)),
+        Ok(std::time::Duration::from_secs(16))
+    );
+}
+
+/// Block B6: `BLOCK_TLS_ENABLED` is required with no default, as every hop's
+/// switch is, and its refusal names the variable and `block.tls.enabled`.
+#[test]
+fn the_block_tls_switch_is_required_and_named() {
+    let missing = UpstreamTls::from_lookup(BLOCK, lookup(&[]))
+        .expect_err("absent BLOCK_TLS_ENABLED must refuse")
+        .to_string();
+    assert!(missing.contains("BLOCK_TLS_ENABLED"), "names the variable");
+    assert!(missing.contains("block.tls.enabled"), "names the chart key");
+    assert_eq!(
+        UpstreamTls::from_lookup(BLOCK, lookup(&[("BLOCK_TLS_ENABLED", "0")])).unwrap(),
+        None
     );
 }
 

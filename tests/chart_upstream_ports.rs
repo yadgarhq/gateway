@@ -111,7 +111,7 @@ fn upstreams() -> BTreeMap<String, (Option<String>, String)> {
         .collect()
 }
 
-/// **THE KNOWN UPSTREAMS ARE FOUND, all five, so nothing below passes vacuously.**
+/// **THE KNOWN UPSTREAMS ARE FOUND, all six, so nothing below passes vacuously.**
 ///
 /// A parser that matched no block would make every assertion in this file true of
 /// an empty set — "passed, having checked nothing", which is the failure the
@@ -121,8 +121,9 @@ fn upstreams() -> BTreeMap<String, (Option<String>, String)> {
 #[test]
 fn every_upstream_this_chart_dials_is_discovered() {
     let found = upstreams();
-    // `tag` since tag S8 and `memory` since memory M6, each a module port.
-    for expected in ["task", "iam", "project", "tag", "memory"] {
+    // `tag` since tag S8, `memory` since memory M6 and `block` since block B6,
+    // each a module port.
+    for expected in ["task", "iam", "project", "tag", "memory", "block"] {
         assert!(
             found.contains_key(expected),
             "`{expected}:` is no longer a top-level block with a `port:` and a `requestTimeoutSeconds:` in \
@@ -178,4 +179,14 @@ fn memory_serves_the_module_port_and_ships_no_host() {
     let (host, port) = found.get("memory").expect("a `memory:` block");
     assert_eq!(port, MODULE_GRPC);
     assert_eq!(host, &None, "memory.host has no chart default");
+}
+
+/// Block B6: `block.port` is the module port, `50052`, beside the other hops,
+/// and `block.host` ships no default (ADR-0705 R-c).
+#[test]
+fn block_serves_the_module_port_and_ships_no_host() {
+    let found = upstreams();
+    let (host, port) = found.get("block").expect("a `block:` block");
+    assert_eq!(port, MODULE_GRPC);
+    assert_eq!(host, &None, "block.host has no chart default");
 }

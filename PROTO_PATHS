@@ -67,3 +67,15 @@ yadgar/tagapi/v1
 # `memory.proto` imports no `yadgar/recall/v1`; when a later pin adds that
 # import (memory M17), the closure brings it.
 yadgar/memoryapi/v1
+
+# The block module's logic tier (block B6). This gateway is a CLIENT of
+# `BlockService`, called from the five block tools: `create_block`,
+# `read_blocks`, `find_blocks`, `edit_block` and `remove_block` (ADR-1692).
+# Listed for the reason the paths above are. The closure brings
+# `yadgar/block/v1`, whose `Block`, `BlockSummary` and ambiguous-name messages
+# the responses reuse.
+#
+# NOTHING HERE REACHES `BlockDbService`, which `yadgar/block/v1` declares.
+# That is `block`'s own upstream, as `yadgar/memory/v1`'s `MemoryDbService` is
+# `memory`'s; build.rs compiles the file for the messages only.
+yadgar/blockapi/v1

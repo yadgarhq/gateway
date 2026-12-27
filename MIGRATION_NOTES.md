@@ -9,6 +9,59 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The `block` upstream and the five block tools (block B6, yaadgaar #812)
+
+**Breaking for every values file.** Three `block.*` keys have no chart
+default:
+
+- `block.tls.enabled` is schema-`required` (ADR-0845), as
+  `memory.tls.enabled` is. Absent fails `helm template` with
+  `block.tls.enabled must be set to true or false; it renders
+BLOCK_TLS_ENABLED`.
+- `block.host` (ADR-0705 R-c) is template-`required`. Absent fails with
+  `block.host names the block service the five block tools are sent to`.
+- `block.tls.caSecret` (ADR-0705 R-a) is template-`required` whenever
+  `block.tls.enabled` is `true`.
+
+What to do:
+
+- **This is the K-8 contract (ADR-1851).** The expand (gateway#280) declared
+  the three keys optional, and the parent fixture must state them; both land
+  first, because the parent cannot state a key the pinned chart does not
+  declare.
+- **State the keys BEFORE the pin moves**, in each place that renders this
+  chart:
+  1. `yadgarhq/chart` `chart/ci/values.yaml` and the `example/` values, under
+     `gateway:`: `block: { host: block, tls: { enabled: <bool>, caSecret:
+block-tls } }`.
+  2. `yadgarhq/argocd` `applications/yadgar.yaml`, under the gateway values.
+     **State `enabled: false` until `platform` mints `block-tls`** and
+     `block` serves TLS: `true` without that Secret stops the gateway at
+     boot naming `BLOCK_TLS_CA_FILE`'s path.
+- **`block` does not have to be deployed.** The dial is lazy (ADR-0532): an
+  absent `block` costs the five block tools a tool error whose text is
+  `TRANSPORT_FAILED`'s, and nothing else.
+  `yadgar_dial_upstream_never_resolved{upstream="block"}` reads `1` until
+  `block` resolves, so `DialUpstreamNeverResolved{upstream="block"}` fires on
+  a cluster without `block`.
+- **`block`'s own chart admits this gateway** in its `networkPolicy.clients`
+  (B5). This chart declares no egress policy, so nothing changes on this side.
+- **New environment variables**, all rendered by the chart: `BLOCK_HOST`,
+  `BLOCK_PORT` (`50052`), `BLOCK_REQUEST_TIMEOUT_SECONDS` (`16`; the chart
+  allows 14..=18, the binary 14..=59, no binary default), `BLOCK_TLS_ENABLED`
+  (no default), and with TLS on `BLOCK_TLS_CA_FILE`, `BLOCK_TLS_DOMAIN` and
+  the client pair. An image run outside this chart must set the first four,
+  or the boot refuses naming the missing one.
+- **`block` must serve proto v11.0.0 `yadgar.blockapi.v1.BlockService`**
+  (block v0.1.1 does).
+- **Five more reason tokens pass through verbatim** (proto v11.0.0
+  `common.proto`, ADR-1625): `BLOCK_BUDGET`, `SEEDED_READ_ONLY`,
+  `UNRESOLVED_NAME`, `UNRESOLVED_DISCIPLINE` and `AMBIGUOUS_LEVEL`. A refusal
+  on FAILED_PRECONDITION, INVALID_ARGUMENT, NOT_FOUND or RESOURCE_EXHAUSTED
+  whose message starts with one of them used to keep tonic's rendering.
+- **Client co-change (B7):** the yadgar client's rules list the served tool
+  names (`src/tools.rs` `SERVED`); the five block names are new.
+
 ## `block.host`, `block.tls.enabled` and `block.tls.caSecret` are declared, optional (block B6, K-8 expand)
 
 **Not breaking.** This chart version declares `block.host`,

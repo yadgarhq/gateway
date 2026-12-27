@@ -327,7 +327,8 @@ pub(super) async fn tools_call(
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
     // The NAME the claim resolved to, never the id, and the read set.
     let (resolution, reach) = named(attested.resolution);
-    let outcome = tools::call(&state.task, &state.memory, scope, name, &args, &reach).await;
+    let (task, memory, block) = (&state.task, &state.memory, &state.block);
+    let outcome = tools::call(task, memory, block, scope, name, &args, &reach).await;
     let (status, rows, payload) = shape(id, outcome);
     let claimed = header(headers, "x-yadgar-project").unwrap_or_default();
     let payload = with_resolution(payload, claimed, resolution);

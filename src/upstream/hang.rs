@@ -81,6 +81,7 @@ hanging!(Iam, "yadgar.iam.v1.IamService");
 hanging!(Task, "yadgar.taskapi.v1.TaskService");
 hanging!(Project, "yadgar.project.v1.ProjectService");
 hanging!(Memory, "yadgar.memoryapi.v1.MemoryService");
+hanging!(Block, "yadgar.blockapi.v1.BlockService");
 
 /// Serve `service` on an ephemeral loopback port and return a channel to it.
 ///

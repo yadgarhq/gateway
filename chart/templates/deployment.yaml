@@ -15,25 +15,12 @@
 {{- if not (and (kindIs "map" .Values.project.tls) (hasKey .Values.project.tls "enabled") (kindIs "bool" .Values.project.tls.enabled)) }}{{ fail "project.tls.enabled must be set to true or false; it renders PROJECT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.tag.tls) (hasKey .Values.tag.tls "enabled") (kindIs "bool" .Values.tag.tls.enabled)) }}{{ fail "tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.memory.tls) (hasKey .Values.memory.tls "enabled") (kindIs "bool" .Values.memory.tls.enabled)) }}{{ fail "memory.tls.enabled must be set to true or false; it renders MEMORY_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{/*
-  BLOCK B6, THE K-8 EXPAND FOR THE BLOCK HOP (ADR-1851, ADR-0845). `block.host`,
-  `block.tls.enabled` and `block.tls.caSecret` are OPTIONAL in this chart
-  version and `values.yaml` declares no `block` block, so `default dict` stands
-  in for an absent one. Nothing renders from them yet: the binary does not dial
-  `block` until the contract (block B6, yaadgaar #812), which makes the switch
-  required (no default) and renders BLOCK_*. Stated, `enabled` must be a bool,
-  the same check the schema makes, kept here for a render that skips the
-  schema. Both values are accepted, so the parent fixture can state the value
-  the contract will use.
-*/}}
-{{- $block := .Values.block | default dict -}}
-{{- $blockTlsStated := and (kindIs "map" $block) (kindIs "map" $block.tls) (hasKey $block.tls "enabled") -}}
-{{- if and $blockTlsStated (not (kindIs "bool" $block.tls.enabled)) }}{{ fail "block.tls.enabled must be true or false when it is set; the block B6 contract renders BLOCK_TLS_ENABLED from it (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if not (and (kindIs "map" .Values.block.tls) (hasKey .Values.block.tls "enabled") (kindIs "bool" .Values.block.tls.enabled)) }}{{ fail "block.tls.enabled must be set to true or false; it renders BLOCK_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
-  `hasKey` / `kindIs "bool"` guard as the five dials above — `required` in the
+  `hasKey` / `kindIs "bool"` guard as the six dials above — `required` in the
   schema cannot see `tls: null`, which helm coalesces away — and `true` is a
   real value: the binary dials the broker over TLS from this release.
 */}}
@@ -58,7 +45,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, FIVE UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, SIX UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -75,18 +62,18 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS A SIXTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
-  `nats.tls.enabled` joins the five dials here. Without it, the B-N4.2 shape —
+  THE BROKER HOP IS A SEVENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  `nats.tls.enabled` joins the six dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
 
-  THE CACHE HOP IS A SEVENTH (B-V3, ADR-0852), for the same reason:
+  THE CACHE HOP IS AN EIGHTH (B-V3, ADR-0852), for the same reason:
   `valkey.tls.enabled` joins the others here, or the B-V4.2 shape — valkey
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled .Values.block.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -369,8 +356,8 @@ spec:
             #
             # THE SAME TWO PATHS FOR EVERY UPSTREAM, because there is ONE client
             # leaf: `gateway-client-tls` is this process's identity rather than a
-            # property of a hop. One volume below, five prefixes here (`task`,
-            # `iam`, `project`, `tag`, `memory`).
+            # property of a hop. One volume below, six prefixes here (`task`,
+            # `iam`, `project`, `tag`, `memory`, `block`).
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -423,7 +410,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, five upstreams.
+            # one leaf, one mount, six upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -472,7 +459,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, five upstreams — see the `iam` block above.
+            # One leaf, one mount, six upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -506,7 +493,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, five upstreams — see the `iam` block above.
+            # One leaf, one mount, six upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -540,7 +527,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, five upstreams — see the `iam` block above.
+            # One leaf, one mount, six upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -549,6 +536,40 @@ spec:
             {{- if .Values.memory.tls.domain }}
             - name: MEMORY_TLS_DOMAIN
               value: {{ .Values.memory.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            # THE BLOCK MODULE'S LOGIC TIER (block B6), the sixth hop: where the
+            # five block tools are sent, and nothing else. A name that does not
+            # resolve still starts this pod: the dial is lazy (ADR-0532), so an
+            # absent `block` costs those five tools a tool error. `block.host`
+            # has no chart default (ADR-0705 R-c), so it is `required` here.
+            - name: BLOCK_HOST
+              value: {{ required "block.host names the block service the five block tools are sent to and has no default; see the chart's values.yaml" .Values.block.host | quote }}
+            - name: BLOCK_PORT
+              value: {{ .Values.block.port | int64 | quote }}
+            # The per-request bound on this hop (ADR-0925 Q-C1), and the
+            # `grpc-timeout` block is told (ADR-1019). Required by the binary
+            # with no default; the schema holds the range. See values.yaml.
+            - name: BLOCK_REQUEST_TIMEOUT_SECONDS
+              value: {{ .Values.block.requestTimeoutSeconds | quote }}
+            # RENDERED UNCONDITIONALLY (ADR-0845), the same as the other hops,
+            # and configured independently of them.
+            - name: BLOCK_TLS_ENABLED
+              value: {{ ternary "1" "0" .Values.block.tls.enabled | quote }}
+            {{- if .Values.block.tls.enabled }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: BLOCK_TLS_CA_FILE
+              value: /var/run/config/block-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, six upstreams — see the `iam` block above.
+            - name: BLOCK_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: BLOCK_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if .Values.block.tls.domain }}
+            - name: BLOCK_TLS_DOMAIN
+              value: {{ .Values.block.tls.domain | quote }}
             {{- end }}
             {{- end }}
             # The team-grant rule on organisation projects (plans/team-access.md
@@ -589,7 +610,7 @@ spec:
             # See values.yaml.
             - name: NATS_URL
               value: {{ .Values.nats.url | quote }}
-            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the five
+            # RENDERED UNCONDITIONALLY (ADR-0845, B-N3), the same as the six
             # dials' switches: the binary requires it whenever NATS_URL is set
             # and refuses to boot without it. `nats.tls.enabled` is guarded at
             # the top of this file, so this ternary never sees anything else.
@@ -1054,6 +1075,12 @@ spec:
               mountPath: /var/run/config/memory-ca
               readOnly: true
             {{- end }}
+            {{- if .Values.block.tls.enabled }}
+            # SEPARATE AGAIN, for project's reason.
+            - name: block-ca
+              mountPath: /var/run/config/block-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.nats.tls.enabled }}
             # SEPARATE FROM EVERY UPSTREAM's, for the reason those are separate
             # from each other: one bundle trusting several authorities would
@@ -1075,11 +1102,11 @@ spec:
             # expensive to break. A subPath mount is a one-time copy kubelet
             # never refreshes, so a renewed CLIENT certificate would never reach
             # this process; ADR-0516 makes that an expired leaf that STOPS the
-            # hop to `task`, `iam`, `project`, `tag` or `memory` rather than one that merely
+            # hop to `task`, `iam`, `project`, `tag`, `memory` or `block` rather than one that merely
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL FIVE UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL SIX UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1287,6 +1314,18 @@ spec:
             optional: true
             items:
               - key: {{ required "memory.tls.caSecretKey names the key inside memory.tls.caSecret that holds the CA bundle and must be set whenever memory.tls.enabled is; see the chart's values.yaml" .Values.memory.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if .Values.block.tls.enabled }}
+        - name: block-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a): the trust anchor is stated by
+            # every consumer that turns this hop's TLS on.
+            secretName: {{ required "block.tls.caSecret holds the CA bundle block is verified against, has no default, and must be set whenever block.tls.enabled is; see the chart's values.yaml" .Values.block.tls.caSecret }}
+            # Optional and single-key for the same two reasons as task's above.
+            optional: true
+            items:
+              - key: {{ required "block.tls.caSecretKey names the key inside block.tls.caSecret that holds the CA bundle and must be set whenever block.tls.enabled is; see the chart's values.yaml" .Values.block.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

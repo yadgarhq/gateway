@@ -49,7 +49,7 @@ import yaml
 
 from test_render_checks import CHART, CHART_NAME, helm, objects, render
 
-UPSTREAMS = ("task", "iam", "project", "tag", "memory")
+UPSTREAMS = ("task", "iam", "project", "tag", "memory", "block")
 
 # The one sentence stable across helm 3.18.4, 3.20.2 and 4.3.0 for every
 # schema violation this file provokes (coordinator ruling, 2026-10-07).
@@ -78,10 +78,11 @@ VALKEY_STATED = {"valkey": {"tls": {"enabled": False}}}
 
 def enabled(upstream: str) -> dict:
     """One dial stated with TLS on. `memory.host` and `memory.tls.caSecret` have
-    no chart default (memory M6, ADR-0705 R-c and R-a), so `memory` states them
-    too, and a case here never provokes their refusal by accident."""
-    if upstream == "memory":
-        return {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}}
+    no chart default (memory M6, ADR-0705 R-c and R-a), and nor have `block.host`
+    and `block.tls.caSecret` (block B6), so `memory` and `block` state them too, and a
+    case here never provokes their refusal by accident."""
+    if upstream in ("memory", "block"):
+        return {"host": upstream, "tls": {"enabled": True, "caSecret": f"{upstream}-tls"}}
     return {"tls": {"enabled": True}}
 
 
@@ -247,3 +248,55 @@ def test_memory_tls_off_needs_no_ca_secret_and_renders_the_hop(tmp_path):
     assert env["MEMORY_REQUEST_TIMEOUT_SECONDS"] == "16"
     assert env["MEMORY_TLS_ENABLED"] == "0"
     assert "MEMORY_TLS_CA_FILE" not in env
+
+
+# ── block B6: `block.host` and `block.tls.caSecret` have no chart default ──
+#
+# ADR-0705 R-c (`block.host`, by the `project.host` row) and R-a
+# (`block.tls.caSecret`, a trust anchor), as memory M6's keys above.
+
+
+def test_values_yaml_states_no_block_host_or_ca_secret() -> None:
+    values = yaml.safe_load((CHART / "values.yaml").read_text())
+    assert "host" not in values["block"]
+    assert "caSecret" not in values["block"]["tls"]
+    assert values["block"]["port"] == 50052
+
+
+def test_an_absent_block_host_is_refused_naming_it(tmp_path):
+    body = all_enabled()
+    del body["block"]["host"]
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode != 0
+    assert "block.host names the block service" in result.stderr, result.stderr
+
+
+def test_block_tls_on_without_a_ca_secret_is_refused_naming_it(tmp_path):
+    body = all_enabled()
+    del body["block"]["tls"]["caSecret"]
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode != 0
+    assert "block.tls.caSecret holds the CA bundle" in result.stderr, result.stderr
+
+
+def test_block_tls_off_needs_no_ca_secret_and_renders_the_hop(tmp_path):
+    body = all_enabled()
+    body["block"] = {"host": "block", "tls": {"enabled": False}}
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode == 0, result.stderr
+    env = deployment_env(result.stdout)
+    assert env["BLOCK_HOST"] == "block"
+    assert env["BLOCK_PORT"] == "50052"
+    assert env["BLOCK_REQUEST_TIMEOUT_SECONDS"] == "16"
+    assert env["BLOCK_TLS_ENABLED"] == "0"
+    assert "BLOCK_TLS_CA_FILE" not in env
+
+
+def test_block_tls_on_renders_the_ca_file_and_mount(tmp_path):
+    body = all_enabled()
+    result = helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
+    assert result.returncode == 0, result.stderr
+    env = deployment_env(result.stdout)
+    assert env["BLOCK_TLS_ENABLED"] == "1"
+    assert env["BLOCK_TLS_CA_FILE"] == "/var/run/config/block-ca/ca.pem"
+    assert "secretName: block-tls" in result.stdout
