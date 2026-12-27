@@ -20,6 +20,8 @@ Run: python3 -m pytest scripts/tests/ -q
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from test_adr_0845_tls_required import (
@@ -39,6 +41,7 @@ UPSTREAMS = (
     ("memory", 16, 18),
     ("wiki", 16, 18),
     ("block", 16, 18),
+    ("agentPrompt", 16, 18),
 )
 
 # `yadgar_dial::min_request_timeout()`; `tests/chart_request_timeout.rs` pins
@@ -46,11 +49,18 @@ UPSTREAMS = (
 MINIMUM = 14
 
 
+def prefix(upstream: str) -> str:
+    """The variable prefix of a chart block: `agentPrompt` is `AGENT_PROMPT`."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", upstream).upper()
+
+
 def stated() -> dict:
-    """Every dial satisfied, and `wiki` configured: its keys are optional
-    (ADR-1851 step 1) and its timeout renders only once `wiki.host` is set."""
+    """Every dial satisfied, and `wiki` and `agentPrompt` configured: their
+    keys are optional (ADR-1851 step 1) and each timeout renders only once its
+    host is set."""
     body = all_enabled()
     body["wiki"] = {"host": "wiki", "port": 50052, "tls": {"enabled": False}}
+    body["agentPrompt"] = {"host": "agent-prompt", "port": 50052, "tls": {"enabled": False}}
     return body
 
 
@@ -73,7 +83,7 @@ def test_the_defaults_render_next_to_each_host(tmp_path):
     assert result.returncode == 0, result.stderr
     env = deployment_env(result.stdout)
     for upstream, default, _ in UPSTREAMS:
-        assert env[f"{upstream.upper()}_REQUEST_TIMEOUT_SECONDS"] == str(default), env
+        assert env[f"{prefix(upstream)}_REQUEST_TIMEOUT_SECONDS"] == str(default), env
 
 
 @pytest.mark.parametrize("upstream,default,maximum", UPSTREAMS)
@@ -82,7 +92,7 @@ def test_the_edges_of_the_range_render(upstream, default, maximum, tmp_path):
         result = helm("template", CHART_NAME, str(CHART), "-f", str(overlay_with(upstream, value, tmp_path)))
         assert result.returncode == 0, result.stderr
         env = deployment_env(result.stdout)
-        assert env[f"{upstream.upper()}_REQUEST_TIMEOUT_SECONDS"] == str(value), env
+        assert env[f"{prefix(upstream)}_REQUEST_TIMEOUT_SECONDS"] == str(value), env
 
 
 @pytest.mark.parametrize("upstream,default,maximum", UPSTREAMS)

@@ -16,7 +16,9 @@ use std::time::Duration;
 
 use tonic::transport::Channel;
 
-pub use tls::{TlsConfigError, UpstreamTls, BLOCK, IAM, MEMORY, PROJECT, QUEUE, TAG, TASK, WIKI};
+pub use tls::{
+    TlsConfigError, UpstreamTls, AGENT_PROMPT, BLOCK, IAM, MEMORY, PROJECT, QUEUE, TAG, TASK, WIKI,
+};
 
 mod tls;
 
@@ -33,7 +35,7 @@ mod tls;
 /// `call` and not by `dial`. A separate field on the state would let the
 /// ceiling and the dialled value drift.
 ///
-/// ONE type for all eight upstreams, named eight ways below, because the eight
+/// ONE type for all nine upstreams, named nine ways below, because the nine
 /// carry the same pair for the same reason.
 ///
 /// No `From<Channel>` and no default: the value comes from the chart (ADR-0569).
@@ -151,6 +153,11 @@ pub type QueueUpstream = Upstream;
 
 /// The `block` upstream (block B6).
 pub type BlockUpstream = Upstream;
+
+/// The `agent-prompt` upstream (agent-prompt AP6). Optional, as `wiki` is:
+/// `None` where it is held means the deployment configured no agent-prompt,
+/// and the seven agent-prompt tools are not offered.
+pub type AgentPromptUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -390,7 +397,23 @@ pub async fn connect_block(
     dial(host, port, tls, timeout).await
 }
 
-/// The one dial all eight `connect_*` share: `tls` picks the transport and
+/// Connect to `agent-prompt`, the agent-prompt module's logic tier
+/// (agent-prompt AP6).
+///
+/// **LAZY, FOR `project`'s REASON**: an absent `agent-prompt` must cost the
+/// seven agent-prompt tools a tool error, never a gateway that does not boot.
+/// Called only when the deployment configured an agent-prompt at all
+/// (ADR-1851); what fails the boot then is what fails it for the others.
+pub async fn connect_agent_prompt(
+    host: &str,
+    port: u16,
+    tls: Option<&UpstreamTls>,
+    timeout: Duration,
+) -> Result<Channel, yadgar_dial::BalanceError> {
+    dial(host, port, tls, timeout).await
+}
+
+/// The one dial all nine `connect_*` share: `tls` picks the transport and
 /// `timeout` is the per-request bound [`request_timeout`] read.
 async fn dial(
     host: &str,
@@ -415,7 +438,7 @@ async fn dial(
 /// vanished peer, and at 60 or above the ingress has already given up.
 ///
 /// The variable and the chart key are both built from `prefix`, the same way
-/// [`UpstreamTls::from_lookup`] builds its names, so the eight hops cannot
+/// [`UpstreamTls::from_lookup`] builds its names, so the nine hops cannot
 /// drift apart. The error is rendered with its whole `source()` chain: the
 /// parse reason of a non-numeric value sits one layer below the head.
 pub fn request_timeout(
@@ -423,7 +446,7 @@ pub fn request_timeout(
     lookup: impl Fn(&str) -> Option<String>,
 ) -> Result<Duration, String> {
     let var = format!("{prefix}_REQUEST_TIMEOUT_SECONDS");
-    let chart_key = format!("{}.requestTimeoutSeconds", prefix.to_lowercase());
+    let chart_key = format!("{}.requestTimeoutSeconds", tls::chart_block(prefix));
     yadgar_dial::request_timeout_from_lookup(lookup, &var, &chart_key)
         .map_err(|e| yadgar_telemetry::diagnose::chain(&e))
 }

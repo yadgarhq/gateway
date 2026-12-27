@@ -81,6 +81,7 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        agent_prompt: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -1847,6 +1848,7 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        agent_prompt: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -3291,3 +3293,7 @@ mod notices;
 /// Block B6: the five block tools (ADR-1692) against a `block` stub that
 /// records what reached it.
 mod block_tools;
+
+/// Agent-prompt AP6: the seven agent-prompt tools (ADR-1684) against an
+/// `agent-prompt` stub, and what one deployment offers (ADR-1851).
+mod agent_prompt_tools;

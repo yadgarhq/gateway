@@ -46,6 +46,21 @@
 {{- if and $queueOn (not $queueTlsStated) }}{{ fail "queue.tls.enabled must be set to true or false whenever queue.host is set; it renders QUEUE_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- $queueTls := and $queueOn $queue.tls.enabled -}}
 {{/*
+  AGENT-PROMPT AP6, THE OPTIONAL NINTH HOP (ADR-1851 step 1, ADR-0845), shaped
+  as `wiki` is. Every `agentPrompt.*` key is optional and `agentPrompt.host`
+  and `agentPrompt.port` have no default, so a values file with no
+  `agentPrompt.host` renders nothing about `agent-prompt`: no AGENT_PROMPT_*
+  variable and no CA mount, and the gateway then offers no agent-prompt tool.
+  Once `agentPrompt.host` is set, `agentPrompt.tls.enabled` must be a bool and
+  `agentPrompt.port` is required.
+*/}}
+{{- $agentPrompt := .Values.agentPrompt | default dict -}}
+{{- $agentPromptOn := and (kindIs "map" $agentPrompt) $agentPrompt.host -}}
+{{- $agentPromptTlsStated := and (kindIs "map" $agentPrompt) (kindIs "map" $agentPrompt.tls) (hasKey $agentPrompt.tls "enabled") -}}
+{{- if and $agentPromptTlsStated (not (kindIs "bool" $agentPrompt.tls.enabled)) }}{{ fail "agentPrompt.tls.enabled must be true or false; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $agentPromptOn (not $agentPromptTlsStated) }}{{ fail "agentPrompt.tls.enabled must be set to true or false whenever agentPrompt.host is set; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $agentPromptTls := and $agentPromptOn $agentPrompt.tls.enabled -}}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
@@ -74,7 +89,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, EIGHT UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, NINE UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -91,18 +106,18 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS A NINTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  THE BROKER HOP IS A TENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
   `nats.tls.enabled` joins the gRPC dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
 
-  THE CACHE HOP IS AN EIGHTH (B-V3, ADR-0852), for the same reason:
+  THE CACHE HOP IS AN ELEVENTH (B-V3, ADR-0852), for the same reason:
   `valkey.tls.enabled` joins the others here, or the B-V4.2 shape — valkey
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -439,7 +454,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, eight upstreams.
+            # one leaf, one mount, nine upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -488,7 +503,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eight upstreams — see the `iam` block above.
+            # One leaf, one mount, nine upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -522,7 +537,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eight upstreams — see the `iam` block above.
+            # One leaf, one mount, nine upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -556,7 +571,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eight upstreams — see the `iam` block above.
+            # One leaf, one mount, nine upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -667,6 +682,39 @@ spec:
             {{- if .Values.block.tls.domain }}
             - name: BLOCK_TLS_DOMAIN
               value: {{ .Values.block.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- if $agentPromptOn }}
+            # THE AGENT-PROMPT MODULE'S LOGIC TIER (agent-prompt AP6), the ninth
+            # hop and the third optional hop (ADR-1851): where the seven
+            # agent-prompt tools are sent, and nothing else. Rendered only when
+            # `agentPrompt.host` is set; without it the gateway reads no
+            # AGENT_PROMPT_* variable and offers no agent-prompt tool. The dial
+            # is lazy (ADR-0532), so an absent `agent-prompt` costs those seven
+            # tools a tool error.
+            - name: AGENT_PROMPT_HOST
+              value: {{ $agentPrompt.host | quote }}
+            - name: AGENT_PROMPT_PORT
+              value: {{ required "agentPrompt.port names the port of the agent-prompt service and has no default; set it (50052, the module port) whenever agentPrompt.host is set" .Values.agentPrompt.port | int64 | quote }}
+            - name: AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS
+              value: {{ required "agentPrompt.requestTimeoutSeconds is the per-request bound on the agent-prompt hop; see the chart's values.yaml" .Values.agentPrompt.requestTimeoutSeconds | quote }}
+            - name: AGENT_PROMPT_TLS_ENABLED
+              value: {{ ternary "1" "0" $agentPrompt.tls.enabled | quote }}
+            {{- if $agentPromptTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: AGENT_PROMPT_TLS_CA_FILE
+              value: /var/run/config/agent-prompt-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: AGENT_PROMPT_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: AGENT_PROMPT_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $agentPrompt.tls.domain }}
+            - name: AGENT_PROMPT_TLS_DOMAIN
+              value: {{ $agentPrompt.tls.domain | quote }}
+            {{- end }}
             {{- end }}
             {{- end }}
             # The team-grant rule on organisation projects (plans/team-access.md
@@ -1190,6 +1238,12 @@ spec:
               mountPath: /var/run/config/block-ca
               readOnly: true
             {{- end }}
+            {{- if $agentPromptTls }}
+            # SEPARATE AGAIN, for project's reason (agent-prompt AP6).
+            - name: agent-prompt-ca
+              mountPath: /var/run/config/agent-prompt-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.nats.tls.enabled }}
             # SEPARATE FROM EVERY UPSTREAM's, for the reason those are separate
             # from each other: one bundle trusting several authorities would
@@ -1215,7 +1269,7 @@ spec:
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL EIGHT UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL NINE UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1455,6 +1509,16 @@ spec:
             optional: true
             items:
               - key: {{ required "block.tls.caSecretKey names the key inside block.tls.caSecret that holds the CA bundle and must be set whenever block.tls.enabled is; see the chart's values.yaml" .Values.block.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $agentPromptTls }}
+        - name: agent-prompt-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for wiki.
+            secretName: {{ required "agentPrompt.tls.caSecret holds the CA bundle agent-prompt is verified against, has no default, and must be set whenever agentPrompt.tls.enabled is; see the chart's values.yaml" .Values.agentPrompt.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "agentPrompt.tls.caSecretKey names the key inside agentPrompt.tls.caSecret that holds the CA bundle and must be set whenever agentPrompt.tls.enabled is; see the chart's values.yaml" .Values.agentPrompt.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

@@ -298,6 +298,7 @@ async fn run(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output,
         sync(memory),
         None,
         &super::closed_block(),
+        None,
         scope(),
         name,
         &args,
@@ -313,7 +314,18 @@ async fn run_queued(memory: &MemoryUpstream, name: &str, args: Value) -> Result<
         queued: true,
     };
     let block = super::closed_block();
-    call(&closed_task(), hop, None, &block, scope(), name, &args, &[]).await
+    call(
+        &closed_task(),
+        hop,
+        None,
+        &block,
+        None,
+        scope(),
+        name,
+        &args,
+        &[],
+    )
+    .await
 }
 
 /// A `task` upstream that never dials: no memory tool may reach it.

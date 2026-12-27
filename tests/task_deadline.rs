@@ -88,6 +88,7 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
                 },
                 None,
                 &closed_block(),
+                None,
                 Scope::default(),
                 name,
                 &args,

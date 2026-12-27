@@ -103,3 +103,34 @@ pub(crate) fn has_reason_token(message: &str) -> bool {
         .split_once(':')
         .is_some_and(|(token, _)| REASON_TOKENS.contains(&token))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::upstream_text;
+
+    /// ADR-1625: a tokened refusal on any of the four refusal codes is the
+    /// module's message byte for byte; the same code with no token, or a token
+    /// on another code, keeps tonic's rendering. `RESOURCE_EXHAUSTED` is pinned
+    /// with block's `BLOCK_BUDGET`, `NOT_FOUND` with agent-prompt's
+    /// `UNRESOLVED_NAME`.
+    #[test]
+    fn the_four_refusal_codes_pass_a_tokened_message_through_and_no_other() {
+        for status in [
+            tonic::Status::resource_exhausted("BLOCK_BUDGET: 10 blocks, 4096 of 16384 bytes"),
+            tonic::Status::not_found("UNRESOLVED_NAME: PATTERN p"),
+            tonic::Status::failed_precondition("AMBIGUOUS_LEVEL: p is defined by teams t1, t2"),
+            tonic::Status::failed_precondition("UNRESOLVED_DISCIPLINE: d2"),
+            tonic::Status::invalid_argument("SECRET_DETECTED: x"),
+        ] {
+            assert_eq!(upstream_text(&status), status.message(), "{status:?}");
+        }
+        for status in [
+            tonic::Status::resource_exhausted("2 of 3 fit"),
+            tonic::Status::not_found("no such prompt"),
+            tonic::Status::unavailable("UNRESOLVED_NAME: PATTERN p"),
+            tonic::Status::internal("BLOCK_BUDGET: x"),
+        ] {
+            assert_eq!(upstream_text(&status), status.to_string(), "{status:?}");
+        }
+    }
+}

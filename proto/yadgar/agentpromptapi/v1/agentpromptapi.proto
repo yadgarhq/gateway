@@ -1,0 +1,131 @@
+// The agent-prompt module's PUBLIC API, served by agent-prompt over
+// yadgar.agentprompt.v1.AgentPromptDbService (ADR-1652). Requests carry content
+// fields only: no Meta, and no `level`. A caller never names a level; a write
+// makes a USER row, and a read resolves (ADR-1618, ADR-1683).
+//
+// The refusal tokens UNRESOLVED_NAME, UNRESOLVED_DISCIPLINE, AMBIGUOUS_LEVEL and
+// SEEDED_READ_ONLY are on the cross-module list in common.proto (ADR-1625).
+// On every RPC, a call whose caller's deadline (grpc-timeout) has passed
+// answers DEADLINE_EXCEEDED or CANCELLED (ADR-1019).
+syntax = "proto3";
+
+package yadgar.agentpromptapi.v1;
+
+import "google/protobuf/field_mask.proto";
+import "yadgar/agentprompt/v1/agentprompt.proto";
+import "yadgar/common/v1/common.proto";
+
+message CreateAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  yadgar.agentprompt.v1.Kind kind = 3;
+  string name = 4;
+  string purpose = 5;
+  string content = 6;
+  // PATTERN only. A DISCIPLINE that carries it is INVALID_ARGUMENT.
+  repeated string composes = 7;
+}
+message CreateAgentPromptResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message ByName {
+  yadgar.agentprompt.v1.Kind kind = 1;
+  string name = 2;
+}
+message ReadAgentPromptRequest {
+  yadgar.common.v1.Scope scope = 1;
+  oneof key {
+    string id = 2;
+    // Resolves under the ladder. An empty result is NOT_FOUND with
+    // UNRESOLVED_NAME; two teams holding the name is FAILED_PRECONDITION with
+    // AMBIGUOUS_LEVEL. To read one team's row, find its id and read by id.
+    ByName by_name = 3;
+  }
+  // With `id` only. Zero means the current version.
+  uint64 version = 4;
+}
+message ReadAgentPromptResponse {
+  // Carries the winner's `level`, so the caller sees which layer won.
+  yadgar.agentprompt.v1.AgentPrompt prompt = 1;
+}
+
+message FindAgentPromptsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // Zero (UNSPECIFIED) means every kind.
+  yadgar.agentprompt.v1.Kind kind = 2;
+  string name_prefix = 3;
+  int32 page_size = 4;
+  string page_token = 5;
+}
+message FindAgentPromptsResponse {
+  repeated yadgar.agentprompt.v1.AgentPromptSummary prompts = 1;
+  string next_page_token = 2;
+}
+
+message ListAgentPromptVersionsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListAgentPromptVersionsResponse {
+  // Newest first.
+  repeated yadgar.agentprompt.v1.AgentPromptVersionSummary versions = 1;
+  string next_page_token = 2;
+}
+
+message EditAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // Paths: purpose, content, composes. Any other path, or an empty mask, is
+  // INVALID_ARGUMENT. An edit of a seeded row is FAILED_PRECONDITION with
+  // SEEDED_READ_ONLY.
+  google.protobuf.FieldMask mask = 5;
+  string purpose = 6;
+  string content = 7;
+  repeated string composes = 8;
+}
+message EditAgentPromptResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message RemoveAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+}
+message RemoveAgentPromptResponse {}
+
+message ComposePreludeRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string pattern = 2;
+  // 0 to 256 code points.
+  string task_topic = 3;
+}
+message PreludePart {
+  string id = 1;
+  yadgar.common.v1.Level level = 2;
+  uint64 version = 3;
+  bytes content_sha256 = 4;
+  string name = 5;
+  yadgar.agentprompt.v1.Kind kind = 6;
+}
+message ComposePreludeResponse {
+  string text = 1;
+  // The contract (if any), the disciplines, then the pattern.
+  repeated PreludePart parts = 2;
+}
+
+service AgentPromptService {
+  rpc CreateAgentPrompt(CreateAgentPromptRequest) returns (CreateAgentPromptResponse);
+  rpc ReadAgentPrompt(ReadAgentPromptRequest) returns (ReadAgentPromptResponse);
+  rpc FindAgentPrompts(FindAgentPromptsRequest) returns (FindAgentPromptsResponse);
+  rpc ListAgentPromptVersions(ListAgentPromptVersionsRequest) returns (ListAgentPromptVersionsResponse);
+  rpc EditAgentPrompt(EditAgentPromptRequest) returns (EditAgentPromptResponse);
+  rpc RemoveAgentPrompt(RemoveAgentPromptRequest) returns (RemoveAgentPromptResponse);
+  rpc ComposePrelude(ComposePreludeRequest) returns (ComposePreludeResponse);
+}

@@ -216,6 +216,32 @@ fn wiki_ships_no_default_host_or_port() {
     }
 }
 
+/// Agent-prompt AP6, ADR-1851 step 1: `agentPrompt` ships NO default host and
+/// NO default port, as `wiki`, so it is not discovered as an upstream above,
+/// and a values file with no `agentPrompt.host` renders nothing for it. The
+/// operator states `agentPrompt.port: 50052`, the module port, with the host
+/// (MIGRATION_NOTES.md).
+#[test]
+fn agent_prompt_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("agentPrompt"),
+        "agentPrompt has a default port; ADR-1851 step 1 forbids it"
+    );
+    let children = children_of("agentPrompt");
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  requestTimeoutSeconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "agentPrompt states {key}: {children:?}"
+        );
+    }
+}
+
 /// The direct children of one top-level block of `chart/values.yaml`.
 fn children_of(block: &str) -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");

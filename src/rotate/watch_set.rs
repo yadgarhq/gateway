@@ -3,7 +3,8 @@
 //! Its own file since wiki W6 added the sixth upstream, which took
 //! `rotate.rs` past the 500-line ceiling (#793 allows the split). The list and
 //! its reasons moved unchanged; only the member numbers after `memory` moved
-//! by one. Block B6 adds `block` after `queue`, as the eighth upstream.
+//! by one. Block B6 adds `block` after `queue`, as the eighth upstream, and
+//! agent-prompt AP6 adds `agent_prompt` after `block`, as the ninth.
 
 use std::path::Path;
 
@@ -85,7 +86,7 @@ use crate::upstream::UpstreamTls;
 /// operator editing `shared.yaml` restarts this pod exactly as editing a CA
 /// bundle would.
 ///
-/// **`gateway.yaml` IS MEMBER FOURTEEN, THE LAST, and the first gateway-only
+/// **`gateway.yaml` IS MEMBER FIFTEEN, THE LAST, and the first gateway-only
 /// document this service ever watched.** Until the `tools/list` poll interval, `config-gateway` was
 /// mounted and unread — see `chart/templates/deployment.yaml`'s volume-mount
 /// comment, which named this exact gap and said the fix belongs in the same
@@ -98,7 +99,7 @@ use crate::upstream::UpstreamTls;
 /// Collecting paths and reading them when the watcher first polls would put the
 /// rest of boot inside a window where a kubelet swap quietly becomes the
 /// baseline, and the real rotation would never be noticed.
-/// **FOURTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
+/// **FIFTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
 /// them into a struct is what clippy is asking for, and a struct that satisfied
 /// the call sites would carry `Default` — at which point `tests/assembly.rs`'s
 /// per-half cases could omit a member with `..Default::default()`, and a NEW
@@ -117,6 +118,7 @@ pub fn watch_set(
     wiki: Option<&UpstreamTls>,
     queue: Option<&UpstreamTls>,
     block: Option<&UpstreamTls>,
+    agent_prompt: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -150,6 +152,9 @@ pub fn watch_set(
             // THE EIGHTH (block B6), for the third's reason. Unlike `wiki` and
             // `queue`, `block` is required, so only cleartext folds it away.
             &block,
+            // THE NINTH (agent-prompt AP6), for `wiki`'s reason: `None` where
+            // no agent-prompt is configured (ADR-1851).
+            &agent_prompt,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

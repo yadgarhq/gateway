@@ -17,7 +17,7 @@ use std::time::Duration;
 /// standard verbs, with no alias. Then the six wiki tools (wiki W6, ADR-1671),
 /// members whether or not a deployment configures a wiki (ADR-1851). The five
 /// block tools follow them (block B6, ADR-1692), in the same verb order.
-const EXPECTED: [&str; 22] = [
+const EXPECTED: [&str; 29] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -40,6 +40,13 @@ const EXPECTED: [&str; 22] = [
     "find_blocks",
     "edit_block",
     "remove_block",
+    "create_agent_prompt",
+    "read_agent_prompt",
+    "find_agent_prompts",
+    "find_agent_prompt_versions",
+    "edit_agent_prompt",
+    "remove_agent_prompt",
+    "compose_agent_prelude",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
@@ -74,7 +81,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools() {
+fn the_served_set_is_the_task_tools_list_projects_and_the_module_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -138,6 +145,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
         sync(&closed_memory()),
         None,
         &closed_block(),
+        None,
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -340,6 +348,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
         sync(&closed_memory()),
         None,
         &closed_block(),
+        None,
         Scope::default(),
         name,
         &args,
@@ -1170,6 +1179,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
             sync(&closed_memory()),
             None,
             &closed_block(),
+            None,
             Scope::default(),
             name,
             &args,
@@ -1308,6 +1318,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
         sync(&closed_memory()),
         None,
         &closed_block(),
+        None,
         Scope::default(),
         "find_tasks",
         &json!({}),
@@ -1385,6 +1396,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             sync(&closed_memory()),
             None,
             &closed_block(),
+            None,
             scope,
             tool,
             &args,

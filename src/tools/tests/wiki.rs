@@ -319,6 +319,7 @@ async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, Too
         sync(&closed_memory()),
         Some(wiki),
         &closed_block(),
+        None,
         scope(),
         name,
         &args,
@@ -375,8 +376,13 @@ fn each_wiki_tool_belongs_to_wiki_and_reads_are_reads() {
 /// is, either way.
 #[test]
 fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
+    // The other optional module configured, so only the wiki flag moves.
+    let with = |wiki| Optional {
+        wiki,
+        agent_prompt: true,
+    };
     let names = |wiki| -> Vec<String> {
-        offered_definitions(wiki)
+        offered_definitions(with(wiki))
             .as_array()
             .unwrap()
             .iter()
@@ -395,13 +401,13 @@ fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
         .collect();
     assert_eq!(names(false), without, "no wiki lists none of the six");
     for name in WIKI_TOOLS {
-        assert!(offered(name, true), "{name}");
-        assert!(!offered(name, false), "{name}");
+        assert!(offered(name, with(true)), "{name}");
+        assert!(!offered(name, with(false)), "{name}");
     }
     for name in &without {
-        assert!(offered(name, false), "{name}");
+        assert!(offered(name, with(false)), "{name}");
     }
-    assert!(!offered("memorize", true));
+    assert!(!offered("memorize", Optional::ALL));
 }
 
 /// A wiki tool called with no wiki configured is the unknown-tool error, and
@@ -415,6 +421,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
                 sync(&closed_memory()),
                 None,
                 &closed_block(),
+                None,
                 scope(),
                 name,
                 &json!({ "id": PAGE_ID }),

@@ -182,6 +182,50 @@ fn wiki_tls_enabled_is_an_optional_boolean() {
         .is_some_and(|r| r.iter().any(|k| k == "enabled")));
 }
 
+/// Agent-prompt AP6: `agentPrompt.requestTimeoutSeconds` is a `required`
+/// integer, 14..=18, exactly `task`'s bounds, and the chart ships 16. It has a
+/// default, so `required` holds at every pin (ADR-1851 applies to keys with no
+/// default).
+#[test]
+fn agent_prompt_takes_the_task_range_and_ships_16() {
+    let schema = schema();
+    let (agent_prompt, task) = (knob(&schema, "agentPrompt"), knob(&schema, "task"));
+    assert_eq!(agent_prompt["type"], "integer");
+    assert_eq!(agent_prompt["minimum"].as_u64(), Some(14));
+    assert_eq!(agent_prompt["maximum"].as_u64(), Some(18));
+    assert_eq!(agent_prompt["minimum"], task["minimum"]);
+    assert_eq!(agent_prompt["maximum"], task["maximum"]);
+    let required = schema["properties"]["agentPrompt"]["required"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(required.iter().any(|k| k == "requestTimeoutSeconds"));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let set: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "agentPrompt:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("  requestTimeoutSeconds:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(set, ["16"], "agentPrompt.requestTimeoutSeconds must be 16");
+}
+
+/// Agent-prompt AP6, ADR-1851 step 1: `agentPrompt.tls.enabled` is a boolean
+/// and is NOT required yet. The template requires it only once
+/// `agentPrompt.host` is set.
+#[test]
+fn agent_prompt_tls_enabled_is_an_optional_boolean() {
+    let schema = schema();
+    let tls = &schema["properties"]["agentPrompt"]["properties"]["tls"];
+    assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
+    assert!(!tls["required"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+}
+
 /// Block B6: `block.requestTimeoutSeconds` is a `required` integer, 14..=18,
 /// exactly `task`'s bounds, and the chart ships 16, `task`'s value.
 #[test]

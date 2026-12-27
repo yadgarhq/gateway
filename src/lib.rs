@@ -217,6 +217,22 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.blockapi.v1.rs"));
             }
         }
+        pub mod agentprompt {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.agentprompt.v1.rs"));
+            }
+        }
+        pub mod agentpromptapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.agentpromptapi.v1.rs"));
+            }
+        }
     }
 }
 

@@ -206,6 +206,11 @@ pub struct AppState {
     /// The `block` logic service (block B6). Reached ONLY by the five block
     /// tools, through `tools::call`.
     pub block: crate::upstream::BlockUpstream,
+    /// The `agent-prompt` logic service (agent-prompt AP6). Reached ONLY by the
+    /// seven agent-prompt tools, through `tools::call`. `None` when the
+    /// deployment set no `AGENT_PROMPT_HOST` (ADR-1851): the seven tools are
+    /// then not offered at all.
+    pub agent_prompt: Option<crate::upstream::AgentPromptUpstream>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

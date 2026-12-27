@@ -126,3 +126,29 @@ fn the_client_outlasts_the_longest_block_tool_path() {
         schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
     );
 }
+
+/// Agent-prompt AP6: an agent-prompt tool's path is the block tool's with the
+/// `agent-prompt` hop in place of `block`'s, bounded the same way.
+#[test]
+fn the_client_outlasts_the_longest_agent_prompt_tool_path() {
+    let agent_prompt_max = Duration::from_secs(schema_value(
+        "/properties/agentPrompt/properties/requestTimeoutSeconds/maximum",
+    ));
+    let path = RESOLVE_DEADLINE + DIAL_CONNECT_AND_HANDSHAKE + agent_prompt_max + MARGIN;
+    assert!(
+        path < CLIENT_REQUEST_TIMEOUT,
+        "RESOLVE_DEADLINE {RESOLVE_DEADLINE:?} + dial connect+handshake \
+         {DIAL_CONNECT_AND_HANDSHAKE:?} + agentPrompt.requestTimeoutSeconds maximum \
+         {agent_prompt_max:?} + margin {MARGIN:?} = {path:?} must stay below the client's \
+         {CLIENT_REQUEST_TIMEOUT:?} (ledger 1284, ADR-0928)"
+    );
+    assert_eq!(
+        schema_value("/properties/agentPrompt/properties/requestTimeoutSeconds/maximum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/maximum"),
+        "the agent-prompt hop is bounded as the task hop is (agent-prompt AP6)"
+    );
+    assert_eq!(
+        schema_value("/properties/agentPrompt/properties/requestTimeoutSeconds/minimum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
+    );
+}

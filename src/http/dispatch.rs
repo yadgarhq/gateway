@@ -154,12 +154,12 @@ pub(super) async fn handle(
 /// key is absent, so this addition is safe if it lands before or after that
 /// client's own change.
 ///
-/// Without a wiki the six wiki tools are not listed (ADR-1851,
-/// [`tools::offered`]); with a queue `create_memory` describes its queued
+/// Without a wiki the six wiki tools, and without an agent-prompt the seven
+/// agent-prompt tools, are not listed (ADR-1851, [`tools::offered`]); with a queue `create_memory` describes its queued
 /// answer (queue QU8, [`tools::queued_catalogue`]).
 pub(super) fn tools_list(id: &Value, state: &AppState) -> Value {
     let poll_interval = state.tools_poll_interval;
-    let mut catalogue = tools::offered_definitions(state.wiki.is_some());
+    let mut catalogue = tools::offered_definitions(optional(state));
     if state.queue.is_some() {
         catalogue = tools::queued_catalogue(catalogue);
     }
@@ -257,7 +257,7 @@ pub(super) async fn tools_call(
         .and_then(Value::as_str)
         .unwrap_or_default();
 
-    let (label, module) = match resolved_tool(name, id, state.wiki.is_some()) {
+    let (label, module) = match resolved_tool(name, id, optional(&state)) {
         Ok(pair) => pair,
         Err(refusal) => return *refusal,
     };
@@ -390,6 +390,7 @@ async fn with_notices(
         memory,
         wiki,
         block,
+        state.agent_prompt.as_ref(),
         scope.clone(),
         name,
         args,
@@ -398,6 +399,15 @@ async fn with_notices(
     let (outcome, delivered) = tokio::join!(run, fetch);
     let (status, rows, payload) = shape(id, outcome);
     (status, rows, notices::with_notices(payload, &delivered))
+}
+
+/// Which optional modules this deployment configured (ADR-1851), read off the
+/// hops it dialled.
+fn optional(state: &AppState) -> tools::Optional {
+    tools::Optional {
+        wiki: state.wiki.is_some(),
+        agent_prompt: state.agent_prompt.is_some(),
+    }
 }
 
 /// The read set: each project id with the caller's name for it.
