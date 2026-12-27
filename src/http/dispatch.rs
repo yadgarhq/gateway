@@ -384,8 +384,17 @@ async fn with_notices(
         queued: state.queue.is_some(),
     };
     let fetch = notices::fetched(state.queue.as_ref(), &scope);
-    let wiki = state.wiki.as_ref();
-    let run = tools::call(&state.task, memory, wiki, scope.clone(), name, args, reach);
+    let (wiki, block) = (state.wiki.as_ref(), &state.block);
+    let run = tools::call(
+        &state.task,
+        memory,
+        wiki,
+        block,
+        scope.clone(),
+        name,
+        args,
+        reach,
+    );
     let (outcome, delivered) = tokio::join!(run, fetch);
     let (status, rows, payload) = shape(id, outcome);
     (status, rows, notices::with_notices(payload, &delivered))

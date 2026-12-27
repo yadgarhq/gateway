@@ -30,8 +30,8 @@ from test_render_checks import CHART, objects, render
 # `nats` since B-N3, `valkey` since B-V3 (ADR-0852): the broker and cache
 # hops present the same leaf. `wiki` since wiki W6: optional (ADR-1851), and
 # `chart/ci/values.yaml` states its host, so these renders reach its env.
-# `queue` since queue QU8, on `wiki`'s argument.
-EXPECTED_UPSTREAMS = {"task", "iam", "project", "tag", "memory", "wiki", "queue", "nats", "valkey"}
+# `queue` since queue QU8, on `wiki`'s argument. `block` since block B6.
+EXPECTED_UPSTREAMS = {"task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "nats", "valkey"}
 SECRET = "gateway-client-tls-m-agahi"
 IDENTITY = (
     "--set", f"clientCertificate.secret={SECRET}",
@@ -134,6 +134,7 @@ def test_no_upstream_on_mounts_no_private_key() -> None:
         "--set", "memory.tls.enabled=false",
         "--set", "wiki.tls.enabled=false",
         "--set", "queue.tls.enabled=false",
+        "--set", "block.tls.enabled=false",
         "--set", "nats.tls.enabled=false",
         "--set", "valkey.tls.enabled=false",
     )

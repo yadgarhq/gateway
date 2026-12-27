@@ -46,6 +46,7 @@ const ABSENT_IAM: &str = "gateway-absent-iam-4b7e21.invalid";
 const ABSENT_TASK: &str = "gateway-absent-task-4b7e21.invalid";
 const ABSENT_TAG: &str = "gateway-absent-tag-4b7e21.invalid";
 const ABSENT_MEMORY: &str = "gateway-absent-memory-4b7e21.invalid";
+const ABSENT_BLOCK: &str = "gateway-absent-block-8c3d52.invalid";
 
 /// The one name that resolves without touching `/etc/hosts`. Nothing listens on
 /// the port; the gauge reports RESOLUTION, not reachability, so no server is
@@ -126,6 +127,9 @@ async fn every_upstream_publishes_the_absence_gauge() {
     let absent_memory: Channel = upstream::connect_memory(ABSENT_MEMORY, 50052, None, TIMEOUT)
         .await
         .expect("an absent memory must not fail the dial (memory M6)");
+    let absent_block: Channel = upstream::connect_block(ABSENT_BLOCK, 50052, None, TIMEOUT)
+        .await
+        .expect("an absent block must not fail the dial (block B6)");
 
     let (total, series) = gauges(&snapshotter);
     assert!(
@@ -167,6 +171,12 @@ async fn every_upstream_publishes_the_absence_gauge() {
          visible to DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
     );
     assert_eq!(
+        value(ABSENT_BLOCK),
+        Some(1.0),
+        "the block hop (block B6) dials through the same crate, so an absent `block` is \
+         visible to DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
+    );
+    assert_eq!(
         value(PRESENT_IAM),
         Some(0.0),
         "a name that RESOLVES must report 0, or `1` is just the only value this gauge ever holds \
@@ -181,5 +191,6 @@ async fn every_upstream_publishes_the_absence_gauge() {
         present_iam,
         absent_tag,
         absent_memory,
+        absent_block,
     ));
 }

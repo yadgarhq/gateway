@@ -3,7 +3,7 @@
 //! Its own file since wiki W6 added the sixth upstream, which took
 //! `rotate.rs` past the 500-line ceiling (#793 allows the split). The list and
 //! its reasons moved unchanged; only the member numbers after `memory` moved
-//! by one.
+//! by one. Block B6 adds `block` after `queue`, as the eighth upstream.
 
 use std::path::Path;
 
@@ -20,10 +20,10 @@ use crate::upstream::UpstreamTls;
 /// [`yadgar_lifecycle::rotate::watch`] never ends on one.
 ///
 /// **THE SHARED CLIENT PAIR IS HASHED ONCE.** `gateway-client-tls` is presented
-/// to every peer, so the same two paths arrive up to eight times; the fold watches
+/// to every peer, so the same two paths arrive up to ten times; the fold watches
 /// a path once, in the position it first appeared.
 ///
-/// **THE TWO PASSWORDS ARE MEMBERS SEVEN AND NINE, and neither is transport.**
+/// **THE TWO PASSWORDS ARE MEMBERS NINE AND ELEVEN, and neither is transport.**
 /// `broker` is `crate::invalidate::Broker`, which keeps the path beside the
 /// value precisely so this set can be built from the RESOLVED credential rather
 /// than by reading the environment a second time; a second reading could name a
@@ -46,10 +46,10 @@ use crate::upstream::UpstreamTls;
 /// [`WATCHED_FILES_UNREADABLE`](super::WATCHED_FILES_UNREADABLE) off zero by watching a path that never
 /// existed.
 ///
-/// **THE CACHE HOP'S TRANSPORT IS MEMBER EIGHT, RIGHT AFTER `broker` AND
+/// **THE CACHE HOP'S TRANSPORT IS MEMBER TEN, RIGHT AFTER `broker` AND
 /// BEFORE `cache_password` (B-V3, ADR-0852).** `valkey` is `Option<&
-/// UpstreamTls>`, the same type `task`, `iam`, `project`, `tag`, `memory` and `wiki`
-/// already are — unlike `broker`'s own TLS, which folds into `Broker`'s own
+/// UpstreamTls>`, the same type `task`, `iam`, `project`, `tag`, `memory`,
+/// `wiki`, `queue` and `block` already are — unlike `broker`'s own TLS, which folds into `Broker`'s own
 /// [`Material`](super::Material) impl because `async-nats` re-reads its paths on every
 /// reconnect. `redis::Client::build_with_tls` instead bakes the cache hop's
 /// bytes into the `Client` once, in `limit::Limiter::new`, so there is no
@@ -63,7 +63,7 @@ use crate::upstream::UpstreamTls;
 /// as a rotated `task` bundle does, rather than being the one hop whose
 /// rotation is silent.
 ///
-/// **D73'S BOOTSTRAP TOKEN IS MEMBER TEN, AND IT IS ABSENT ON THE DEPLOYMENT
+/// **D73'S BOOTSTRAP TOKEN IS MEMBER TWELVE, AND IT IS ABSENT ON THE DEPLOYMENT
 /// RUNNING TODAY.** The chart mounts no `admin-bootstrap-token` Secret yet
 /// (ledger 638's step 7), so this arm folds to nothing and the reference pod
 /// watches what it always did. What it buys on the day the mount lands: the token
@@ -75,7 +75,7 @@ use crate::upstream::UpstreamTls;
 /// a [`Material`](super::Material) on, and inventing one to satisfy the shape would be a
 /// restructuring rather than a fix.
 ///
-/// **THE MOUNTED CONFIGURATION DOCUMENT IS MEMBER ELEVEN (step 2a).**
+/// **THE MOUNTED CONFIGURATION DOCUMENT IS MEMBER THIRTEEN (step 2a).**
 /// `config` is `shared/shared.yaml`, mounted from `yadgarhq/config`'s `shared`
 /// ConfigMap, and it is a [`Material`](super::Material) like the others: `Configuration`
 /// implements the trait by returning the one file it read its schedule from
@@ -85,7 +85,7 @@ use crate::upstream::UpstreamTls;
 /// operator editing `shared.yaml` restarts this pod exactly as editing a CA
 /// bundle would.
 ///
-/// **`gateway.yaml` IS MEMBER TWELVE, THE LAST, and the first gateway-only
+/// **`gateway.yaml` IS MEMBER FOURTEEN, THE LAST, and the first gateway-only
 /// document this service ever watched.** Until the `tools/list` poll interval, `config-gateway` was
 /// mounted and unread — see `chart/templates/deployment.yaml`'s volume-mount
 /// comment, which named this exact gap and said the fix belongs in the same
@@ -98,7 +98,7 @@ use crate::upstream::UpstreamTls;
 /// Collecting paths and reading them when the watcher first polls would put the
 /// rest of boot inside a window where a kubelet swap quietly becomes the
 /// baseline, and the real rotation would never be noticed.
-/// **THIRTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
+/// **FOURTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
 /// them into a struct is what clippy is asking for, and a struct that satisfied
 /// the call sites would carry `Default` — at which point `tests/assembly.rs`'s
 /// per-half cases could omit a member with `..Default::default()`, and a NEW
@@ -116,6 +116,7 @@ pub fn watch_set(
     memory: Option<&UpstreamTls>,
     wiki: Option<&UpstreamTls>,
     queue: Option<&UpstreamTls>,
+    block: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -146,6 +147,9 @@ pub fn watch_set(
             // THE SEVENTH (queue QU8), for `wiki`'s reason: `None` where no
             // queue is configured (ADR-1851).
             &queue,
+            // THE EIGHTH (block B6), for the third's reason. Unlike `wiki` and
+            // `queue`, `block` is required, so only cleartext folds it away.
+            &block,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

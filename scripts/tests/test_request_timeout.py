@@ -38,6 +38,7 @@ UPSTREAMS = (
     ("tag", 30, 59),
     ("memory", 16, 18),
     ("wiki", 16, 18),
+    ("block", 16, 18),
 )
 
 # `yadgar_dial::min_request_timeout()`; `tests/chart_request_timeout.rs` pins

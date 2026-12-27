@@ -81,13 +81,6 @@ OPEN = ("global", "resources", "rollingUpdate")
 EXTRAS = (
     "image.digest",
     "networkPolicy.scrapeFrom.namespace",
-    # Block B6's K-8 expand (ADR-1851): declared for the parent fixture, and
-    # `values.yaml` declares no `block` block until the contract.
-    "block",
-    "block.host",
-    "block.tls",
-    "block.tls.enabled",
-    "block.tls.caSecret",
     # Wiki W6 (ADR-1851 step 1): optional, no default host or port; the
     # template reads each only when `wiki.host` is set.
     "wiki.host",
@@ -121,6 +114,10 @@ REQUIRED_NO_DEFAULT = (
     # `required` refuses a render without them.
     "memory.host",
     "memory.tls.caSecret",
+    # Block B6: as memory M6's three keys (ADR-0845, ADR-0705 R-c and R-a).
+    "block.tls.enabled",
+    "block.host",
+    "block.tls.caSecret",
     "nats.tls.enabled",
     "valkey.tls.enabled",
 )
@@ -553,6 +550,7 @@ def test_the_argocd_gateway_section_still_renders(tmp_path):
         "sourceAddress": {"trustedProxyHops": ""},
         "tag": {"tls": {"enabled": True}},
         "memory": {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}},
+        "block": {"host": "block", "tls": {"enabled": True, "caSecret": "block-tls"}},
         "task": {"tls": {"enabled": True}},
     }
     result = render_with_overlay(CHART, body, tmp_path, *KEDA)
@@ -627,6 +625,7 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "tag.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 59},
     "tag.tls.enabled": {"type": "boolean"},
     "memory.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "block.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "memory.tls.enabled": {"type": "boolean"},
     "wiki.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "wiki.tls.enabled": {"type": "boolean"},
@@ -665,6 +664,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     # Queue QU8: the three knobs ship values and are required; the switch is
     # NOT required yet (ADR-1851 step 1).
     "queue": {"required": ["noticeTimeoutMilliseconds", "noticeBreakerFailures", "noticeBreakerSeconds"]},
+    "block": {"required": ["requestTimeoutSeconds"]},
+    "block.tls": {"required": ["enabled"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

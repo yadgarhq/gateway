@@ -10,20 +10,23 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{TaskUpstream, WikiUpstream};
+use crate::upstream::{BlockUpstream, TaskUpstream, WikiUpstream};
 
+mod block;
 mod bounded;
 mod change;
 mod child;
 mod create;
 mod fields;
 mod find;
+mod list;
 mod memory;
 pub(crate) mod reason;
 mod tags;
 mod view;
 mod wiki;
 
+pub use block::{CREATE_BLOCK, EDIT_BLOCK, FIND_BLOCKS, READ_BLOCKS, REMOVE_BLOCK};
 use bounded::bounded;
 pub use memory::{queued_catalogue, Hop as MemoryHop};
 use view::status_name;
@@ -89,7 +92,7 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// The six wiki tools (wiki W6, ADR-1671) are members whether or not the
 /// deployment configured a wiki: membership is what the code serves, and
 /// [`offered`] is what one deployment advertises (ADR-1851).
-pub const SERVED: [&str; 17] = [
+pub const SERVED: [&str; 22] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -107,6 +110,11 @@ pub const SERVED: [&str; 17] = [
     FIND_WIKI_PAGE_VERSIONS,
     EDIT_WIKI_PAGE,
     REMOVE_WIKI_PAGE,
+    CREATE_BLOCK,
+    READ_BLOCKS,
+    FIND_BLOCKS,
+    EDIT_BLOCK,
+    REMOVE_BLOCK,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -114,7 +122,7 @@ pub const SERVED: [&str; 17] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_and_wiki_tools`
+/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
@@ -151,6 +159,8 @@ pub fn is_write(name: &str) -> bool {
             | READ_WIKI_PAGE
             | FIND_WIKI_PAGES
             | FIND_WIKI_PAGE_VERSIONS
+            | READ_BLOCKS
+            | FIND_BLOCKS
     )
 }
 
@@ -179,6 +189,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         LIST_PROJECTS => Some("project"),
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => Some("memory"),
         name if wiki::TOOLS.contains(&name) => Some("wiki"),
+        CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
         _ => None,
     }
 }
@@ -303,11 +314,14 @@ fn definition(name: &str) -> Value {
                 "required": ["expect_version", "to"],
             }),
         ),
-        LIST_PROJECTS => list_definition(),
+        LIST_PROJECTS => list::definition(),
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => {
             memory::definition(name)
         }
         name if wiki::TOOLS.contains(&name) => wiki::definition(name),
+        CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => {
+            block::definition(name)
+        }
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -317,31 +331,6 @@ fn definition(name: &str) -> Value {
         "description": description,
         "inputSchema": input_schema,
     })
-}
-
-/// `list_projects`' catalogue entry, split out of [`definition`] for the
-/// function-size ceiling.
-fn list_definition() -> (&'static str, &'static str, Value) {
-    (
-        "List your projects",
-        "List the projects you may reach: every organisation project one of \
-         your teams is granted, with `access` read or readWrite, and your own \
-         private and local projects, with `access` owner. Each entry carries \
-         `name`, `id`, `status` (active or archived), `kind` (root, project, \
-         private or local) and `access`. \
-         Needs no x-yadgar-project header. Takes no arguments except \
-         `page_token`, the `next_page_token` of the previous page.",
-        json!({
-            "type": "object",
-            "properties": {
-                "page_token": {
-                    "type": "string",
-                    "description": "The next_page_token a previous call answered",
-                },
-            },
-            "additionalProperties": false,
-        }),
-    )
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -385,14 +374,18 @@ pub struct Output {
 /// (ADR-1785 OQ1): `find_tasks` names a descendant's rows from it, and a by-id
 /// write is checked against it ([`child`]).
 ///
-/// `memory` is reached only by the five memory tools and `wiki` only by the
-/// six wiki tools: [`module_for`] names the upstream. `wiki` is `None` where
-/// the deployment configured none, and a wiki tool is then unknown
-/// (ADR-1851). [`MemoryHop::queued`] routes `create_memory` (queue QU8).
+/// `memory` is reached only by the five memory tools, `wiki` only by the six
+/// wiki tools and `block` only by the five block tools: [`module_for`] names
+/// the upstream. `wiki` is `None` where the deployment configured none, and a
+/// wiki tool is then unknown (ADR-1851). [`MemoryHop::queued`] routes
+/// `create_memory` (queue QU8).
+///
+#[allow(clippy::too_many_arguments)] // One per hop the tools reach, then the call.
 pub async fn call(
     task: &TaskUpstream,
     memory: MemoryHop<'_>,
     wiki: Option<&WikiUpstream>,
+    block: &BlockUpstream,
     scope: Scope,
     name: &str,
     args: &Value,
@@ -409,12 +402,14 @@ pub async fn call(
     if !is_served(name) {
         return Err(ToolError::Unknown(name.to_string()));
     }
-    if module_for(name) == Some("memory") {
-        return memory::call(memory, scope, name, args).await;
-    }
-    if module_for(name) == Some("wiki") {
-        let wiki = wiki.ok_or_else(|| ToolError::Unknown(name.to_string()))?;
-        return wiki::call(wiki, scope, name, args).await;
+    match module_for(name) {
+        Some("memory") => return memory::call(memory, scope, name, args).await,
+        Some("wiki") => {
+            let wiki = wiki.ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+            return wiki::call(wiki, scope, name, args).await;
+        }
+        Some("block") => return block::call(block, scope, name, args).await,
+        _ => {}
     }
 
     // ONE DEADLINE FOR THE CALL, built before its own work (ADR-1019): the

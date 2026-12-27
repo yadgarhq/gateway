@@ -8,8 +8,9 @@ use crate::upstream::{CallError, Upstream};
 
 /// Send one upstream RPC under `deadline`, and await it for no longer.
 ///
-/// **EVERY `TaskServiceClient`, `MemoryServiceClient` AND `WikiServiceClient`
-/// call goes through this** (yaadgaar #361; memory M6; wiki W6), and
+/// **EVERY `TaskServiceClient`, `MemoryServiceClient`, `WikiServiceClient` AND
+/// `BlockServiceClient` call goes through this** (yaadgaar #361; memory M6;
+/// wiki W6; block B6), and
 /// through [`TaskUpstream::call`] (ADR-1019): `task` is sent the deadline as
 /// `grpc-timeout`, so it and the hops behind it stop when this gateway does,
 /// and the wait for a ready endpoint is bounded by the same value.

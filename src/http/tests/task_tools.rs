@@ -290,7 +290,8 @@ fn sorted(paths: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn tools_list_advertises_the_task_and_memory_tools_and_list_projects_but_no_create_project() {
+async fn tools_list_advertises_the_task_memory_and_block_tools_and_list_projects_but_no_create_project(
+) {
     let (status, body) = rpc("tools/list", Some(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let mut names: Vec<&str> = body["result"]["tools"]
@@ -303,15 +304,20 @@ async fn tools_list_advertises_the_task_and_memory_tools_and_list_projects_but_n
     assert_eq!(
         names,
         [
+            "create_block",
             "create_memory",
             "create_task",
+            "edit_block",
             "edit_memory",
             "edit_task",
+            "find_blocks",
             "find_memories",
             "find_tasks",
             "list_projects",
+            "read_blocks",
             "read_memory",
             "read_task",
+            "remove_block",
             "remove_memory",
             "transition_task"
         ]
@@ -1152,6 +1158,31 @@ async fn an_absent_memory_costs_the_memory_tools_and_not_the_task_tools() {
     );
 
     let (status, body) = call(state, "read_memory", json!({ "id": "yadgar:memory:x" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["result"]["isError"], true, "{body}");
+    assert_eq!(
+        body["result"]["content"][0]["text"],
+        tonic::Status::unavailable(crate::tools::reason::TRANSPORT_FAILED).to_string(),
+        "{body}"
+    );
+}
+
+/// Block B6: `block` is lazy (ADR-0532), so an address where nothing listens
+/// costs the block tools a tool error and nothing else. `gateway()`'s state
+/// points `block` at port 1. `read_task` still reaches `task`, and
+/// `read_blocks` answers `TRANSPORT_FAILED`'s text, never the address.
+#[tokio::test]
+async fn an_absent_block_costs_the_block_tools_and_not_the_task_tools() {
+    let (state, seen) = gateway().await;
+    let (status, body) = call(Arc::clone(&state), "read_task", json!({ "number": 1 })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        seen.hits.load(Ordering::SeqCst),
+        1,
+        "read_task reached task: {body}"
+    );
+
+    let (status, body) = call(state, "read_blocks", json!({})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["result"]["isError"], true, "{body}");
     assert_eq!(

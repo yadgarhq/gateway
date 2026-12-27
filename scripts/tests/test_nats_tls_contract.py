@@ -40,7 +40,7 @@ SECRET = "gateway-client-tls"
 # B-V3 made its switch required too (see `test_valkey_tls_contract.py`); it is
 # under test nowhere in this file, so it is always satisfied the same way the
 # required gRPC dials are.
-DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "memory", "valkey")}
+DIALS = {u: {"tls": {"enabled": False}} for u in ("task", "iam", "project", "tag", "memory", "block", "valkey")}
 NATS_VARIABLES = (
     "NATS_TLS_ENABLED",
     "NATS_TLS_CA_FILE",
@@ -58,8 +58,10 @@ def write_overlay(body: dict, destination: Path) -> Path:
 
 def overlay(nats_tls, identity: bool = True) -> dict:
     body: dict = {k: {"tls": dict(v["tls"])} for k, v in DIALS.items()}
-    # `memory.host` has no chart default (memory M6, ADR-0705 R-c).
+    # `memory.host` and `block.host` have no chart default (memory M6, block
+    # B6, ADR-0705 R-c).
     body["memory"]["host"] = "memory"
+    body["block"]["host"] = "block"
     body["nats"] = {"tls": nats_tls}
     if identity:
         body["clientCertificate"] = {"secret": SECRET}

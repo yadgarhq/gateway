@@ -100,3 +100,29 @@ fn the_client_outlasts_the_longest_memory_tool_path() {
         schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
     );
 }
+
+/// Block B6: a block tool's path is the memory tool's with the `block` hop in
+/// place of `memory`'s, bounded the same way.
+#[test]
+fn the_client_outlasts_the_longest_block_tool_path() {
+    let block_max = Duration::from_secs(schema_value(
+        "/properties/block/properties/requestTimeoutSeconds/maximum",
+    ));
+    let path = RESOLVE_DEADLINE + DIAL_CONNECT_AND_HANDSHAKE + block_max + MARGIN;
+    assert!(
+        path < CLIENT_REQUEST_TIMEOUT,
+        "RESOLVE_DEADLINE {RESOLVE_DEADLINE:?} + dial connect+handshake \
+         {DIAL_CONNECT_AND_HANDSHAKE:?} + block.requestTimeoutSeconds maximum {block_max:?} \
+         + margin {MARGIN:?} = {path:?} must stay below the client's \
+         {CLIENT_REQUEST_TIMEOUT:?} (ledger 1284, ADR-0928)"
+    );
+    assert_eq!(
+        schema_value("/properties/block/properties/requestTimeoutSeconds/maximum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/maximum"),
+        "the block hop is bounded as the task hop is (block B6)"
+    );
+    assert_eq!(
+        schema_value("/properties/block/properties/requestTimeoutSeconds/minimum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
+    );
+}

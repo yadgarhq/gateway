@@ -173,6 +173,10 @@ fn an_absent_request_timeout_refuses_boot_naming_the_chart_key() {
             "MEMORY_REQUEST_TIMEOUT_SECONDS",
             "memory.requestTimeoutSeconds",
         ),
+        (
+            "BLOCK_REQUEST_TIMEOUT_SECONDS",
+            "block.requestTimeoutSeconds",
+        ),
     ] {
         let mut vars = cleartext_env();
         vars.retain(|(k, _)| *k != var);
@@ -470,6 +474,62 @@ fn a_queue_that_nothing_answers_does_not_stop_the_boot() {
     assert!(
         line.contains("\"notice_timeout_ms\":250") && line.contains("\"breaker_failures\":5"),
         "the boot line carries the knobs it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
+/// Block B6: `BLOCK_HOST` and `BLOCK_PORT` are `env_required` as `MEMORY_HOST`
+/// and `MEMORY_PORT` are, and `BLOCK_TLS_ENABLED` is required as every hop's
+/// switch is. `BLOCK_REQUEST_TIMEOUT_SECONDS` is in the timeout case above.
+/// Each case drops ONE variable and leaves every other valid, so the refusal is
+/// known to name THAT variable.
+#[test]
+fn an_absent_block_variable_refuses_boot_naming_it() {
+    for var in ["BLOCK_HOST", "BLOCK_PORT", "BLOCK_TLS_ENABLED"] {
+        let mut vars = cleartext_env();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(
+            line.contains(var) && line.to_ascii_uppercase().contains("NOT SET"),
+            "the refusal must name {var}: {line}"
+        );
+    }
+}
+
+/// `BLOCK_PORT` is parsed as every other upstream port is.
+#[test]
+fn an_unparsable_block_port_names_the_variable() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "BLOCK_PORT");
+    vars.push(("BLOCK_PORT", "abc"));
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("BLOCK_PORT is not a port number"),
+        "the refusal must name the variable: {line}"
+    );
+}
+
+/// Block B6: `BLOCK_HOST` and `BLOCK_PORT` name an address where nothing
+/// listens, and the boot still reaches the listener. The dial is lazy
+/// (ADR-0532), so an absent `block` costs the five block tools a tool error
+/// and never the boot; `http::tests::task_tools` holds the other half, that
+/// `read_task` still answers and `read_blocks` answers `TRANSPORT_FAILED`.
+#[test]
+fn a_block_that_nothing_answers_does_not_stop_the_boot() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "BLOCK_PORT");
+    // Port 1: nothing listens there, and a refusal is immediate.
+    vars.push(("BLOCK_PORT", "1"));
+    let mut gateway = Booted::start(&vars);
+    let line = gateway.wait_for_line("the block channel line", BOOT_DEADLINE, |l| {
+        l.contains("block channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
     );
     gateway.wait_until_listening();
     gateway.terminate();

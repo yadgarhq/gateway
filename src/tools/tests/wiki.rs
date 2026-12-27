@@ -299,6 +299,7 @@ async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, Too
         &closed_task(),
         sync(&closed_memory()),
         Some(wiki),
+        &closed_block(),
         scope(),
         name,
         &args,
@@ -329,7 +330,8 @@ fn hex(bytes: &[u8]) -> String {
 
 #[test]
 fn served_ends_with_the_six_wiki_names_in_order() {
-    assert_eq!(&SERVED[11..], &WIKI_TOOLS);
+    // The five block names (block B6) follow them.
+    assert_eq!(&SERVED[11..17], &WIKI_TOOLS);
 }
 
 #[test]
@@ -367,13 +369,17 @@ fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
         EXPECTED,
         "a configured wiki lists every member"
     );
-    let without: Vec<&str> = EXPECTED[..11].to_vec();
+    let without: Vec<&str> = EXPECTED
+        .iter()
+        .copied()
+        .filter(|name| !WIKI_TOOLS.contains(name))
+        .collect();
     assert_eq!(names(false), without, "no wiki lists none of the six");
     for name in WIKI_TOOLS {
         assert!(offered(name, true), "{name}");
         assert!(!offered(name, false), "{name}");
     }
-    for name in &EXPECTED[..11] {
+    for name in &without {
         assert!(offered(name, false), "{name}");
     }
     assert!(!offered("memorize", true));
@@ -389,6 +395,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
                 &closed_task(),
                 sync(&closed_memory()),
                 None,
+                &closed_block(),
                 scope(),
                 name,
                 &json!({ "id": PAGE_ID }),

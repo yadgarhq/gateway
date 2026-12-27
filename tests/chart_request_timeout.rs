@@ -9,7 +9,8 @@
 //!
 //! `task`'s maximum is deliberately BELOW the crate's: the ledger 1284
 //! ordering, pinned in `src/http/tests/request_deadlines.rs`. `memory`
-//! (memory M6) is a client's `tools/call` path too and takes `task`'s range.
+//! (memory M6) and `block` (block B6) are a client's `tools/call` path too and
+//! take `task`'s range.
 //! `iam`, `project` and `tag` (tag S8) take the crate's whole range.
 
 use std::path::PathBuf;
@@ -30,7 +31,7 @@ fn knob(schema: &Value, upstream: &str) -> Value {
 #[test]
 fn every_upstream_requires_an_integer_request_timeout() {
     let schema = schema();
-    for upstream in ["task", "iam", "project", "tag", "memory"] {
+    for upstream in ["task", "iam", "project", "tag", "memory", "block"] {
         let block = &schema["properties"][upstream];
         let required = block["required"].as_array().cloned().unwrap_or_default();
         assert!(
@@ -45,7 +46,7 @@ fn every_upstream_requires_an_integer_request_timeout() {
 fn every_schema_minimum_is_the_crates_minimum() {
     let schema = schema();
     let min = yadgar_dial::min_request_timeout().as_secs();
-    for upstream in ["task", "iam", "project", "tag", "memory"] {
+    for upstream in ["task", "iam", "project", "tag", "memory", "block"] {
         assert_eq!(
             knob(&schema, upstream)["minimum"].as_u64(),
             Some(min),
@@ -177,6 +178,42 @@ fn wiki_tls_enabled_is_an_optional_boolean() {
     let tls = &schema["properties"]["wiki"]["properties"]["tls"];
     assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
     assert!(!tls["required"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+}
+
+/// Block B6: `block.requestTimeoutSeconds` is a `required` integer, 14..=18,
+/// exactly `task`'s bounds, and the chart ships 16, `task`'s value.
+#[test]
+fn block_takes_the_task_range_and_ships_16() {
+    let schema = schema();
+    let (block, task) = (knob(&schema, "block"), knob(&schema, "task"));
+    assert_eq!(block["type"], "integer");
+    assert_eq!(block["minimum"], task["minimum"]);
+    assert_eq!(block["maximum"], task["maximum"]);
+    assert_eq!(block["minimum"].as_u64(), Some(14));
+    assert_eq!(block["maximum"].as_u64(), Some(18));
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let set: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "block:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .filter_map(|l| l.strip_prefix("  requestTimeoutSeconds:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(set, ["16"], "block.requestTimeoutSeconds must be 16");
+}
+
+/// Block B6, ADR-0845: `block.tls.enabled` is a `required` boolean with no
+/// chart default.
+#[test]
+fn block_tls_enabled_is_a_required_boolean() {
+    let schema = schema();
+    let tls = &schema["properties"]["block"]["properties"]["tls"];
+    assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
+    assert!(tls["required"]
         .as_array()
         .is_some_and(|r| r.iter().any(|k| k == "enabled")));
 }

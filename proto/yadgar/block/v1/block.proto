@@ -1,0 +1,208 @@
+// The block module's STORAGE contract (block-db). A block is a named, bounded
+// piece of context that a client pulls at session start, at one of four levels
+// (ADR-1618, ADR-1688). Addressed, with no provider, as yadgar.adr.v1. The logic
+// API is yadgar.blockapi.v1, served by block (ADR-1652).
+//
+// A USER block is per project; TEAM, ORG and SYSTEM blocks apply everywhere
+// (ADR-1688). No history RPC here, no partial edit (ADR-1690) and no sync RPC
+// (seeding is the seeds plan's).
+//
+// THE NAME RULE. A block name is ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640). It is
+// immutable after create.
+//
+// THE OWNER BUDGET (ADR-1689). For one owner at one level in one project, at
+// most 10 live blocks, and the sum of their byte_cap at most 16,384 bytes. A
+// create, or an update that raises byte_cap, over it is RESOURCE_EXHAUSTED with
+// the message prefix "BLOCK_BUDGET: " (token list in common.proto, ADR-1625).
+//
+// On every RPC, a call whose caller's deadline (grpc-timeout) has passed
+// answers DEADLINE_EXCEEDED or CANCELLED (ADR-1019).
+//
+// THE REPLAY WINDOW (ADR-1722). block-db keeps the claim of each idempotency
+// key for at least the replay window. The window is `retention.claimDays`, a
+// chart value that every install sets and that has no default. After the
+// window the claim may be gone, and the same key is a new write: a CreateBlock
+// of a live name is ALREADY_EXISTS, and an UpdateBlock or DeleteBlock is
+// refused on its expect_version. A caller that retries later than the window
+// must read before it writes again.
+syntax = "proto3";
+
+package yadgar.block.v1;
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "yadgar/common/v1/common.proto";
+
+// Entity fields start at 16: common.proto reserves 1-15 for the envelope, as
+// Task, Adr, WikiPage, Tag, Dashboard and AgentPrompt do.
+message Block {
+  yadgar.common.v1.Meta meta = 1;
+  // yadgar.common.v1.Level. A runtime write makes USER rows only.
+  yadgar.common.v1.Level level = 16;
+  // ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640). Immutable.
+  string name = 17;
+  // 1 to 8,192 bytes (ADR-1689).
+  uint32 byte_cap = 18;
+  // 0 to byte_cap UTF-8 bytes.
+  string content = 19;
+  // 32 raw SHA-256 bytes of `content`.
+  bytes content_sha256 = 20;
+}
+
+// A row without its content. One row of ListBlocks.
+message BlockSummary {
+  string id = 1;
+  uint64 version = 2;
+  yadgar.common.v1.Level level = 3;
+  string name = 4;
+  uint32 byte_cap = 5;
+  uint32 content_bytes = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  // USER: the project the block resolves in. Else empty (ADR-1688).
+  string project = 8;
+  // A USER row that a SYSTEM, ORG or caller's-TEAM row of the same name shadows
+  // (ADR-1618). It never resolves; it is kept and listed.
+  bool shadowed = 9;
+}
+
+// A name that two or more of the caller's teams define.
+message Ambiguous {
+  string name = 1;
+  // Ascending.
+  repeated string team_ids = 2;
+}
+
+message CreateBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): a committed key replays while its claim
+  // lives, at least the days block-db's retention.claimDays sets.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  // ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640), else INVALID_ARGUMENT. A live name of
+  // the same owner, level and project is ALREADY_EXISTS, naming its URN. A
+  // name that a live SYSTEM, ORG or caller's TEAM row holds is also
+  // ALREADY_EXISTS, naming that row's URN (BQ12, seeds OR4 (c)). A name that
+  // only a STARTER row holds is created: it is an overlay. A governed row
+  // that arrives after the create still shadows the row.
+  string name = 3;
+  // 1 to 8,192. Zero means 2,048 (ADR-1689).
+  uint32 byte_cap = 4;
+  // Over byte_cap UTF-8 bytes is INVALID_ARGUMENT.
+  string content = 5;
+  // Refusal: RESOURCE_EXHAUSTED, message "BLOCK_BUDGET: ", over the owner
+  // budget (ADR-1689, ADR-1621).
+}
+message CreateBlockResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message GetBlockRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+}
+message GetBlockResponse {
+  Block block = 1;
+}
+
+// Lists the blocks the caller owns (ADR-1692). THE READ PREDICATE: the caller's
+// own USER rows in every project, plus the TEAM rows of Scope.team_ids and the
+// ORG and SYSTEM rows. It does not resolve. A USER row that a higher level
+// holds is listed with `shadowed` set.
+message ListBlocksRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // Zero (UNSPECIFIED) means every level.
+  yadgar.common.v1.Level level = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListBlocksResponse {
+  repeated BlockSummary blocks = 1;
+  string next_page_token = 2;
+}
+
+message ResolveBlocksRequest {
+  yadgar.common.v1.Scope scope = 1;
+}
+// The set that the caller receives in Scope.project_id. THE READ IS NEVER
+// REFUSED FOR SIZE (ADR-1689) AND NEVER FOR AN AMBIGUITY (ADR-1691). Its size is
+// at most (3 + k) x 16,384 bytes for k teams; the client cuts what it renders.
+message ResolveBlocksResponse {
+  // One per name, by ADR-1618's order. Ordered SYSTEM, ORG, TEAM, USER, then by
+  // name, so the governed blocks come first.
+  repeated Block blocks = 1;
+  // Names that two or more of the caller's teams define, with no SYSTEM or ORG
+  // row of that name. Each is left out of `blocks` (ADR-1691).
+  repeated Ambiguous ambiguous = 2;
+}
+
+message UpdateBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): as CreateBlockRequest.idempotency.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // Paths: content, byte_cap. Any other path, or an empty mask, is
+  // INVALID_ARGUMENT. The name is immutable.
+  google.protobuf.FieldMask mask = 5;
+  string content = 6;
+  uint32 byte_cap = 7;
+  // THE CALLER FINGERPRINT (ADR-1051), with the rules and the derivation of
+  // yadgar.task.v1.UpdateTaskRequest.caller_fingerprint: empty means absent,
+  // any other length than 32 is INVALID_ARGUMENT.
+  bytes caller_fingerprint = 8;
+  // Refusals: RESOURCE_EXHAUSTED, message "BLOCK_BUDGET: ", when a raised
+  // byte_cap exceeds the owner budget; INVALID_ARGUMENT for content over
+  // byte_cap; FAILED_PRECONDITION on a version or reach miss (ADR-1621).
+}
+message UpdateBlockResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// Soft delete (D26), USER rows only, by the owner.
+message DeleteBlockRequest {
+  // THE REPLAY WINDOW (ADR-1722): as CreateBlockRequest.idempotency.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // As UpdateBlockRequest.caller_fingerprint.
+  bytes caller_fingerprint = 5;
+}
+message DeleteBlockResponse {}
+
+// The write RPC a claim was recorded for, as yadgar.task.v1.WriteRpc.
+enum WriteRpc {
+  // Refused with INVALID_ARGUMENT.
+  WRITE_RPC_UNSPECIFIED = 0;
+  WRITE_RPC_CREATE_BLOCK = 1;
+  WRITE_RPC_UPDATE_BLOCK = 2;
+  WRITE_RPC_DELETE_BLOCK = 3;
+}
+
+// As yadgar.task.v1.LookupWriteRequest (ADR-1051): scope = 1 and
+// idempotency = 2 here, unlike the write requests.
+message LookupWriteRequest {
+  yadgar.common.v1.Scope scope = 1;
+  yadgar.common.v1.Idempotency idempotency = 2;
+  WriteRpc rpc = 3;
+  // Required, exactly 32 bytes, derived as on task/v1.
+  bytes caller_fingerprint = 4;
+}
+// An unset `outcome` is a miss and arrives as OK. A hit returns the recorded
+// outcome while the claim lives (the replay window, ADR-1722).
+message LookupWriteResponse {
+  oneof outcome {
+    CreateBlockResponse create = 1;
+    UpdateBlockResponse update = 2;
+    DeleteBlockResponse delete = 3;
+  }
+}
+
+service BlockDbService {
+  rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
+  rpc GetBlock(GetBlockRequest) returns (GetBlockResponse);
+  rpc ListBlocks(ListBlocksRequest) returns (ListBlocksResponse);
+  rpc ResolveBlocks(ResolveBlocksRequest) returns (ResolveBlocksResponse);
+  rpc UpdateBlock(UpdateBlockRequest) returns (UpdateBlockResponse);
+  rpc DeleteBlock(DeleteBlockRequest) returns (DeleteBlockResponse);
+  rpc LookupWrite(LookupWriteRequest) returns (LookupWriteResponse);
+}

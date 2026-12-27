@@ -15,8 +15,9 @@ use std::time::Duration;
 ///
 /// The five memory tools follow, in this order (memory M6, ADR-1640): the
 /// standard verbs, with no alias. Then the six wiki tools (wiki W6, ADR-1671),
-/// members whether or not a deployment configures a wiki (ADR-1851).
-const EXPECTED: [&str; 17] = [
+/// members whether or not a deployment configures a wiki (ADR-1851). The five
+/// block tools follow them (block B6, ADR-1692), in the same verb order.
+const EXPECTED: [&str; 22] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -34,6 +35,11 @@ const EXPECTED: [&str; 17] = [
     "find_wiki_page_versions",
     "edit_wiki_page",
     "remove_wiki_page",
+    "create_block",
+    "read_blocks",
+    "find_blocks",
+    "edit_block",
+    "remove_block",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
@@ -53,6 +59,14 @@ fn sync(memory: &crate::upstream::MemoryUpstream) -> MemoryHop<'_> {
     }
 }
 
+/// A `block` upstream that never dials, for `memory`'s reason.
+fn closed_block() -> crate::upstream::BlockUpstream {
+    crate::upstream::BlockUpstream::new(
+        tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        Duration::from_secs(16),
+    )
+}
+
 fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
     out.sort_unstable();
@@ -60,7 +74,7 @@ fn sorted(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn the_served_set_is_the_task_tools_list_projects_and_the_memory_and_wiki_tools() {
+fn the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools() {
     // DIRECTION 1, AND THE GATE THE OTHER THREE REST ON. `label_for`,
     // `module_for`, `definitions` and `call` all consult `SERVED` before
     // they do anything else, so this is the one place a fourth tool can be
@@ -123,6 +137,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
         &channel,
         sync(&closed_memory()),
         None,
+        &closed_block(),
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -324,6 +339,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
         &channel,
         sync(&closed_memory()),
         None,
+        &closed_block(),
         Scope::default(),
         name,
         &args,
@@ -1153,6 +1169,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
             &task,
             sync(&closed_memory()),
             None,
+            &closed_block(),
             Scope::default(),
             name,
             &args,
@@ -1227,6 +1244,15 @@ fn a_reason_token_is_one_the_proto_lists_before_the_first_colon() {
         // The seeds module's read-only refusal (proto v11.0.0 `common.proto`,
         // ADR-1706), relayed by the wiki tools (ADR-1618).
         ("SEEDED_READ_ONLY: the page is seeded", true),
+        // proto v11.0.0 `common.proto`: agent-prompt's three (ADR-1625), seeds'
+        // SEEDED_READ_ONLY (ADR-1706) and block's BLOCK_BUDGET (ADR-1689).
+        ("UNRESOLVED_NAME: no candidate for \"x\"", true),
+        ("UNRESOLVED_DISCIPLINE: d", true),
+        ("AMBIGUOUS_LEVEL: two teams", true),
+        ("SEEDED_READ_ONLY: governed", true),
+        ("BLOCK_BUDGET: 10 blocks, 4096 of 16384 bytes", true),
+        ("BLOCK_BUDGETS: x", false),
+        ("SEEDED_READ_ONLYX: x", false),
         ("SOMETHING_ELSE: x", false),
         ("A:", false),
         ("VERSION_MISMATCHED: moved", false),
@@ -1281,6 +1307,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
         &task,
         sync(&closed_memory()),
         None,
+        &closed_block(),
         Scope::default(),
         "find_tasks",
         &json!({}),
@@ -1353,7 +1380,17 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             request_id: "req-486-sentinel".into(),
             ..Scope::default()
         };
-        let _ = call(&task, sync(&closed_memory()), None, scope, tool, &args, &[]).await;
+        let _ = call(
+            &task,
+            sync(&closed_memory()),
+            None,
+            &closed_block(),
+            scope,
+            tool,
+            &args,
+            &[],
+        )
+        .await;
         let logs = String::from_utf8(captured.0.lock().expect("log buffer").clone()).expect("utf8");
         let line = logs
             .lines()

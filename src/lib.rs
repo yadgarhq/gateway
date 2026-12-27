@@ -201,6 +201,22 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.queueapi.v1.rs"));
             }
         }
+        pub mod block {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.block.v1.rs"));
+            }
+        }
+        pub mod blockapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.blockapi.v1.rs"));
+            }
+        }
     }
 }
 

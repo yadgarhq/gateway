@@ -103,7 +103,7 @@
 //!
 //! **ONE READ SERVES EVERY HOP.** [`UpstreamTls::options`] hands the pair to
 //! `yadgar_dial`, which reads them before it resolves anything, for `task`,
-//! `iam`, `project`, `tag` and `memory` alike. This module used to read them a second time for `iam` and
+//! `iam`, `project`, `tag`, `memory` and `block` alike. This module used to read them a second time for `iam` and
 //! a parity test held the two spellings together; the second spelling is gone.
 //! `tests/iam_tls.rs::a_client_identity_that_cannot_be_read_is_an_error_before_any_channel_exists`
 //! is what remains, and it asserts the WIRING — that the `IAM_TLS_CLIENT_*`
@@ -165,6 +165,13 @@ pub const WIKI: &str = "WIKI";
 /// read only when `QUEUE_HOST` and `QUEUE_PORT` are set
 /// (`boot/wiring/queue.rs`).
 pub const QUEUE: &str = "QUEUE";
+
+/// The block module's logic tier (block B6). See [`TASK`].
+///
+/// An EIGHTH upstream and an eighth prefix, cut over to TLS on its own like
+/// the other seven. **REQUIRED**, unlike [`WIKI`] and [`QUEUE`]: its variables
+/// are read at every boot (`boot/wiring/block.rs`).
+pub const BLOCK: &str = "BLOCK";
 
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]

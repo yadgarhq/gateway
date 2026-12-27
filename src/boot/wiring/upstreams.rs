@@ -1,5 +1,6 @@
-//! The seven gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` and the
-//! optional `wiki` (`super::wiki`) and `queue` (`super::queue`).
+//! The eight gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
+//! `block` in [`super::block`] (block B6), and the optional `wiki`
+//! (`super::wiki`) and `queue` (`super::queue`), all collected in [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -10,16 +11,17 @@
 use std::time::Duration;
 
 use yadgar_gateway::upstream::{
-    self, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
+    self, BlockUpstream, IamUpstream, MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream,
+    WikiUpstream,
 };
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the seven hops uses, as this deployment configured it.
+/// What transport each of the eight hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
-/// five can be cut over one at a time.** Nothing configured means the cleartext
+/// six can be cut over one at a time.** Nothing configured means the cleartext
 /// dial this gateway has always done.
 ///
 /// `.to_string()` on the way out. It dates from when `main` returned `Result`
@@ -39,6 +41,7 @@ pub struct Transports {
     pub wiki: Option<super::wiki::Wiki>,
     /// `None` when no queue is configured (ADR-1851); see `super::queue`.
     pub queue: Option<super::queue::Queue>,
+    pub block: Option<upstream::UpstreamTls>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -51,6 +54,7 @@ pub fn transports() -> Result<Transports, Boxed> {
         memory: read(upstream::MEMORY)?,
         wiki: super::wiki::transport()?,
         queue: super::queue::transport()?,
+        block: super::block::transport()?,
     })
 }
 
@@ -64,6 +68,7 @@ pub struct Dialled {
     pub memory: MemoryUpstream,
     pub wiki: Option<WikiUpstream>,
     pub queue: Option<yadgar_gateway::http::Notices>,
+    pub block: BlockUpstream,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -74,7 +79,7 @@ pub struct Dialled {
 /// the variable too, and the timeout refuses unset or outside 14..=59 naming the
 /// variable and its chart key (ADR-0925 Q-C1). Those are deployment mistakes,
 /// which is the class D69 says fails boot.
-fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
+pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     let host = env_required(&format!("{prefix}_HOST"))?;
     let port: u16 = env_required(&format!("{prefix}_PORT"))?
         .parse()
@@ -83,7 +88,7 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
     Ok((host, port, timeout))
 }
 
-/// Dial the upstreams: five always, and `wiki` when one is configured.
+/// Dial the upstreams: six always, and `wiki` and `queue` when configured.
 ///
 /// **EVERY DIAL IS LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
@@ -119,6 +124,8 @@ fn address(prefix: &'static str) -> Result<(String, u16, Duration), Boxed> {
 /// - `queue`: the queue module's logic tier (queue QU8), reached only by the
 ///   notice fetch beside each attested call, and dialled only when configured
 ///   (ADR-1851).
+/// - `block`: the block module's logic tier (block B6), reached only from the
+///   five block tools, and always dialled (`super::block`).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -181,6 +188,9 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let wiki = super::wiki::dial(tls.wiki.as_ref(), address).await?;
     let queue = super::queue::dial(tls.queue.as_ref()).await?;
 
+    // THE EIGHTH (block B6), whose configuration and dial are its own file.
+    let block = super::block::dial(&tls.block).await?;
+
     Ok(Dialled {
         task,
         iam,
@@ -189,6 +199,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
         memory,
         wiki,
         queue,
+        block,
     })
 }
 
