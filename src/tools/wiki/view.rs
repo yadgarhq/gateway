@@ -21,11 +21,21 @@ use crate::pb::yadgar::wikiapi::v1::{
     ReadWikiPageResponse,
 };
 
-/// A write's answer: the page's id, version and project, each tag as the
+/// A queued create's answer (queue QU12, ADR-1701): the job id `wiki`
+/// returned, the key the write was queued under (the correlator a later notice
+/// names) and `warnings` when `wiki` sent any (ADR-1679's `LARGE_PAGE:`).
+pub(super) fn queued(job_id: &str, key: &str, warnings: Vec<String>) -> Output {
+    Output {
+        content: warned(
+            json!({ "queued": true, "job_id": job_id, "idempotency_key": key }),
+            warnings,
+        ),
+        rows: 1,
+    }
+}
+
+/// An edit's answer: the page's id, version and project, each tag as the
 /// module resolved it, and `warnings` when the module sent any.
-///
-/// THE QU12 SEAM: `create_wiki_page` answers `queued`, a job id and the key
-/// after the queue plan re-routes it; edit keeps this answer.
 pub(super) fn written(meta: Meta, tags: &[ResolvedTag], warnings: Vec<String>) -> Output {
     Output {
         content: warned(

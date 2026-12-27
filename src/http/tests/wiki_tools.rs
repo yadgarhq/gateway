@@ -54,9 +54,17 @@ impl WikiService for Arc<Echo> {
         &self,
         _: tonic::Request<CreateWikiPageRequest>,
     ) -> Result<tonic::Response<CreateWikiPageResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "create_wiki_page calls SubmitWikiPage (queue QU12)",
+        ))
+    }
+    async fn submit_wiki_page(
+        &self,
+        _: tonic::Request<SubmitWikiPageRequest>,
+    ) -> Result<tonic::Response<SubmitWikiPageResponse>, tonic::Status> {
         *self.calls.lock().unwrap() += 1;
-        Ok(tonic::Response::new(CreateWikiPageResponse {
-            meta: Some(written()),
+        Ok(tonic::Response::new(SubmitWikiPageResponse {
+            job_id: "J".into(),
             ..Default::default()
         }))
     }

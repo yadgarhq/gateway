@@ -92,6 +92,65 @@ message CreateWikiPageResponse {
   repeated string warnings = 3;
 }
 
+// The fields of CreateWikiPageRequest, at the same numbers, so its bytes decode
+// as a CreateWikiPageRequest (the queued job's payload). It is its own message
+// because buf STANDARD names a request for its RPC. A field added to
+// CreateWikiPageRequest must be added here at the same number, or a job
+// payload will not decode as the request.
+//
+// wiki runs every request-only check of CreateWikiPage before it queues
+// anything, and answers a failure on the call (ADR-1701). Nothing reaches
+// queue-db then:
+//   - INVALID_ARGUMENT: an empty idempotency key, or a key longer than 255
+//     characters; a field over its bound (the bounds on
+//     yadgar.wiki.v1.WikiPage), content over 1,048,576 bytes included
+//     (ADR-1679); the team rule; the links format and count.
+//   - INVALID_ARGUMENT with SECRET_DETECTED, and RESOURCE_EXHAUSTED with
+//     SECRET_SCAN_INCOMPLETE, as for CreateWikiPage (ADR-1672; ADR-1702 QQ6).
+// No tag or wiki-db call is made. Then wiki seals the job (ADR-1703 QQ13) and
+// calls yadgar.queueapi.v1.QueueService.EnqueueWrite with target WIKI_CREATE.
+// queue's RESOURCE_EXHAUSTED and INVALID_ARGUMENT pass through unchanged; any
+// other failure of that call is UNAVAILABLE.
+//
+// A refusal that needs the corpus (from tag or wiki-db, a name already taken
+// for example) is not answered here. It arrives later as a notice
+// (ADR-1704, D95).
+message SubmitWikiPageRequest {
+  // Required. Queued under this key; the key reaches wiki-db unchanged and tag
+  // as "wiki:<key>" when the job is applied.
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string name = 3;
+  string title = 4;
+  string content = 5;
+  string category = 6;
+  // Names as submitted. Resolved through tag first (D51) when the job is
+  // applied; wiki-db stores the resolved tag ids, never these strings
+  // (ADR-1796).
+  repeated string tags = 7;
+  repeated string links = 8;
+  // As CreateWikiPageRequest.visibility.
+  yadgar.common.v1.Visibility visibility = 9;
+  // Set only with TEAM; empty for PRIVATE, PROJECT and ORG.
+  string team_id = 10;
+}
+// The write is queued, not applied (ADR-1701).
+// queue-db deletes the job row when the job ends (applied, refused or given
+// up), and the row's unique key is the only claim of the key, so the claim
+// ends with the job. A replay (the same job id) is promised only while the
+// job is pending. After the job ends, the same key enqueues a new job with a
+// new job id, and the sink's own D9 claim decides whether the write applies
+// again: wiki-db replays an identical create it already applied within the
+// replay window, so no second page is written (ADR-1722 BGQ11).
+message SubmitWikiPageResponse {
+  string idempotency_key = 1; // the key the write was queued under
+  string job_id = 2; // yadgar:write-job:<uuidv7> (ADR-1701)
+  // "LARGE_PAGE: ..." when the content is over 65,536 bytes (ADR-1679),
+  // decided before EnqueueWrite; the same strings
+  // CreateWikiPageResponse.warnings carries. The write is still queued.
+  repeated string warnings = 3;
+}
+
 message ReadWikiPageRequest {
   yadgar.common.v1.Scope scope = 1;
   string id = 2;
@@ -240,6 +299,11 @@ message RemoveWikiPageResponse {}
 
 service WikiService {
   rpc CreateWikiPage(CreateWikiPageRequest) returns (CreateWikiPageResponse);
+  // Queues a create instead of applying it: runs the checks that need no
+  // corpus, commits a job through queue, and returns its id (ADR-1701 QQ3).
+  // wiki also serves yadgar.queueapi.v1.WriteSinkService, which applies the
+  // job.
+  rpc SubmitWikiPage(SubmitWikiPageRequest) returns (SubmitWikiPageResponse);
   rpc ReadWikiPage(ReadWikiPageRequest) returns (ReadWikiPageResponse);
   rpc BatchReadWikiPages(BatchReadWikiPagesRequest) returns (BatchReadWikiPagesResponse);
   rpc FindWikiPages(FindWikiPagesRequest) returns (FindWikiPagesResponse);

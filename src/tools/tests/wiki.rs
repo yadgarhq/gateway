@@ -36,6 +36,7 @@ const LARGE: &str = "LARGE_PAGE: content is 70000 bytes; split the page";
 struct Seen {
     rpcs: Mutex<Vec<&'static str>>,
     creates: Mutex<Vec<CreateWikiPageRequest>>,
+    submits: Mutex<Vec<SubmitWikiPageRequest>>,
     reads: Mutex<Vec<ReadWikiPageRequest>>,
     batches: Mutex<Vec<BatchReadWikiPagesRequest>>,
     finds: Mutex<Vec<FindWikiPagesRequest>>,
@@ -127,6 +128,24 @@ impl WikiService for Stub {
             CreateWikiPageResponse {
                 meta: Some(meta(PAGE_ID)),
                 tags,
+                warnings: self.warnings.clone(),
+            },
+        )
+    }
+    // Queue QU12: `create_wiki_page`. Echoes the key, as wiki does, answers
+    // job `J` and the stub's `warnings`.
+    async fn submit_wiki_page(
+        &self,
+        request: tonic::Request<SubmitWikiPageRequest>,
+    ) -> Result<tonic::Response<SubmitWikiPageResponse>, tonic::Status> {
+        let request = request.into_inner();
+        let key = request.idempotency.clone().unwrap_or_default().key;
+        self.seen.submits.lock().unwrap().push(request);
+        self.answer(
+            "SubmitWikiPage",
+            SubmitWikiPageResponse {
+                idempotency_key: key,
+                job_id: "J".into(),
                 warnings: self.warnings.clone(),
             },
         )
@@ -441,6 +460,9 @@ fn create_wiki_page_points_to_capture_routing_and_states_the_default_reach() {
         create.contains("the project's teams can read it unless you set visibility to private"),
         "{create}"
     );
+    for token in ["\"queued\":true", "job_id", "idempotency_key", "notice"] {
+        assert!(create.contains(token), "create lacks {token}: {create}");
+    }
     for name in ["create_wiki_page", "edit_wiki_page"] {
         for token in ["SECRET_DETECTED:", "SECRET_SCAN_INCOMPLETE:", "LARGE_PAGE:"] {
             assert!(flat(name).contains(token), "{name} lacks {token}");
@@ -494,36 +516,96 @@ async fn every_wiki_schema_and_call_refuses_an_unknown_property() {
 // ── create ──────────────────────────────────────────────────────────────────
 
 #[tokio::test]
-async fn create_wiki_page_calls_create_with_the_attested_scope_and_answers_tag_statuses() {
-    let (wiki, seen) = stub_with(None, vec![LARGE.into()], "").await;
+async fn create_wiki_page_calls_submit_with_the_attested_scope_and_answers_the_job() {
+    let (wiki, seen) = stub(None).await;
     let out = ok(run(
         &wiki,
         "create_wiki_page",
-        json!({ "title": "T", "content": "c", "tags": ["ops"], "idempotency_key": "k" }),
+        json!({ "title": "T", "content": "c", "tags": ["ops"], "idempotency_key": "k1" }),
     )
     .await);
-    assert_eq!(*seen.rpcs.lock().unwrap(), ["CreateWikiPage"]);
-    let sent = seen.creates.lock().unwrap().remove(0);
+    assert_eq!(
+        *seen.rpcs.lock().unwrap(),
+        ["SubmitWikiPage"],
+        "never CreateWikiPage"
+    );
+    assert!(seen.creates.lock().unwrap().is_empty());
+    let sent = seen.submits.lock().unwrap().remove(0);
     assert_eq!(sent.scope, Some(scope()));
-    assert_eq!(sent.idempotency.map(|i| i.key).as_deref(), Some("k"));
+    assert_eq!(sent.idempotency.map(|i| i.key).as_deref(), Some("k1"));
     assert_eq!((sent.title.as_str(), sent.content.as_str()), ("T", "c"));
     assert_eq!(sent.tags, ["ops"]);
     assert_eq!(
         out.content,
+        json!({ "queued": true, "job_id": "J", "idempotency_key": "k1" })
+    );
+    assert_eq!(out.rows, 1);
+}
+
+/// Every field of `create_wiki_page`'s arguments reaches `SubmitWikiPage` at
+/// its own field: a field dropped here is dropped from the stored page.
+#[tokio::test]
+async fn create_wiki_page_sends_every_field_to_submit() {
+    let (wiki, seen) = stub(None).await;
+    ok(run(
+        &wiki,
+        "create_wiki_page",
         json!({
-            "id": PAGE_ID,
-            "version": 3,
-            "project_id": PROJECT,
-            "tags": [{
-                "submitted": "ops",
-                "canonical": "ops",
-                "status": "proposed",
-                "substituted": false,
-                "id": OPS_ID,
-            }],
+            "name": "runbook", "title": "T", "content": "c", "category": "ops",
+            "tags": ["ops"], "links": ["yadgar:wiki:x"], "visibility": "team",
+            "team_id": "yadgar:team:t", "idempotency_key": "k1",
+        }),
+    )
+    .await);
+    let sent = seen.submits.lock().unwrap().remove(0);
+    assert_eq!(
+        (
+            sent.name.as_str(),
+            sent.category.as_str(),
+            sent.team_id.as_str()
+        ),
+        ("runbook", "ops", "yadgar:team:t")
+    );
+    assert_eq!(sent.links, ["yadgar:wiki:x"]);
+    assert_eq!(sent.visibility, Visibility::Team as i32);
+}
+
+#[tokio::test]
+async fn create_wiki_page_carries_the_warnings_submit_answers() {
+    let (wiki, _) = stub_with(None, vec![LARGE.into()], "").await;
+    let out = ok(run(
+        &wiki,
+        "create_wiki_page",
+        json!({ "title": "T", "content": "c", "idempotency_key": "k1" }),
+    )
+    .await);
+    assert_eq!(
+        out.content,
+        json!({
+            "queued": true,
+            "job_id": "J",
+            "idempotency_key": "k1",
             "warnings": [LARGE],
         })
     );
+}
+
+/// A refusal the queue hop makes at once reaches the caller with its token,
+/// byte for byte, as `CreateWikiPage`'s did.
+#[tokio::test]
+async fn create_wiki_page_passes_a_tokened_refusal_through() {
+    let status = tonic::Status::invalid_argument("SECRET_DETECTED: x");
+    let (wiki, seen) = stub(Some(status.clone())).await;
+    let err = refused(
+        run(
+            &wiki,
+            "create_wiki_page",
+            json!({ "title": "T", "content": "c", "idempotency_key": "k1" }),
+        )
+        .await,
+    );
+    assert_eq!(err.to_string(), status.message());
+    assert_eq!(*seen.rpcs.lock().unwrap(), ["SubmitWikiPage"]);
 }
 
 #[tokio::test]
@@ -544,7 +626,7 @@ async fn create_wiki_page_sends_the_visibility_named_or_unspecified() {
             out.content.get("warnings").is_none(),
             "no warnings sent, none shown"
         );
-        let sent = seen.creates.lock().unwrap().remove(0);
+        let sent = seen.submits.lock().unwrap().remove(0);
         assert_eq!(sent.visibility, expected as i32);
     }
 }
@@ -552,16 +634,18 @@ async fn create_wiki_page_sends_the_visibility_named_or_unspecified() {
 #[tokio::test]
 async fn create_wiki_page_without_a_key_sends_a_fresh_one() {
     let (wiki, seen) = stub(None).await;
+    let mut answered = vec![];
     for _ in 0..2 {
-        ok(run(
+        let out = ok(run(
             &wiki,
             "create_wiki_page",
             json!({ "title": "T", "content": "c" }),
         )
         .await);
+        answered.push(out.content["idempotency_key"].as_str().unwrap().to_string());
     }
     let keys: Vec<String> = seen
-        .creates
+        .submits
         .lock()
         .unwrap()
         .iter()
@@ -569,6 +653,7 @@ async fn create_wiki_page_without_a_key_sends_a_fresh_one() {
         .collect();
     assert!(keys.iter().all(|k| !k.is_empty()), "{keys:?}");
     assert_ne!(keys[0], keys[1], "a fresh key per call");
+    assert_eq!(answered, keys, "the answer carries the key sent");
 }
 
 // ── read ────────────────────────────────────────────────────────────────────
@@ -944,7 +1029,7 @@ async fn every_wiki_rpc_states_its_deadline_and_answers_its_timeout() {
     for (name, rpc, args) in [
         (
             "create_wiki_page",
-            "CreateWikiPage",
+            "SubmitWikiPage",
             json!({ "title": "T", "content": "c" }),
         ),
         ("read_wiki_page", "ReadWikiPage", json!({ "id": PAGE_ID })),
