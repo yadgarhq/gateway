@@ -551,6 +551,27 @@ async fn create_memory_refuses_a_missing_content_or_a_bad_field_before_memory() 
     assert!(seen.rpcs.lock().unwrap().is_empty());
 }
 
+#[test]
+fn create_memory_lists_content_with_a_min_length_of_one() {
+    assert_eq!(
+        tool("create_memory")["inputSchema"]["properties"]["content"]["minLength"],
+        1
+    );
+}
+
+#[tokio::test]
+async fn create_memory_refuses_empty_or_blank_content_before_memory() {
+    let (memory, seen) = stub(None).await;
+    for content in ["", " ", "\n\t "] {
+        let err = refused(run(&memory, "create_memory", json!({ "content": content })).await);
+        assert!(
+            matches!(&err, ToolError::Invalid(m) if m == "`content` must not be empty"),
+            "{content:?}: {err:?}"
+        );
+    }
+    assert!(seen.rpcs.lock().unwrap().is_empty());
+}
+
 // ── edit: the mask is the set of fields named ───────────────────────────────
 
 async fn mask_of(args: Value) -> Vec<String> {

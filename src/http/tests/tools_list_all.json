@@ -221,6 +221,7 @@
             },
             "content": {
               "description": "The memory itself",
+              "minLength": 1,
               "type": "string"
             },
             "idempotency_key": {

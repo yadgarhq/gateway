@@ -143,6 +143,11 @@ fn fields() -> serde_json::Map<String, Value> {
 
 pub(super) fn create() -> Value {
     let mut properties = fields();
+    // An edit may leave content out; a create may not send it empty.
+    properties.insert(
+        "content".into(),
+        json!({ "type": "string", "minLength": 1, "description": "The memory itself" }),
+    );
     properties.insert(
         "visibility".into(),
         json!({
