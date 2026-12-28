@@ -149,6 +149,10 @@ async fn attested(
     claimed: Claimed<'_>,
     request_id: String,
 ) -> Result<Attested, AttestError> {
+    // BEFORE EITHER ARM, so no module and no `iam` call ever meets an over-long
+    // claim, and every route that attests (`attest`, `attest_admin`,
+    // `attest_unscoped`) is capped at this one point (yaadgaar 1313).
+    super::check_instance(claimed.instance_id)?;
     match how {
         Attestation::TrustedHeaders => Ok(Attested {
             // Nothing is resolved yet: `attest` sets it under enforcement.

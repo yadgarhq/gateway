@@ -238,6 +238,7 @@ pub(super) fn attest_answer(e: &attest::AttestError) -> AttestAnswer {
                 "header": header.to_ascii_lowercase(),
             })),
         },
+        attest::AttestError::InstanceTooLong => instance_answer(e),
         attest::AttestError::Upstream(code) => {
             let status = opaque_status(*code);
             let refused = status == StatusCode::UNAUTHORIZED;
@@ -289,6 +290,24 @@ pub(super) fn attest_answer(e: &attest::AttestError) -> AttestAnswer {
             message: "a rate limit configured for this credential cannot be applied".to_string(),
             data: None,
         },
+    }
+}
+
+/// What a caller is told when `x-yadgar-instance` is over the width cap.
+///
+/// A 400 in the style of a missing workspace: decided here, before any credential
+/// is checked, so naming the header discloses nothing. The `reason` is the token
+/// a client branches on.
+fn instance_answer(e: &attest::AttestError) -> AttestAnswer {
+    AttestAnswer {
+        status: StatusCode::BAD_REQUEST,
+        code: codes::INVALID_REQUEST,
+        label: "INVALID_ARGUMENT",
+        message: e.to_string(),
+        data: Some(json!({
+            "reason": "INSTANCE_TOO_LONG",
+            "header": "x-yadgar-instance",
+        })),
     }
 }
 

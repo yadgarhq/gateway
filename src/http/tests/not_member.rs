@@ -177,3 +177,18 @@ fn the_not_member_answer_is_a_403_labelled_permission_denied() {
     assert_eq!(archived.status, StatusCode::BAD_REQUEST, "unchanged");
     assert_eq!(archived.label, "INVALID_ARGUMENT", "unchanged");
 }
+
+/// AN OVER-LONG INSTANCE IS A 400 IN THE SAME STYLE AS A MISSING WORKSPACE:
+/// `INVALID_ARGUMENT`, JSON-RPC `INVALID_REQUEST`, and a `reason` token.
+#[test]
+fn the_instance_too_long_answer_is_a_400_with_a_reason_token() {
+    let answer = super::super::answer::attest_answer(&AttestError::InstanceTooLong);
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer.code, -32600, "JSON-RPC INVALID_REQUEST");
+    assert_eq!(answer.label, "INVALID_ARGUMENT");
+    assert_eq!(
+        answer.data,
+        Some(json!({ "reason": "INSTANCE_TOO_LONG", "header": "x-yadgar-instance" }))
+    );
+    assert!(answer.message.contains("128"), "{}", answer.message);
+}
