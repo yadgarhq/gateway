@@ -1504,6 +1504,23 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
     }
 }
 
+/// Install one process-wide log sink, once. `tracing` caches a callsite's
+/// interest at its first hit and, with a single dispatcher alive, asks only the
+/// hitting thread's default. A parallel test thread with no subscriber can hit a
+/// callsite first and cache "never" while a capture is installed on another
+/// thread. A second dispatcher makes the answer come from all of them. This is
+/// the same as `src/test_logs.rs`, which an integration test cannot reach.
+fn listen_for_logs() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        let sink = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::TRACE)
+            .with_writer(std::io::sink)
+            .finish();
+        tracing::subscriber::set_global_default(sink).expect("no other global subscriber");
+    });
+}
+
 /// Drive one administrative request under a LOCAL metrics recorder and a LOCAL
 /// log subscriber. Both are thread-local, so this runs its own current-thread
 /// runtime: the stub `iam` and the router are polled on this thread.
@@ -1514,6 +1531,20 @@ fn seen(
     body: &str,
     headers: &[(&str, &str)],
 ) -> Seen {
+    seen_after(|| {}, answer, refusals, path, body, headers)
+}
+
+/// [`seen`], running `before` once the capture is installed and before the
+/// request. The pin test uses it to hit a log callsite from a bare thread.
+fn seen_after(
+    before: impl FnOnce(),
+    answer: ResolveCredentialResponse,
+    refusals: Refusals,
+    path: &'static str,
+    body: &str,
+    headers: &[(&str, &str)],
+) -> Seen {
+    listen_for_logs();
     let recorder = metrics_util::debugging::DebuggingRecorder::new();
     let snapshotter = recorder.snapshotter();
     let captured = Captured::default();
@@ -1527,6 +1558,7 @@ fn seen(
         .expect("a runtime");
     let (status, value, received) = metrics::with_local_recorder(&recorder, || {
         let _guard = tracing::subscriber::set_default(subscriber);
+        before();
         rt.block_on(async {
             let (state, log) = gateway_with(answer, refusals).await;
             let (status, value) = post(state, path, body, headers).await;
@@ -1765,6 +1797,62 @@ fn red_03_an_echo_mismatch_is_a_loud_502() {
         mapped.contains(seen.outcomes[0].as_str()),
         "{:?} is not a value telemetry::grpc::status_name produces",
         seen.outcomes[0]
+    );
+}
+
+/// Drive the echo-mismatch request once on the CURRENT thread, with no log
+/// subscriber of its own and no capture.
+fn drive_echo_mismatch_bare() {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    rt.block_on(async {
+        let (state, _log) = gateway_with(
+            resolved(true),
+            Refusals {
+                create_answer: CreateAnswer::Minted,
+                ..Default::default()
+            },
+        )
+        .await;
+        let _ = post(
+            state,
+            "/admin/create-user",
+            &create_body(PRE_MINTED),
+            &bootstrap(),
+        )
+        .await;
+    });
+}
+
+/// PIN for the capture in `seen`. `tracing` caches a callsite's interest at
+/// its first hit. With one dispatcher alive it asks only the hitting thread's
+/// default, so a bare thread that hits the callsite first caches "never" for the
+/// whole process, and a capture another thread installs afterwards sees no
+/// event. The process-wide sink in `listen_for_logs` is what stops that. Run
+/// this with `--exact` and the sink removed: it fails with "found no log line".
+#[test]
+fn a_bare_thread_hitting_a_log_callsite_first_does_not_blind_the_capture() {
+    let seen = seen_after(
+        || {
+            std::thread::spawn(drive_echo_mismatch_bare)
+                .join()
+                .expect("the bare thread");
+        },
+        resolved(true),
+        Refusals {
+            create_answer: CreateAnswer::Minted,
+            ..Default::default()
+        },
+        "/admin/create-user",
+        &create_body(PRE_MINTED),
+        &bootstrap(),
+    );
+    assert!(
+        seen.logs.contains("WARN") && seen.logs.contains(ECHO_MISMATCH),
+        "found no log line; the capture is blind. logs: {}",
+        seen.logs
     );
 }
 
