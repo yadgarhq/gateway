@@ -14,15 +14,17 @@
 //! machine that cannot run it is coverage that is not there. The shared CI's
 //! `test` job runs on `ubuntu-latest`, which has docker.
 //!
-//! **ONE FIXED HOST PORT, SERIALISED, UNLIKE `tests/nats_tls.rs`'s RANDOM ONE.**
+//! **ONE FIXED PORT, A PRIVATE LOOPBACK ADDRESS PER CASE.**
 //! `limit::valkey::Limiter::new` dials the cache's fixed TLS port (6380)
 //! rather than whatever port `addr` names — the production shape, where
 //! `rateLimit.addr`'s port is the plaintext one and a TLS dial always reaches
-//! 6380 instead. So this file cannot let docker publish a random host port
-//! the way the broker hop's own test does; every case publishes CONTAINER
-//! 6380 to HOST 6380 and [`PORT`] serialises the cases in this binary onto
-//! that one port, the same way `tests/valkey_auth.rs` serialises onto the one
-//! shared Valkey it mutates.
+//! 6380 instead. So this file cannot let docker publish a random host port,
+//! and a fixed `127.0.0.1:6380` collides when two suite runs share a host
+//! (two `cargo test` processes, two checkouts). The host half of `addr` IS
+//! honoured, and Linux routes all of `127.0.0.0/8` to loopback, so each case
+//! picks its own free `127.x.y.z`, publishes CONTAINER 6380 to that
+//! address's port 6380, and mints a leaf for that address. No lock is needed,
+//! in or across processes.
 //!
 //! **EVERY CONTAINER IS REMOVED ON DROP**, including on a panic, and every name
 //! is unique per run, because CI runs this suite twice (all features, then the
@@ -37,10 +39,10 @@
 //! message) and refused on the FIRST command, which is why this is measured
 //! through [`Limiter::check`] rather than at construction.
 
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rcgen::{
@@ -64,10 +66,6 @@ const TLS_PORT: u16 = 6380;
 /// How long a container may take to print its ready line.
 const READY: Duration = Duration::from_secs(60);
 
-/// Serialises every case in this binary onto the one host port each
-/// container publishes to. See the module comment.
-static PORT: Mutex<()> = Mutex::new(());
-
 static SEQUENCE: AtomicU32 = AtomicU32::new(0);
 
 fn unique(label: &str) -> String {
@@ -80,6 +78,32 @@ fn unique(label: &str) -> String {
         std::process::id(),
         SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
+}
+
+/// A loopback address nothing on this host is listening on at [`TLS_PORT`].
+/// Drawn from the clock, the process id and a counter, then probed with a bind,
+/// so two processes starting together do not take the same one.
+fn free_loopback() -> Ipv4Addr {
+    loop {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("a clock after 1970")
+            .as_nanos();
+        // splitmix64 over the clock, the process id and a per-call counter.
+        let mut z = (nanos as u64)
+            ^ (u64::from(std::process::id()) << 32)
+            ^ u64::from(SEQUENCE.fetch_add(1, Ordering::Relaxed))
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let [a, b, c, ..] = z.to_le_bytes();
+        // 127.0.0.1 and the 127.0.0.0/16 block are left to everyone else.
+        let ip = Ipv4Addr::new(127, 1 + a % 253, b, 2 + c % 253);
+        if TcpListener::bind((ip, TLS_PORT)).is_ok() {
+            return ip;
+        }
+    }
 }
 
 /// An authority, and the PEM of what it signs.
@@ -102,14 +126,12 @@ impl Authority {
         self.issuer.pem()
     }
 
-    /// The cache's serving leaf. `localhost` AND `127.0.0.1`, because the
-    /// client dials `127.0.0.1:<TLS_PORT>` and verifies that address.
-    fn server_leaf(&self) -> (String, String) {
+    /// The cache's serving leaf. `localhost` AND `ip`, because the client
+    /// dials `<ip>:<TLS_PORT>` and verifies that address.
+    fn server_leaf(&self, ip: Ipv4Addr) -> (String, String) {
         let key = KeyPair::generate().expect("a key");
         let mut params = CertificateParams::new(vec!["localhost".to_string()]).expect("params");
-        params
-            .subject_alt_names
-            .push(SanType::IpAddress([127, 0, 0, 1].into()));
+        params.subject_alt_names.push(SanType::IpAddress(ip.into()));
         params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         params.distinguished_name.push(DnType::CommonName, "valkey");
         let cert = params.signed_by(&key, &self.issuer).expect("a server leaf");
@@ -152,14 +174,11 @@ impl Drop for Dir {
     }
 }
 
-/// One `valkey` in a container, removed on drop, published at the host's
-/// `127.0.0.1:TLS_PORT` — see the module comment for why this is fixed
-/// rather than a random published port.
+/// One `valkey` in a container, removed on drop, published at the case's own
+/// loopback address on [`TLS_PORT`] — see the module comment.
 struct Server {
     name: String,
-    /// Held for the server's whole life: the lock guards the host port, not
-    /// just the `docker run`.
-    _held: std::sync::MutexGuard<'static, ()>,
+    ip: Ipv4Addr,
 }
 
 impl Server {
@@ -167,10 +186,8 @@ impl Server {
     /// plaintext listener, so a dial that reaches the wrong port fails rather
     /// than quietly succeeding in the clear. `auth_clients` is valkey's own
     /// spelling (`no` / `optional` / `yes`).
-    fn start(dir: &Dir, auth_clients: &str) -> Self {
-        let held = PORT
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn start(estate: &Estate, auth_clients: &str) -> Self {
+        let (dir, ip) = (&estate.dir, estate.ip);
         let name = unique("server");
         let out = Command::new("docker")
             .args([
@@ -179,7 +196,7 @@ impl Server {
                 "--name",
                 &name,
                 "-p",
-                &format!("127.0.0.1:{TLS_PORT}:{TLS_PORT}"),
+                &format!("{ip}:{TLS_PORT}:{TLS_PORT}"),
                 "-v",
                 &format!("{}:/certs:ro", dir.0.display()),
                 IMAGE,
@@ -213,7 +230,7 @@ impl Server {
             "docker run failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let server = Self { name, _held: held };
+        let server = Self { name, ip };
         server.wait_until_ready();
         server
     }
@@ -244,7 +261,7 @@ impl Server {
     /// `host:port` as `rateLimit.addr` would name it — the plaintext port,
     /// unused here, exactly as it is unused in production once TLS is on.
     fn addr(&self) -> String {
-        "127.0.0.1:6379".to_string()
+        format!("{}:6379", self.ip)
     }
 }
 
@@ -260,6 +277,7 @@ impl Drop for Server {
 /// cert-manager issues all three from `yadgar-internal-ca`.
 struct Estate {
     dir: Dir,
+    ip: Ipv4Addr,
     ca: PathBuf,
     client: PathBuf,
     client_key: PathBuf,
@@ -269,7 +287,8 @@ fn estate() -> Estate {
     let authority = Authority::new("yadgar-gateway valkey test authority");
     let dir = Dir::new();
     let ca = dir.write("ca.pem", &authority.pem());
-    let (server, server_key) = authority.server_leaf();
+    let ip = free_loopback();
+    let (server, server_key) = authority.server_leaf(ip);
     dir.write("server.pem", &server);
     dir.write("server-key.pem", &server_key);
     let (client, client_key) = authority.client_leaf();
@@ -277,6 +296,7 @@ fn estate() -> Estate {
     let client_key = dir.write("client-key.pem", &client_key);
     Estate {
         dir,
+        ip,
         ca,
         client,
         client_key,
@@ -322,7 +342,7 @@ async fn spend(limiter: &Limiter) -> Decision {
 #[tokio::test]
 async fn a_verifying_cache_accepts_the_gateways_leaf_and_the_call_is_allowed() {
     let estate = estate();
-    let server = Server::start(&estate.dir, "yes");
+    let server = Server::start(&estate, "yes");
     let limiter = limiter(
         &server.addr(),
         tls(&estate.ca, Some((&estate.client, &estate.client_key))),
@@ -337,7 +357,7 @@ async fn a_verifying_cache_accepts_the_gateways_leaf_and_the_call_is_allowed() {
 #[tokio::test]
 async fn a_verifying_cache_refuses_a_gateway_that_presents_no_leaf() {
     let estate = estate();
-    let server = Server::start(&estate.dir, "yes");
+    let server = Server::start(&estate, "yes");
     let limiter = limiter(&server.addr(), tls(&estate.ca, None));
     assert_ne!(
         spend(&limiter).await,
@@ -352,7 +372,7 @@ async fn a_cache_signed_by_another_authority_is_refused_by_this_gateway() {
     // leaf chains to its own authority, and this gateway is handed a
     // different one. No platform or public root may rescue the handshake.
     let estate = estate();
-    let server = Server::start(&estate.dir, "no");
+    let server = Server::start(&estate, "no");
     let wrong = estate
         .dir
         .write("wrong-ca.pem", &Authority::new("the wrong authority").pem());
@@ -376,4 +396,19 @@ fn absent_valkey_tls_enabled_refuses_the_boot_naming_it() {
         .expect_err("VALKEY_TLS_ENABLED absent must refuse rather than default to cleartext");
     assert!(err.contains("VALKEY_TLS_ENABLED"));
     assert!(err.contains("valkey.tls.enabled"));
+}
+
+#[tokio::test]
+async fn two_caches_serve_at_the_same_time() {
+    // The reason this file does not share one host address: two suite runs on
+    // one host (two `cargo test` processes, two checkouts) must not collide.
+    // In one process the same property is two servers alive together.
+    let (a, b) = (estate(), estate());
+    let first = Server::start(&a, "yes");
+    let second = Server::start(&b, "yes");
+    assert_ne!(first.ip, second.ip, "each server needs its own address");
+    let one = limiter(&first.addr(), tls(&a.ca, Some((&a.client, &a.client_key))));
+    let two = limiter(&second.addr(), tls(&b.ca, Some((&b.client, &b.client_key))));
+    assert_eq!(spend(&one).await, Decision::Allowed);
+    assert_eq!(spend(&two).await, Decision::Allowed);
 }
