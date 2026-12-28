@@ -6,11 +6,13 @@
 //! enforces it — so it is enforced here, by there being exactly one constructor.
 //!
 //! **Why one function rather than a rule.** A rule spread across handlers can
-//! only be asserted; a single construction site can be CHECKED — `grep 'Scope {'`
-//! over this repository returns one hit, and a reviewer can confirm the property
-//! in a second. That is the difference between a claim and an invariant. Two
-//! identity sources did NOT become two literals: both arms call [`scope`], which
-//! holds the only `Scope { … }` in the tree.
+//! only be asserted; a single construction site can be CHECKED — `git grep -n
+//! 'Scope {' -- src` finds this one NEW-scope literal (in [`scope`]) plus
+//! `src/tools/child.rs`, which copies an attested scope and overrides only
+//! `project_ids` (`..scope.clone()`, so `project_class` is kept). The remaining
+//! hits are the telemetry `observe::Scope` and test fixtures. Two identity
+//! sources did NOT become two literals: both arms call [`scope`], which holds
+//! the only place a Scope is minted from nothing.
 //!
 //! **WHICH PART OF AN IDENTITY THE CALLER MAY STILL NAME.** ADR-0488 requires the
 //! scope to be minted here and never supplied, and the three fields are not alike:
