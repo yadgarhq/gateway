@@ -89,11 +89,15 @@ fn free_loopback() -> Ipv4Addr {
             .duration_since(UNIX_EPOCH)
             .expect("a clock after 1970")
             .as_nanos();
-        let mix = nanos
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(u128::from(std::process::id()) << 20)
-            .wrapping_add(u128::from(SEQUENCE.fetch_add(1, Ordering::Relaxed)) << 40);
-        let [.., a, b, c] = (mix >> 24).to_le_bytes();
+        // splitmix64 over the clock, the process id and a per-call counter.
+        let mut z = (nanos as u64)
+            ^ (u64::from(std::process::id()) << 32)
+            ^ u64::from(SEQUENCE.fetch_add(1, Ordering::Relaxed))
+                .wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        let [a, b, c, ..] = z.to_le_bytes();
         // 127.0.0.1 and the 127.0.0.0/16 block are left to everyone else.
         let ip = Ipv4Addr::new(127, 1 + a % 253, b, 2 + c % 253);
         if TcpListener::bind((ip, TLS_PORT)).is_ok() {
