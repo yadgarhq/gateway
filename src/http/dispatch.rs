@@ -407,6 +407,7 @@ fn optional(state: &AppState) -> tools::Optional {
     tools::Optional {
         wiki: state.wiki.is_some(),
         agent_prompt: state.agent_prompt.is_some(),
+        queue: state.queue.is_some(),
     }
 }
 

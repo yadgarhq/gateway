@@ -38,7 +38,10 @@ pub(super) const CREATE_QUEUED: &str = concat!(
      across sessions. The write is queued: the answer is {\"queued\":true,\"job_id\",\
      \"idempotency_key\"}, and the id is assigned when the job is applied. A write the \
      module refuses later comes back on a later answer as a notice that names the \
-     idempotency_key; retry with the same key to repeat the same write. Tags are names. ",
+     idempotency_key. If the notice's reason is GAVE_UP, or the answer to this call was \
+     lost, send the same arguments again under the same idempotency_key. For any other \
+     reason nothing was stored and the key is free: fix the content and create the memory \
+     again under a new key, or update the memory that target_urn names. Tags are names. ",
     proposed_tags!(),
     " Without `visibility`, a memory in an organisation project is PROJECT and any other \
      is PRIVATE; TEAM needs `team_id`. content, anchor_reason and tags are scanned for \
@@ -46,6 +49,15 @@ pub(super) const CREATE_QUEUED: &str = concat!(
      that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is stored either way.\n",
     "Where a capture belongs: see the capture-routing block."
 );
+
+/// The queued `create_memory`'s `idempotency_key` text (ADR-1860): the queue
+/// holds the key only while the job is pending (queue-db intake replays a
+/// pending row; settle deletes it). The synchronous tools keep
+/// [`idempotency_key`]'s text: there the claim commits with the row.
+pub(super) const IDEMPOTENCY_QUEUED: &str = "Makes a retry safe. While the queued job is \
+     pending, the same key with the same arguments returns the same job_id, and with \
+     different arguments it is refused. Once the job settles, a resend under the same key \
+     is a new job with a new job_id. Omit it and the gateway uses a fresh key per call";
 
 pub(super) const READ: &str = "Read memories by id. Send `id` for one memory, or `ids` for up \
      to 500; not both. A batch answer is sparse and unordered: match by id. An id that \

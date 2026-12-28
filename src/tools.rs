@@ -409,7 +409,7 @@ pub async fn call(
         Some("memory") => return memory::call(memory, scope, name, args).await,
         Some("wiki") => {
             let wiki = wiki.ok_or_else(|| ToolError::Unknown(name.to_string()))?;
-            return wiki::call(wiki, scope, name, args).await;
+            return wiki::call(wiki, memory.queued, scope, name, args).await;
         }
         Some("block") => return block::call(block, scope, name, args).await,
         Some("agent-prompt") => {

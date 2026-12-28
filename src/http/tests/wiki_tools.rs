@@ -4,7 +4,8 @@
 //! **ADR-1851 STEP 1.** A deployment with no `WIKI_HOST` has `AppState.wiki`
 //! `None`: `tools/list` names none of the six, and a call of one is the
 //! unknown-tool protocol error, refused before attestation, the limiter or any
-//! dial. With a wiki, all six are listed and reach it.
+//! dial. With a wiki and a queue, all six are listed and reach it. With a wiki
+//! and no queue, `create_wiki_page` is left out the same way (#1296).
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -14,7 +15,7 @@ use axum::http::StatusCode;
 use serde_json::{json, Value};
 
 use super::{a_live_credential, post, send, state_resolving_to};
-use crate::http::AppState;
+use crate::http::{AppState, Knobs, Notices};
 use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
 use crate::pb::yadgar::common::v1::Meta;
 use crate::pb::yadgar::wiki::v1::WikiPage;
@@ -142,17 +143,32 @@ async fn echo() -> (crate::upstream::WikiUpstream, Arc<Echo>) {
     )
 }
 
-/// A gateway attesting against a stub `iam`, with `wiki` as given, and the
-/// stub's resolve counter.
+/// A gateway attesting against a stub `iam`, with `wiki` as given, a queue
+/// when `queued`, and the stub's resolve counter.
 async fn gateway(
     wiki: Option<crate::upstream::WikiUpstream>,
+    queued: bool,
 ) -> (Arc<AppState>, Arc<std::sync::atomic::AtomicUsize>) {
     let (mut state, resolves) =
         state_resolving_to(a_live_credential(), std::time::Duration::from_secs(30)).await;
-    Arc::get_mut(&mut state)
-        .expect("the only reference to a state just built")
-        .wiki = wiki;
+    let s = Arc::get_mut(&mut state).expect("the only reference to a state just built");
+    s.wiki = wiki;
+    s.queue = queued.then(no_notices);
     (state, resolves)
+}
+
+/// A notice hop whose `queue` never answers: the fetch fails open, so every
+/// answer is the base's (queue QU8). Enough to configure a queue.
+fn no_notices() -> Notices {
+    let channel = tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy();
+    Notices::new(
+        crate::upstream::QueueUpstream::new(channel, std::time::Duration::from_secs(16)),
+        Knobs {
+            timeout: std::time::Duration::from_millis(50),
+            failures: 100,
+            open_for: std::time::Duration::from_secs(1),
+        },
+    )
 }
 
 fn envelope(method: &str, params: Value) -> String {
@@ -198,7 +214,7 @@ async fn call(state: Arc<AppState>, tool: &str, arguments: Value) -> (StatusCode
 
 #[tokio::test]
 async fn with_no_wiki_tools_list_names_none_of_the_six() {
-    let (state, _) = gateway(None).await;
+    let (state, _) = gateway(None, true).await;
     let names = list(state).await;
     for name in WIKI_TOOLS {
         assert!(
@@ -210,9 +226,9 @@ async fn with_no_wiki_tools_list_names_none_of_the_six() {
 }
 
 #[tokio::test]
-async fn with_a_wiki_tools_list_names_all_six() {
+async fn with_a_wiki_and_a_queue_tools_list_names_all_six() {
     let (wiki, _) = echo().await;
-    let (state, _) = gateway(Some(wiki)).await;
+    let (state, _) = gateway(Some(wiki), true).await;
     let names = list(state).await;
     for name in WIKI_TOOLS {
         assert!(
@@ -226,7 +242,7 @@ async fn with_a_wiki_tools_list_names_all_six() {
 /// asked to resolve the token.
 #[tokio::test]
 async fn with_no_wiki_a_wiki_tool_is_unknown_before_attestation() {
-    let (state, resolves) = gateway(None).await;
+    let (state, resolves) = gateway(None, true).await;
     for name in WIKI_TOOLS {
         let (status, body) = call(Arc::clone(&state), name, json!({ "id": "yadgar:wiki:x" })).await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -241,6 +257,46 @@ async fn with_no_wiki_a_wiki_tool_is_unknown_before_attestation() {
         0,
         "no wiki call reached iam"
     );
+}
+
+/// #1296: with a wiki and no queue, `create_wiki_page` is not listed (its
+/// refusal could never reach the caller as a notice); the five others are.
+#[tokio::test]
+async fn with_a_wiki_and_no_queue_tools_list_names_five_and_not_create() {
+    let (wiki, _) = echo().await;
+    let (state, _) = gateway(Some(wiki), false).await;
+    let names = list(state).await;
+    assert!(
+        !names.iter().any(|n| n == "create_wiki_page"),
+        "create_wiki_page is listed: {names:?}"
+    );
+    for name in WIKI_TOOLS.iter().filter(|n| **n != "create_wiki_page") {
+        assert!(
+            names.iter().any(|n| n == name),
+            "{name} is missing: {names:?}"
+        );
+    }
+}
+
+/// #1296: with a wiki and no queue, `create_wiki_page` is the unknown-tool
+/// error before attestation and reaches no wiki; a read still reaches wiki.
+#[tokio::test]
+async fn with_a_wiki_and_no_queue_create_wiki_page_is_unknown_and_reads_still_work() {
+    let (wiki, echo) = echo().await;
+    let (state, resolves) = gateway(Some(wiki), false).await;
+    let page = json!({ "title": "T", "content": "c" });
+    let (status, body) = call(Arc::clone(&state), "create_wiki_page", page).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["error"]["message"], "unknown tool: create_wiki_page",
+        "{body}"
+    );
+    assert_eq!(resolves.load(Ordering::SeqCst), 0, "the create reached iam");
+    assert_eq!(*echo.calls.lock().unwrap(), 0, "the create reached wiki");
+    let (status, body) = call(state, "read_wiki_page", json!({ "id": "yadgar:wiki:echo" })).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["result"]["isError"] != true, "{body}");
+    assert_eq!(*echo.calls.lock().unwrap(), 1, "the read reached wiki");
 }
 
 /// A `MakeWriter` that keeps every formatted log line for the test to read.
@@ -295,7 +351,7 @@ async fn no_page_text_or_tag_text_reaches_a_log_line() {
     tracing::callsite::rebuild_interest_cache();
 
     let (wiki, echo) = echo().await;
-    let (state, _) = gateway(Some(wiki)).await;
+    let (state, _) = gateway(Some(wiki), true).await;
     let page = json!({ "title": "T", "content": CONTENT_SENTINEL, "tags": [TAG_SENTINEL] });
     for (tool, args) in [
         ("create_wiki_page", page.clone()),
@@ -321,10 +377,13 @@ async fn no_page_text_or_tag_text_reaches_a_log_line() {
         crate::upstream::connect_wiki("127.0.0.1", port, None, std::time::Duration::from_secs(2))
             .await
             .expect("a lazy channel");
-    let (state, _) = gateway(Some(crate::upstream::WikiUpstream::new(
-        closed,
-        std::time::Duration::from_secs(2),
-    )))
+    let (state, _) = gateway(
+        Some(crate::upstream::WikiUpstream::new(
+            closed,
+            std::time::Duration::from_secs(2),
+        )),
+        true,
+    )
     .await;
     let (_, body) = call(state, "create_wiki_page", page).await;
     assert_eq!(body["result"]["isError"], true, "{body}");

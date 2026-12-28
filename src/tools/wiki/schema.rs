@@ -20,13 +20,24 @@ macro_rules! scanned {
     };
 }
 
+/// `create_wiki_page`'s `idempotency_key` text (ADR-1860): the queue holds the
+/// key only while the job is pending (queue-db intake replays a pending row;
+/// settle deletes it).
+const IDEMPOTENCY_QUEUED: &str = "Makes a retry safe. While the queued job is pending, the \
+     same key with the same arguments returns the same job_id, and with different arguments \
+     it is refused. Once the job settles, a resend under the same key is a new job with a \
+     new job_id. Omit it and the gateway uses a fresh key per call";
+
 pub(super) const CREATE: &str = concat!(
     "Create a wiki page in the caller's project: curated, durable knowledge such as a \
      convention, a runbook or how a mechanism works. The write is queued: the answer is \
      {\"queued\":true,\"job_id\",\"idempotency_key\"} and any warnings, and the id is \
      assigned when the job is applied. A write the module refuses later comes back on a \
-     later answer as a notice that names the idempotency_key; retry with the same key to \
-     repeat the same write. Without `visibility`, a page in an organisation \
+     later answer as a notice that names the idempotency_key. If the notice's reason is \
+     GAVE_UP, or the answer to this call was lost, send the same arguments again under \
+     the same idempotency_key. For any other reason nothing was stored and the key is \
+     free: fix the content and create the page again under a new key, or update the page \
+     that target_urn names. Without `visibility`, a page in an organisation \
      project is PROJECT: the project's teams can read it unless you set visibility to \
      private. In any other project it is PRIVATE. TEAM needs `team_id`. ",
     scanned!(),
@@ -148,10 +159,7 @@ pub(super) fn create() -> Value {
             "minLength": 1,
             "maxLength": 255,
             "pattern": "^[!-~]+$",
-            "description": "Makes a retry safe: the same key with the same arguments \
-                            returns the first call's answer; the same key with different \
-                            arguments is refused. Omit it and the gateway uses a fresh key \
-                            per call",
+            "description": IDEMPOTENCY_QUEUED,
         }),
     );
     json!({

@@ -957,3 +957,74 @@ async fn only_create_memory_is_queued() {
     ok(run_queued(&memory, "find_memories", json!({})).await);
     assert_eq!(*seen.rpcs.lock().unwrap(), ["ReadMemory", "FindMemories"]);
 }
+
+// ── ADR-1860: the queued create_memory's key texts ──────────────────────────
+
+/// One tool's entry in the catalogue of a deployment that queues
+/// `create_memory`.
+fn queued_tool(name: &str) -> Value {
+    queued_catalogue(definitions())
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == name)
+        .cloned()
+        .unwrap_or_else(|| panic!("{name} is listed"))
+}
+
+fn flattened(text: &Value) -> String {
+    text.as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// ADR-1860: the same key only for a GAVE_UP notice or a lost answer; for any
+/// other reason nothing was stored, so the memory is fixed and re-created under
+/// a new key.
+#[test]
+fn queued_create_memory_scopes_the_same_key_to_gave_up_and_a_lost_answer() {
+    let create = flattened(&queued_tool("create_memory")["description"]);
+    assert!(
+        !create.contains("retry with the same key to repeat the same write"),
+        "{create}"
+    );
+    for sentence in [
+        "If the notice's reason is GAVE_UP, or the answer to this call was lost, send the \
+         same arguments again under the same idempotency_key.",
+        "For any other reason nothing was stored and the key is free: fix the content and \
+         create the memory again under a new key, or update the memory that target_urn names.",
+    ] {
+        assert!(create.contains(sentence), "lacks {sentence:?}: {create}");
+    }
+}
+
+/// On the queued path the key is held only while the job is pending. The
+/// synchronous `create_memory` and `edit_memory` keep the plain text: there
+/// the claim commits with the row.
+#[test]
+fn queued_create_memory_key_says_a_settled_job_takes_a_new_job_id() {
+    let key = |tool: &Value| {
+        flattened(&tool["inputSchema"]["properties"]["idempotency_key"]["description"])
+    };
+    let queued = key(&queued_tool("create_memory"));
+    assert!(
+        !queued.contains("returns the first call's answer"),
+        "{queued}"
+    );
+    for sentence in [
+        "While the queued job is pending, the same key with the same arguments returns the \
+         same job_id, and with different arguments it is refused.",
+        "Once the job settles, a resend under the same key is a new job with a new job_id.",
+    ] {
+        assert!(queued.contains(sentence), "lacks {sentence:?}: {queued}");
+    }
+    for plain in [
+        key(&tool("create_memory")),
+        key(&queued_tool("edit_memory")),
+    ] {
+        assert!(plain.contains("returns the first call's answer"), "{plain}");
+        assert!(!plain.contains("pending"), "{plain}");
+    }
+}
