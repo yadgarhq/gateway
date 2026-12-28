@@ -294,11 +294,13 @@ fn the_scope_fixture_sets_what_a_default_scope_would_hide() {
 
 async fn run(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
     call(
-        &closed_task(),
-        sync(memory),
-        None,
-        &super::closed_block(),
-        None,
+        Hops {
+            task: &closed_task(),
+            memory: sync(memory),
+            wiki: None,
+            block: &super::closed_block(),
+            agent_prompt: None,
+        },
         scope(),
         name,
         &args,
@@ -315,11 +317,13 @@ async fn run_queued(memory: &MemoryUpstream, name: &str, args: Value) -> Result<
     };
     let block = super::closed_block();
     call(
-        &closed_task(),
-        hop,
-        None,
-        &block,
-        None,
+        Hops {
+            task: &closed_task(),
+            memory: hop,
+            wiki: None,
+            block: &block,
+            agent_prompt: None,
+        },
         scope(),
         name,
         &args,

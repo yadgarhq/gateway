@@ -1,6 +1,9 @@
 use super::*;
+use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::task::v1::TaskStatus;
 use crate::pb::yadgar::taskapi::v1::FindTasksResponse;
+use crate::upstream::TaskUpstream;
+use serde_json::json;
 use std::time::Duration;
 
 /// The tool set, WRITTEN OUT HERE and never derived from the code under
@@ -141,11 +144,13 @@ async fn call_refuses_a_name_outside_the_served_set() {
     // production code so a test can phrase itself more tidily is the wrong
     // trade.
     let err = match call(
-        &channel,
-        sync(&closed_memory()),
-        None,
-        &closed_block(),
-        None,
+        Hops {
+            task: &channel,
+            memory: sync(&closed_memory()),
+            wiki: None,
+            block: &closed_block(),
+            agent_prompt: None,
+        },
         Scope::default(),
         "admin_create_user",
         &json!({}),
@@ -344,11 +349,13 @@ async fn refusal(name: &str, args: Value) -> ToolError {
         Duration::from_secs(16),
     );
     match call(
-        &channel,
-        sync(&closed_memory()),
-        None,
-        &closed_block(),
-        None,
+        Hops {
+            task: &channel,
+            memory: sync(&closed_memory()),
+            wiki: None,
+            block: &closed_block(),
+            agent_prompt: None,
+        },
         Scope::default(),
         name,
         &args,
@@ -1175,11 +1182,13 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
         let task = TaskUpstream::new(hang::serve(hang::Task(Arc::clone(&seen))).await, BOUND);
         let started = Instant::now();
         let outcome = call(
-            &task,
-            sync(&closed_memory()),
-            None,
-            &closed_block(),
-            None,
+            Hops {
+                task: &task,
+                memory: sync(&closed_memory()),
+                wiki: None,
+                block: &closed_block(),
+                agent_prompt: None,
+            },
             Scope::default(),
             name,
             &args,
@@ -1314,11 +1323,13 @@ async fn an_unreachable_task_is_reported_without_its_address() {
         .expect("a lazy channel");
     let task = TaskUpstream::new(channel, Duration::from_secs(2));
     let text = match call(
-        &task,
-        sync(&closed_memory()),
-        None,
-        &closed_block(),
-        None,
+        Hops {
+            task: &task,
+            memory: sync(&closed_memory()),
+            wiki: None,
+            block: &closed_block(),
+            agent_prompt: None,
+        },
         Scope::default(),
         "find_tasks",
         &json!({}),
@@ -1392,11 +1403,13 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
             ..Scope::default()
         };
         let _ = call(
-            &task,
-            sync(&closed_memory()),
-            None,
-            &closed_block(),
-            None,
+            Hops {
+                task: &task,
+                memory: sync(&closed_memory()),
+                wiki: None,
+                block: &closed_block(),
+                agent_prompt: None,
+            },
             scope,
             tool,
             &args,

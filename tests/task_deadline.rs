@@ -7,7 +7,7 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tonic::transport::Channel;
 use yadgar_gateway::pb::yadgar::common::v1::Scope;
-use yadgar_gateway::tools::call;
+use yadgar_gateway::tools::{call, Hops};
 use yadgar_gateway::upstream::TaskUpstream;
 
 /// Short on purpose: the channel under test has no timeout of its own, so only the
@@ -81,14 +81,16 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
         let outcome = tokio::time::timeout(
             Duration::from_secs(5),
             call(
-                &channel,
-                yadgar_gateway::tools::MemoryHop {
-                    upstream: &closed_memory(),
-                    queued: false,
+                Hops {
+                    task: &channel,
+                    memory: yadgar_gateway::tools::MemoryHop {
+                        upstream: &closed_memory(),
+                        queued: false,
+                    },
+                    wiki: None,
+                    block: &closed_block(),
+                    agent_prompt: None,
                 },
-                None,
-                &closed_block(),
-                None,
                 Scope::default(),
                 name,
                 &args,
