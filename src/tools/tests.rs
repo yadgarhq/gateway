@@ -1442,3 +1442,33 @@ mod memory;
 
 /// Wiki W6: the six wiki tools against a `wiki` stub.
 mod wiki;
+
+/// Yaadgaar #1300: the agent-prompt EDIT and REMOVE descriptions promise only
+/// what the module sends. agent-prompt main sends no `SEEDED_READ_ONLY:` (seeds
+/// SD-AP3, #950, owns that token): a seeded prompt's refusal is plain there.
+/// It adds `VERSION_MISMATCH:` only when its own read shows a version other
+/// than `expect_version` (`version_refused`), so that token "can" lead too.
+#[test]
+fn agent_prompt_edit_and_remove_say_each_refusal_token_can_start_the_refusal() {
+    const SEEDED: &str = "A seeded prompt cannot be edited or removed; the refusal can start \
+                          with SEEDED_READ_ONLY: or be a plain refusal.";
+    const VERSION: &str = "That refusal can start with VERSION_MISMATCH:.";
+    let catalogue = definitions();
+    for name in [EDIT_AGENT_PROMPT, REMOVE_AGENT_PROMPT] {
+        let description = catalogue
+            .as_array()
+            .expect("an array")
+            .iter()
+            .find(|t| t["name"] == name)
+            .expect("listed")["description"]
+            .as_str()
+            .expect("a description")
+            .to_string();
+        assert!(description.contains(SEEDED), "{name}: {description}");
+        assert!(description.contains(VERSION), "{name}: {description}");
+        assert!(
+            !description.contains("refused with a message starting SEEDED_READ_ONLY:"),
+            "{name} promises a token agent-prompt main never sends: {description}"
+        );
+    }
+}

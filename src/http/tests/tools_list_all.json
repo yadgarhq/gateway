@@ -895,7 +895,7 @@
         "title": "Find an agent prompt's versions"
       },
       {
-        "description": "Change an agent prompt you own: its purpose, its whole content, the disciplines it composes, or several. The kind and name cannot change. Refused if the prompt's version is not expect_version: re-read, then retry with the version you see. A seeded prompt is refused with a message starting SEEDED_READ_ONLY:.",
+        "description": "Change an agent prompt you own: its purpose, its whole content, the disciplines it composes, or several. The kind and name cannot change. Refused if the prompt's version is not expect_version: re-read, then retry with the version you see. That refusal can start with VERSION_MISMATCH:. A seeded prompt cannot be edited or removed; the refusal can start with SEEDED_READ_ONLY: or be a plain refusal.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -933,7 +933,7 @@
         "title": "Edit an agent prompt"
       },
       {
-        "description": "Remove an agent prompt you own. Refused if the prompt's version is not expect_version. A seeded prompt is refused with a message starting SEEDED_READ_ONLY:.",
+        "description": "Remove an agent prompt you own. Refused if the prompt's version is not expect_version. That refusal can start with VERSION_MISMATCH:. A seeded prompt cannot be edited or removed; the refusal can start with SEEDED_READ_ONLY: or be a plain refusal.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
