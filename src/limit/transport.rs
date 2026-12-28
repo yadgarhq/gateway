@@ -4,21 +4,15 @@
 //! Split out of [`super::valkey`] for the file-size ceiling, along the same
 //! seam [`crate::invalidate::transport`] uses for the broker hop.
 //!
-//! **A SECOND COPY OF A FEW SMALL CHECKS, DELIBERATELY.** `redis` wants the
-//! CA bundle and the client identity as BYTES, not paths — `Client::
-//! build_with_tls` bakes them into the `Client` once, where `async-nats`
-//! re-reads a path on every reconnect — so this module cannot simply reuse
-//! [`crate::invalidate::transport`]'s path-shaped helpers. `crate::rotate`'s
-//! own history is this file's licence for the duplication rather than an
-//! argument against it: that module held the THIRD near-byte-identical copy
-//! of a watcher core before it was lifted into a shared crate, and the
-//! ruling was to end the state before the third copy arrived, not before the
-//! second. This is the second.
+//! **ONE IMPLEMENTATION OF THE PEM CHECKS AND THE BYTE READS.** `redis` wants
+//! the CA bundle and the client identity as BYTES, not paths (`Client::
+//! build_with_tls` bakes them into the `Client` once), so the checks and the
+//! reads live in `yadgar_cache::tls` (`check`, `certificates`), which takes
+//! plain paths. This module keeps the `VALKEY_TLS_*` parse, which it shares
+//! with the other four hops through [`UpstreamTls::from_lookup`], and the
+//! refusal of `VALKEY_TLS_DOMAIN`.
 
 use std::path::Path;
-
-use rustls_pki_types::pem::PemObject;
-use rustls_pki_types::{CertificateDer, PrivateKeyDer};
 
 use crate::upstream::UpstreamTls;
 
@@ -67,68 +61,8 @@ pub fn valkey_tls(lookup: &impl Fn(&str) -> Option<String>) -> Result<Option<Ups
              YADGAR_VALKEY_ADDR at a name the cache's certificate carries."
         ));
     }
-    let ca = tls.ca_file();
-    if certificates_in(ca, "VALKEY_TLS_CA_FILE")? == 0 {
-        return Err(format!(
-            "VALKEY_TLS_CA_FILE names {}, which holds no PEM certificate. That is zero trust \
-             anchors, so every handshake with the cache would fail as an unknown issuer. Point \
-             it at the bundle holding the authority that signed the cache's certificate.",
-            ca.display()
-        ));
-    }
-    if let (Some(certificate), Some(key)) = (tls.client_certificate_file(), tls.client_key_file()) {
-        if certificates_in(certificate, "VALKEY_TLS_CLIENT_CERT_FILE")? == 0 {
-            return Err(format!(
-                "VALKEY_TLS_CLIENT_CERT_FILE names {}, which holds no PEM certificate, so this \
-                 gateway has no identity to present to the cache.",
-                certificate.display()
-            ));
-        }
-        private_key_in(key, "VALKEY_TLS_CLIENT_KEY_FILE")?;
-    }
+    yadgar_cache::tls::check(tls.ca_file(), identity(&tls)).map_err(|e| e.to_string())?;
     Ok(Some(tls))
-}
-
-/// How many PEM certificates `path` holds, refusing the boot naming
-/// `variable` and the path when it cannot be read or parsed.
-fn certificates_in(path: &Path, variable: &str) -> Result<usize, String> {
-    // ADR-0523-WATCHED: UpstreamTls
-    let bytes = std::fs::read(path).map_err(|e| {
-        format!(
-            "{variable} names {}, which cannot be read: {e}. TLS to the cache was asked for, \
-             so this refuses to start rather than dialling without it.",
-            path.display()
-        )
-    })?;
-    CertificateDer::pem_slice_iter(&bytes)
-        .collect::<Result<Vec<_>, _>>()
-        .map(|certificates| certificates.len())
-        .map_err(|e| {
-            format!(
-                "{variable} names {}, which is not valid PEM: {e}",
-                path.display()
-            )
-        })
-}
-
-/// Refuse the boot unless `path` holds a PEM private key, naming `variable`.
-fn private_key_in(path: &Path, variable: &str) -> Result<(), String> {
-    // ADR-0523-WATCHED: UpstreamTls
-    let bytes = std::fs::read(path).map_err(|e| {
-        format!(
-            "{variable} names {}, which cannot be read: {e}. A client certificate cannot be \
-             presented without its key.",
-            path.display()
-        )
-    })?;
-    PrivateKeyDer::from_pem_slice(&bytes)
-        .map(drop)
-        .map_err(|e| {
-            format!(
-                "{variable} names {}, which holds no PEM private key: {e}",
-                path.display()
-            )
-        })
 }
 
 /// The CA bundle and, when presented, the client identity — read ONCE, as
@@ -151,21 +85,14 @@ fn private_key_in(path: &Path, variable: &str) -> Result<(), String> {
 /// up by the process restart the lifecycle watcher performs on a rotation
 /// (`crate::rotate`), never by a second read of these files.
 pub(super) fn certificates(tls: &UpstreamTls) -> std::io::Result<redis::TlsCertificates> {
-    // ADR-0523-WATCHED: UpstreamTls
-    let root_cert = std::fs::read(tls.ca_file())?;
-    let client_tls = match (tls.client_certificate_file(), tls.client_key_file()) {
-        (Some(certificate), Some(key)) => Some(redis::ClientTlsConfig {
-            // ADR-0523-WATCHED: UpstreamTls
-            client_cert: std::fs::read(certificate)?,
-            // ADR-0523-WATCHED: UpstreamTls
-            client_key: std::fs::read(key)?,
-        }),
-        // `UpstreamTls` holds both or neither, so this arm is "neither": the
-        // hop is encrypted and presents no identity.
+    yadgar_cache::tls::certificates(tls.ca_file(), identity(tls))
+}
+
+/// The client certificate and key paths, or `None` for the hop that presents
+/// no identity. `UpstreamTls` holds both or neither.
+fn identity(tls: &UpstreamTls) -> Option<(&Path, &Path)> {
+    match (tls.client_certificate_file(), tls.client_key_file()) {
+        (Some(certificate), Some(key)) => Some((certificate, key)),
         _ => None,
-    };
-    Ok(redis::TlsCertificates {
-        client_tls,
-        root_cert: Some(root_cert),
-    })
+    }
 }
