@@ -509,6 +509,102 @@ async fn a_credentialless_request_under_iam_never_reaches_the_upstream() {
     );
 }
 
+/// One attestation under `how` with this claimed instance and a bearer token.
+///
+/// The upstream is a closed port, so a call that reached `iam` answers
+/// `Upstream` and a call refused before it answers something else.
+async fn attest_with_instance(
+    how: &Attestation,
+    instance: Option<&str>,
+) -> Result<Attested, AttestError> {
+    attest(
+        how,
+        &nowhere(),
+        &Credentials::new(Duration::from_secs(30)),
+        &permissive(),
+        Some("Bearer t0ken"),
+        Claimed {
+            user_id: Some("max"),
+            project_id: Some("acme/demo"),
+            instance_id: instance,
+            access: crate::project::Access::Read,
+        },
+        "REQ-6".to_string(),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_instance_of_exactly_128_code_points_passes_the_cap() {
+    // MUTATION THIS CATCHES: `>` relaxed to `>=` (128 refused).
+    let at_cap = "a".repeat(128);
+    let attested = attest_with_instance(&Attestation::TrustedHeaders, Some(&at_cap))
+        .await
+        .expect("128 code points attests");
+    assert_eq!(attested.scope.instance_id, at_cap);
+    // Under `Iam` the cap lets the call through to `iam`, which is a closed
+    // port here: the answer is `Upstream`, and never `InstanceTooLong`.
+    let err = attest_with_instance(&Attestation::Iam, Some(&at_cap))
+        .await
+        .expect_err("a closed iam cannot resolve");
+    assert!(matches!(err, AttestError::Upstream(_)), "got {err:?}");
+}
+
+#[tokio::test]
+async fn an_instance_of_129_code_points_is_refused_in_both_modes() {
+    // MUTATION THIS CATCHES: `>` tightened to `>=` or the limit moved to 129;
+    // and a check that runs on one attestation arm only.
+    let over = "a".repeat(129);
+    for how in [&Attestation::TrustedHeaders, &Attestation::Iam] {
+        let err = attest_with_instance(how, Some(&over))
+            .await
+            .expect_err("129 code points is over the cap");
+        assert!(matches!(err, AttestError::InstanceTooLong), "got {err:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_cap_counts_code_points_and_never_bytes() {
+    // MUTATION THIS CATCHES: `.len()` (bytes) in place of `.chars().count()`.
+    // 128 two-byte and 128 four-byte code points are 256 and 512 bytes and pass;
+    // 129 of either is over.
+    for unit in ["\u{e9}", "\u{1F600}"] {
+        let at_cap = unit.repeat(128);
+        attest_with_instance(&Attestation::TrustedHeaders, Some(&at_cap))
+            .await
+            .unwrap_or_else(|e| panic!("128 x {unit} must pass: {e:?}"));
+        let over = unit.repeat(129);
+        let err = attest_with_instance(&Attestation::TrustedHeaders, Some(&over))
+            .await
+            .expect_err("129 code points is over the cap");
+        assert!(
+            matches!(err, AttestError::InstanceTooLong),
+            "{unit}: {err:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_refused_instance_never_reaches_iam() {
+    // The upstream is a closed port: had `iam` been called, the answer would
+    // be `Upstream`. `InstanceTooLong` proves the refusal came first, which is
+    // what keeps an over-long claim from costing `iam` a lookup.
+    let err = attest_with_instance(&Attestation::Iam, Some(&"x".repeat(129)))
+        .await
+        .expect_err("refused");
+    assert!(matches!(err, AttestError::InstanceTooLong), "got {err:?}");
+}
+
+#[tokio::test]
+async fn an_empty_or_absent_instance_keeps_its_behaviour() {
+    for instance in [None, Some("")] {
+        let attested = attest_with_instance(&Attestation::TrustedHeaders, instance)
+            .await
+            .expect("an empty or absent instance attests");
+        assert_eq!(attested.scope.instance_id, "");
+    }
+}
+
 // -----------------------------------------------------------------------
 // The cache (D72, ADR-0491).
 //

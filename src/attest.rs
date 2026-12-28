@@ -108,6 +108,26 @@ const TRUST_HEADERS: &str = "YADGAR_TRUST_UNAUTHENTICATED_HEADERS";
 /// slow rather than for one that is expensive.
 pub(crate) const RESOLVE_DEADLINE: Duration = Duration::from_secs(5); // ADR-0569-EXCEPTION(CC): sized against a lookup that is slow rather than expensive, not a tuning knob.
 
+/// The most code points an `x-yadgar-instance` claim may carry.
+///
+/// It is the width `wiki-db` accepts for `Scope.instance_id`, so a longer claim
+/// is refused at the one point every module shares instead of failing late in
+/// one of them. The real client sends a 36-character UUIDv4.
+pub(crate) const MAX_INSTANCE_CODE_POINTS: usize = 128; // ADR-0569-EXCEPTION(CC): the width wiki-db accepts for Scope.instance_id, a cross-module contract and not a tuning knob.
+
+/// Refuse a claimed instance wider than [`MAX_INSTANCE_CODE_POINTS`].
+///
+/// Counted in code points, never bytes. An absent or empty claim passes: both
+/// attest as an empty instance, as they did before the cap.
+pub(crate) fn check_instance(instance: Option<&str>) -> Result<(), AttestError> {
+    match instance {
+        Some(i) if i.chars().count() > MAX_INSTANCE_CODE_POINTS => {
+            Err(AttestError::InstanceTooLong)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Why a request has no attested identity.
 ///
 /// **The `Display` text is for the LOG.** `http::attest_answer` decides what the
@@ -150,6 +170,15 @@ pub enum AttestError {
 
     #[error("request carries no `Authorization: Bearer <token>` header")]
     MissingCredential,
+
+    /// The claimed `x-yadgar-instance` is longer than [`MAX_INSTANCE_CODE_POINTS`].
+    ///
+    /// A caller error, refused HERE so that no module downstream meets it. A
+    /// write is accepted and queued before `wiki-db` ever sees its `Scope`, so a
+    /// width refusal there would arrive after the caller was told "accepted"
+    /// (yaadgaar 1313).
+    #[error("the X-Yadgar-Instance header is longer than {MAX_INSTANCE_CODE_POINTS} code points")]
+    InstanceTooLong,
 
     #[error("iam answered {0:?} to ResolveCredential")]
     Upstream(tonic::Code),
