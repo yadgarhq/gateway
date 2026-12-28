@@ -79,7 +79,7 @@ pub(super) fn create(
     Ok(CreateMemoryRequest {
         idempotency: idempotency(fields, mint)?,
         scope: Some(scope),
-        content: required_string(fields, "content")?,
+        content: content(fields)?,
         tags: strings(fields, "tags")?,
         source_path: optional_string(fields, "source_path")?,
         provenance_agent: optional_string(fields, "provenance_agent")?,
@@ -89,6 +89,16 @@ pub(super) fn create(
         team_id: optional_string(fields, "team_id")?.unwrap_or_default(),
         anchor_reason: optional_string(fields, "anchor_reason")?,
     })
+}
+
+/// The memory text, required and not blank: memory refuses it too, but the
+/// gateway answers first, so the refusal never costs an upstream call.
+fn content(fields: &Map<String, Value>) -> Result<String, ToolError> {
+    let text = required_string(fields, "content")?;
+    if text.trim().is_empty() {
+        return Err(ToolError::Invalid("`content` must not be empty".into()));
+    }
+    Ok(text)
 }
 
 /// The queued form of a `create_memory` request (queue QU8): every field of
