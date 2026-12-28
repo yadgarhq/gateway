@@ -691,8 +691,8 @@ fn the_audit_switch_and_timeout_name_the_audit_chart_keys() {
     let missing = UpstreamTls::from_lookup(AUDIT, lookup(&[]))
         .expect_err("absent AUDIT_TLS_ENABLED must refuse")
         .to_string();
-    assert!(missing.contains("AUDIT_TLS_ENABLED"), "{missing}");
-    assert!(missing.contains("audit.tls.enabled"), "{missing}");
+    assert!(missing.contains("AUDIT_TLS_ENABLED"), "names the variable");
+    assert!(missing.contains("audit.tls.enabled"), "names the chart key");
     assert_eq!(
         UpstreamTls::from_lookup(AUDIT, lookup(&[("AUDIT_TLS_ENABLED", "0")])).unwrap(),
         None
