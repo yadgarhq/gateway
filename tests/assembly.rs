@@ -51,9 +51,9 @@ const CLIENT_NOT_AFTER: i64 = 1_844_640_000; // 2028-06-15T00:00:00Z
 /// contents.
 type Generation = Vec<(String, String)>;
 
-/// The whole mount this process reads: the eleven CA bundles it verifies its
+/// The whole mount this process reads: the twelve CA bundles it verifies its
 /// peers against (`task`, `iam`, `project`, `tag`, `memory`, `wiki`, `queue`,
-/// `block`, `agent-prompt`, NATS and Valkey),
+/// `block`, `agent-prompt`, `audit`, NATS and Valkey),
 /// and the ONE
 /// client leaf it presents to every peer (ADR-0516).
 ///
@@ -77,7 +77,7 @@ fn generation() -> Generation {
     let ca = CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
 
     // A SECOND authority, so the CA bundles are not all byte-identical (a third,
-    // fourth, fifth, sixth, seventh, eighth, ninth, tenth and eleventh follow). Watching one and calling it every bundle would
+    // fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh and twelfth follow). Watching one and calling it every bundle would
     // otherwise pass every case in this file.
     let other_key = KeyPair::generate().unwrap();
     let mut other_params = CertificateParams::new(Vec::<String>::new()).unwrap();
@@ -210,6 +210,18 @@ fn generation() -> Generation {
     );
     let eleventh = CertifiedIssuer::self_signed(eleventh_params, eleventh_key).unwrap();
 
+    // A TWELFTH authority, for `audit` (audit AU10), on `memory`'s argument.
+    let twelfth_key = KeyPair::generate().unwrap();
+    let mut twelfth_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    twelfth_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    twelfth_params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
+    twelfth_params.not_after = date_time_ymd(2037, 6, 15);
+    twelfth_params.distinguished_name.push(
+        DnType::CommonName,
+        "yadgar-gateway assembly test authority 12",
+    );
+    let twelfth = CertifiedIssuer::self_signed(twelfth_params, twelfth_key).unwrap();
+
     // THE CLIENT LEAF, issued for `client auth` rather than `server auth`
     // (ADR-0516): a peer verifying a client chain refuses a leaf naming the
     // wrong purpose even though it trusts the issuer perfectly well.
@@ -232,6 +244,7 @@ fn generation() -> Generation {
         ("queue-ca.pem".to_string(), ninth.pem()),
         ("block-ca.pem".to_string(), tenth.pem()),
         ("agent-prompt-ca.pem".to_string(), eleventh.pem()),
+        ("audit-ca.pem".to_string(), twelfth.pem()),
         ("nats-ca.pem".to_string(), fourth.pem()),
         ("valkey-ca.pem".to_string(), fifth.pem()),
         (
@@ -418,7 +431,7 @@ const GATEWAY_CONFIG_BODY: &str = "toolsPoll:\n  intervalSeconds: 437\n";
 /// How one upstream is verified, and who this gateway says it is on that hop.
 ///
 /// **THE SAME CLIENT LEAF FOR EVERY PEER**, which is what the chart mounts: one
-/// `gateway-client-tls`, eleven peers.
+/// `gateway-client-tls`, twelve peers.
 ///
 /// **Built from the configuration rather than from paths spelled out here.** A
 /// helper naming four paths would prove only that the watcher watches what it is
@@ -530,6 +543,7 @@ fn the_broker_hop_watches_its_bundle_and_the_identity_it_presents() {
         None,
         None,
         None,
+        None,
         Some(&broker),
         None,
         None,
@@ -557,6 +571,7 @@ fn the_broker_hop_watches_its_bundle_and_the_identity_it_presents() {
     assert_eq!(
         rotate::watch_set(
             Some(&task),
+            None,
             None,
             None,
             None,
@@ -604,6 +619,7 @@ fn the_cache_hop_watches_its_bundle_and_the_identity_it_presents() {
     let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
     let gw_config = gateway_config(GATEWAY_CONFIG_BODY);
     let inputs = rotate::watch_set(
+        None,
         None,
         None,
         None,
@@ -671,6 +687,7 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
     let queue = upstream_tls(&mount, upstream::QUEUE, "queue-ca.pem");
     let block = upstream_tls(&mount, upstream::BLOCK, "block-ca.pem");
     let agent_prompt = upstream_tls(&mount, upstream::AGENT_PROMPT, "agent-prompt-ca.pem");
+    let audit = upstream_tls(&mount, upstream::AUDIT, "audit-ca.pem");
     let broker = broker(&mount);
     let valkey = upstream_tls(&mount, "VALKEY", "valkey-ca.pem");
     let cache_password = mount.path("valkey-password");
@@ -689,6 +706,7 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
             Some(&queue),
             Some(&block),
             Some(&agent_prompt),
+            Some(&audit),
             Some(&broker),
             Some(&valkey),
             Some(&cache_password),
@@ -709,6 +727,7 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
             mount.path("queue-ca.pem").as_path(),
             mount.path("block-ca.pem").as_path(),
             mount.path("agent-prompt-ca.pem").as_path(),
+            mount.path("audit-ca.pem").as_path(),
             mount.path("nats-password").as_path(),
             // THE SHARED CLIENT PAIR DEDUPLICATES AGAIN HERE: `valkey`'s own
             // pair is the same two paths `task` already contributed, so only
@@ -719,11 +738,12 @@ fn the_watch_set_holds_every_file_this_deployment_configured() {
             config.path(),
             gw_config.path(),
         ],
-        "a fully configured `gateway` reads seventeen files at boot: a bundle per upstream — three \
+        "a fully configured `gateway` reads eighteen files at boot: a bundle per upstream — three \
          of them since ledger 881 added `project`, a fourth since B-V3 added the cache, a fifth \
          since tag S8 added `tag`, a sixth since memory M6 added `memory`, a seventh since wiki \
          W6 added `wiki`, an eighth since queue QU8 added `queue`, a ninth since block B6 added \
-         `block`, a tenth since agent-prompt AP6 added `agent-prompt` — the \
+         `block`, a tenth since agent-prompt AP6 added `agent-prompt`, an eleventh since audit \
+         AU10 added `audit` — the \
          one client identity it presents to all of them (ADR-0516), the broker password (D72), \
          the cache password (D74), D73's administrative bootstrap token (ADR-0492), the shared \
          configuration document every service watches (step 2a), and this service's OWN \
@@ -756,6 +776,7 @@ fn the_client_certificate_is_the_one_the_gauge_speaks_for() {
         Some(&task),
         Some(&iam),
         Some(&project),
+        None,
         None,
         None,
         None,
@@ -803,8 +824,8 @@ fn each_configured_half_contributes_on_its_own() {
 
     assert_eq!(
         rotate::watch_set(
-            None, None, None, None, None, None, None, None, None, None, None, None, None, &config,
-            &gw_config
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            &config, &gw_config
         )
         .watched(),
         vec![config.path(), gw_config.path()],
@@ -817,6 +838,7 @@ fn each_configured_half_contributes_on_its_own() {
     assert_eq!(
         rotate::watch_set(
             Some(&task),
+            None,
             None,
             None,
             None,
@@ -848,6 +870,7 @@ fn each_configured_half_contributes_on_its_own() {
         rotate::watch_set(
             None,
             Some(&iam),
+            None,
             None,
             None,
             None,
@@ -903,6 +926,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             &config,
             &gw_config
         )
@@ -929,6 +953,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             Some(&project_only),
+            None,
             None,
             None,
             None,
@@ -974,6 +999,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             &config,
             &gw_config
         )
@@ -1001,6 +1027,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             Some(&memory_only),
+            None,
             None,
             None,
             None,
@@ -1041,6 +1068,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             &config,
             &gw_config
         )
@@ -1073,6 +1101,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             &config,
             &gw_config
         )
@@ -1085,6 +1114,39 @@ fn each_configured_half_contributes_on_its_own() {
             gw_config.path(),
         ],
         "the queue hop on its own names its own bundle, plus the identity pair this gateway \
+         presents to every upstream"
+    );
+
+    // THE TENTH UPSTREAM ON ITS OWN (audit AU10), for `wiki`'s reason.
+    let audit_only = upstream_tls(&mount, upstream::AUDIT, "audit-ca.pem");
+    assert_eq!(
+        rotate::watch_set(
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(&audit_only),
+            None,
+            None,
+            None,
+            None,
+            &config,
+            &gw_config
+        )
+        .watched(),
+        vec![
+            mount.path("audit-ca.pem").as_path(),
+            mount.path("client.pem").as_path(),
+            mount.path("client-key.pem").as_path(),
+            config.path(),
+            gw_config.path(),
+        ],
+        "the audit hop on its own names its own bundle, plus the identity pair this gateway \
          presents to every upstream"
     );
 
@@ -1101,6 +1163,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             Some(&agent_prompt_only),
+            None,
             None,
             None,
             None,
@@ -1137,6 +1200,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             Some(&broker(&mount)),
             None,
             None,
@@ -1160,6 +1224,7 @@ fn each_configured_half_contributes_on_its_own() {
     // refused until somebody restarts the pod.
     assert_eq!(
         rotate::watch_set(
+            None,
             None,
             None,
             None,
@@ -1205,6 +1270,7 @@ fn each_configured_half_contributes_on_its_own() {
             None,
             None,
             None,
+            None,
             Some(&mount.path("admin-bootstrap-token")),
             &config,
             &gw_config
@@ -1231,8 +1297,8 @@ fn each_configured_half_contributes_on_its_own() {
     // reads as a fault.
     assert_eq!(
         rotate::watch_set(
-            None, None, None, None, None, None, None, None, None, None, None, None, None, &config,
-            &gw_config
+            None, None, None, None, None, None, None, None, None, None, None, None, None, None,
+            &config, &gw_config
         )
         .watched(),
         vec![config.path(), gw_config.path()],
@@ -1252,6 +1318,7 @@ fn each_configured_half_contributes_on_its_own() {
     .expect("the url is set");
     assert_eq!(
         rotate::watch_set(
+            None,
             None,
             None,
             None,
@@ -1308,6 +1375,7 @@ fn the_gauge_names_this_service_and_the_one_certificate_it_holds() {
             Some(&task),
             Some(&iam),
             Some(&project),
+            None,
             None,
             None,
             None,
@@ -1399,6 +1467,7 @@ fn the_unreadable_gauge_carries_this_service_and_is_published_at_zero_too() {
         Some(&task),
         Some(&iam),
         Some(&project),
+        None,
         None,
         None,
         None,

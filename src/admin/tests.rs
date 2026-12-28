@@ -227,6 +227,18 @@ fn the_bootstrap_token_never_reaches_a_tag_verb() {
     }
 }
 
+/// Audit AU10: reading the authentication trail is an attested
+/// administrator's work only (ADR-1698 AQ4). Both `Ask` values.
+#[test]
+fn the_bootstrap_token_never_reaches_list_auth_events() {
+    for pre_minted_id in [true, false] {
+        assert!(
+            !Verb::ListAuthEvents.accepts_bootstrap(Ask { pre_minted_id }),
+            "the bootstrap token must never read the authentication trail"
+        );
+    }
+}
+
 /// §6, and the row §9 names: assert ABSENCE, not an empty string.
 #[test]
 fn the_bootstrap_path_stamps_no_actor_at_all() {

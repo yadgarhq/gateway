@@ -242,6 +242,32 @@ fn agent_prompt_ships_no_default_host_or_port() {
     }
 }
 
+/// Audit AU10, ADR-1851 step 1 (the deploy-safety override of the plan's
+/// "`audit.port` is `50052`"): `audit` ships NO default host and NO default
+/// port, as `agentPrompt`, so a values file with no `audit.host` renders
+/// nothing for it. The operator states `audit.port: 50052`, the module port,
+/// with the host (MIGRATION_NOTES.md).
+#[test]
+fn audit_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("audit"),
+        "audit has a default port; ADR-1851 step 1 forbids it"
+    );
+    let children = children_of("audit");
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  requestTimeoutSeconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "audit states {key}: {children:?}"
+        );
+    }
+}
+
 /// The direct children of one top-level block of `chart/values.yaml`.
 fn children_of(block: &str) -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");

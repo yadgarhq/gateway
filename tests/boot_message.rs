@@ -460,6 +460,78 @@ fn an_agent_prompt_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
+/// The four variables of a configured audit (audit AU10): every one valid,
+/// port 1 where nothing listens.
+fn with_audit() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("AUDIT_HOST", "127.0.0.1"),
+        ("AUDIT_PORT", "1"),
+        ("AUDIT_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("AUDIT_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Audit AU10, ADR-1851 step 1: with no `AUDIT_*` variable at all the
+/// gateway boots, says it has no audit, and dials none. No estate sets
+/// `AUDIT_HOST` yet, so this is the live gateway's next boot.
+/// `/admin/auth-events` then answers 503 (`src/http/admin/tests/auth_events.rs`).
+#[test]
+fn a_gateway_with_no_audit_variable_boots_without_one() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("AUDIT_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-audit line", BOOT_DEADLINE, |l| {
+        l.contains("no audit configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("audit channel ready")),
+        "no audit is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Audit AU10: once `AUDIT_HOST` or `AUDIT_PORT` is set, each of the four is
+/// required, and the boot fails naming the one missing. Each case drops ONE
+/// variable from a full set.
+#[test]
+fn a_half_configured_audit_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "AUDIT_HOST",
+        "AUDIT_PORT",
+        "AUDIT_REQUEST_TIMEOUT_SECONDS",
+        "AUDIT_TLS_ENABLED",
+    ] {
+        let mut vars = with_audit();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Audit AU10: `AUDIT_HOST` and `AUDIT_PORT` name an address where nothing
+/// listens, and the boot still reaches the listener (lazy dial, ADR-0532).
+/// The 503 that follows is pinned in `src/http/admin/tests/auth_events.rs`.
+#[test]
+fn an_audit_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_audit());
+    let line = gateway.wait_for_line("the audit channel line", BOOT_DEADLINE, |l| {
+        l.contains("audit channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
 /// The six variables of a configured queue (queue QU8): every one valid,
 /// port 1 where nothing listens.
 fn with_queue() -> Vec<(&'static str, &'static str)> {

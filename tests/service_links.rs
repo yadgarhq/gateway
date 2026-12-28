@@ -73,11 +73,23 @@ fn an_injected_wiki_port_alone_leaves_the_wiki_off() {
     boots_with_hop_off("WIKI", "50051", "wiki");
 }
 
+/// Audit AU10: AU6 deploys a Service named `audit`, so once the parent ships
+/// it every new gateway pod carries `AUDIT_PORT=tcp://…` and no `AUDIT_HOST`.
+/// That must leave the hop off, never refuse the boot.
+#[test]
+fn an_injected_audit_port_alone_leaves_the_audit_off() {
+    boots_with_hop_off("AUDIT", "50052", "audit");
+}
+
 /// A plain-number `<HOP>_PORT` is the operator's form: alone, it is a half
 /// configuration and the boot fails naming `<HOP>_HOST`.
 #[test]
 fn a_plain_port_alone_refuses_boot_naming_the_host() {
-    for (port, host) in [("QUEUE_PORT", "QUEUE_HOST"), ("WIKI_PORT", "WIKI_HOST")] {
+    for (port, host) in [
+        ("QUEUE_PORT", "QUEUE_HOST"),
+        ("WIKI_PORT", "WIKI_HOST"),
+        ("AUDIT_PORT", "AUDIT_HOST"),
+    ] {
         let mut vars = cleartext_env();
         vars.push((port, "50052"));
         let line = refusal(&vars);

@@ -1,7 +1,7 @@
 //! The administrative surface's decisions, apart from its plumbing (ADR-0492,
 //! D73, ledger 638).
 //!
-//! `http.rs` owns the nine handlers — the routes, the bodies, the upstream
+//! `http.rs` owns the ten handlers — the routes, the bodies, the upstream
 //! calls. **This module owns everything about them that can be got wrong without
 //! failing**, because every one of those decisions is a per-handler function call
 //! in a language whose compiler cannot notice one is missing. Put here, each is a
@@ -102,7 +102,7 @@ use crate::pb::yadgar::common::v1::UnverifiedActor;
 /// what decides the shape of `deploy`'s alerting rule.
 pub const ACCEPTED: &str = "yadgar_gateway_bootstrap_accepted_total";
 
-/// The nine administrative verbs `/admin` serves.
+/// The ten administrative verbs `/admin` serves.
 ///
 /// **A CLOSED ENUM RATHER THAN A STRING**, for `tools::SERVED`'s reason one
 /// module over: the set has to be stated once so that widening it is an edit to
@@ -137,6 +137,8 @@ pub enum Verb {
     AliasTag,
     /// `tag.RetireTag` (tag S8). Never the bootstrap token.
     RetireTag,
+    /// `audit.ListAuthEvents` (audit AU10). Never the bootstrap token.
+    ListAuthEvents,
 }
 
 /// What one administrative request asks for, as far as the bootstrap rule
@@ -254,6 +256,9 @@ impl Verb {
             // NEVER (tag S8): curating the estate vocabulary is an attested
             // administrator's work, and `tag` does not decide who that is.
             Verb::ListTags | Verb::PromoteTag | Verb::AliasTag | Verb::RetireTag => false,
+            // NEVER (audit AU10, ADR-1698 AQ4): the authentication trail is
+            // read by an attested administrator only.
+            Verb::ListAuthEvents => false,
         }
     }
 }

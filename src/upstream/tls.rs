@@ -182,6 +182,14 @@ pub const BLOCK: &str = "BLOCK";
 /// block is `agentPrompt` ([`chart_block`]).
 pub const AGENT_PROMPT: &str = "AGENT_PROMPT";
 
+/// The audit module's logic tier (audit AU10). See [`TASK`].
+///
+/// A TENTH upstream and a tenth prefix, cut over to TLS on its own like the
+/// other nine. **OPTIONAL, AS [`WIKI`] IS** (ADR-1851 step 1): its variables
+/// are read only when `AUDIT_HOST` and `AUDIT_PORT` are set
+/// (`boot/wiring/audit.rs`). Reached only from `POST /admin/auth-events`.
+pub const AUDIT: &str = "AUDIT";
+
 /// The chart block a prefix's variables are rendered from: the prefix in
 /// lower camel case, so `TASK` is `task` and `AGENT_PROMPT` is `agentPrompt`.
 /// A refusal names this key, and it has to be one a values file can hold.

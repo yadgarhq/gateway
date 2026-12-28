@@ -1,7 +1,8 @@
-//! The nine gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
+//! The ten gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
 //! `block` in [`super::block`] (block B6), and the optional `wiki`
-//! (`super::wiki`), `queue` (`super::queue`) and `agent-prompt`
-//! (`super::agent_prompt`), all collected in [`Dialled`].
+//! (`super::wiki`), `queue` (`super::queue`), `agent-prompt`
+//! (`super::agent_prompt`) and `audit` (`super::audit`), all collected in
+//! [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -12,14 +13,14 @@
 use std::time::Duration;
 
 use yadgar_gateway::upstream::{
-    self, AgentPromptUpstream, BlockUpstream, IamUpstream, MemoryUpstream, ProjectUpstream,
-    TagUpstream, TaskUpstream, WikiUpstream,
+    self, AgentPromptUpstream, AuditUpstream, BlockUpstream, IamUpstream, MemoryUpstream,
+    ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
 };
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the nine hops uses, as this deployment configured it.
+/// What transport each of the ten hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
 /// six can be cut over one at a time.** Nothing configured means the cleartext
@@ -46,6 +47,8 @@ pub struct Transports {
     /// `None` when no agent-prompt is configured (ADR-1851); see
     /// `super::agent_prompt`.
     pub agent_prompt: Option<super::agent_prompt::AgentPrompt>,
+    /// `None` when no audit is configured (ADR-1851); see `super::audit`.
+    pub audit: Option<super::audit::Audit>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -60,6 +63,7 @@ pub fn transports() -> Result<Transports, Boxed> {
         queue: super::queue::transport()?,
         block: super::block::transport()?,
         agent_prompt: super::agent_prompt::transport()?,
+        audit: super::audit::transport()?,
     })
 }
 
@@ -75,6 +79,7 @@ pub struct Dialled {
     pub queue: Option<yadgar_gateway::http::Notices>,
     pub block: BlockUpstream,
     pub agent_prompt: Option<AgentPromptUpstream>,
+    pub audit: Option<AuditUpstream>,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -94,8 +99,8 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
     Ok((host, port, timeout))
 }
 
-/// Dial the upstreams: six always, and `wiki`, `queue` and `agent-prompt`
-/// when configured.
+/// Dial the upstreams: six always, and `wiki`, `queue`, `agent-prompt` and
+/// `audit` when configured.
 ///
 /// **EVERY DIAL IS LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
@@ -136,6 +141,8 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
 /// - `agent-prompt`: the agent-prompt module's logic tier (agent-prompt AP6),
 ///   reached only from the seven agent-prompt tools, and dialled only when
 ///   configured (ADR-1851).
+/// - `audit`: the audit module's logic tier (audit AU10), reached only from
+///   `POST /admin/auth-events`, and dialled only when configured (ADR-1851).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -201,6 +208,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     // THE EIGHTH (block B6), whose configuration and dial are its own file.
     let block = super::block::dial(&tls.block).await?;
     let agent_prompt = super::agent_prompt::dial(tls.agent_prompt.as_ref(), address).await?;
+    let audit = super::audit::dial(tls.audit.as_ref(), address).await?;
 
     Ok(Dialled {
         task,
@@ -212,6 +220,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
         queue,
         block,
         agent_prompt,
+        audit,
     })
 }
 

@@ -32,9 +32,11 @@ from test_render_checks import CHART, objects, render
 # hops present the same leaf. `wiki` since wiki W6: optional (ADR-1851), and
 # `chart/ci/values.yaml` states its host, so these renders reach its env.
 # `queue` since queue QU8, on `wiki`'s argument. `block` since block B6.
-# `agentPrompt` since agent-prompt AP6, on `wiki`'s argument.
+# `agentPrompt` since agent-prompt AP6, on `wiki`'s argument. `audit` since
+# audit AU10, on the same argument.
 EXPECTED_UPSTREAMS = {
-    "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agentPrompt", "nats", "valkey",
+    "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agentPrompt", "audit", "nats",
+    "valkey",
 }
 SECRET = "gateway-client-tls-m-agahi"
 IDENTITY = (
@@ -146,6 +148,7 @@ def test_no_upstream_on_mounts_no_private_key() -> None:
         "--set", "queue.tls.enabled=false",
         "--set", "block.tls.enabled=false",
         "--set", "agentPrompt.tls.enabled=false",
+        "--set", "audit.tls.enabled=false",
         "--set", "nats.tls.enabled=false",
         "--set", "valkey.tls.enabled=false",
     )

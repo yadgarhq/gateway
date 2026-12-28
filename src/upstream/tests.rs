@@ -212,11 +212,11 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// NINE UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// TEN UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the nine prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block` and
-/// `agent-prompt` each have a prefix of their own on the same rule.
+/// the ten prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block`,
+/// `agent-prompt` and `audit` each have a prefix of their own on the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -535,6 +535,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             "AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS",
             "agentPrompt.requestTimeoutSeconds",
         ),
+        (
+            AUDIT,
+            "AUDIT_REQUEST_TIMEOUT_SECONDS",
+            "audit.requestTimeoutSeconds",
+        ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
         assert!(
@@ -676,6 +681,25 @@ fn the_agent_prompt_timeout_and_switch_name_the_camel_case_chart_key() {
             .unwrap(),
         None
     );
+}
+
+/// Audit AU10: `AUDIT_TLS_ENABLED` is required once the hop is configured,
+/// with no default, and its refusal names the variable and
+/// `audit.tls.enabled`; the bound refuses 13 naming `audit.requestTimeoutSeconds`.
+#[test]
+fn the_audit_switch_and_timeout_name_the_audit_chart_keys() {
+    let missing = UpstreamTls::from_lookup(AUDIT, lookup(&[]))
+        .expect_err("absent AUDIT_TLS_ENABLED must refuse")
+        .to_string();
+    assert!(missing.contains("AUDIT_TLS_ENABLED"), "names the variable");
+    assert!(missing.contains("audit.tls.enabled"), "names the chart key");
+    assert_eq!(
+        UpstreamTls::from_lookup(AUDIT, lookup(&[("AUDIT_TLS_ENABLED", "0")])).unwrap(),
+        None
+    );
+    let refusal = request_timeout(AUDIT, lookup(&[("AUDIT_REQUEST_TIMEOUT_SECONDS", "13")]))
+        .expect_err("13 is below 14");
+    assert!(refusal.contains("audit.requestTimeoutSeconds"), "{refusal}");
 }
 
 /// Memory M6: `MEMORY_TLS_ENABLED` is required with no default, as every hop's

@@ -82,6 +82,16 @@ agentPrompt:
     enabled: true
     caSecret: agent-prompt-tls
 
+# Audit AU10 (ADR-1851 step 1): every `audit.*` key is optional with no
+# default host or port, and nothing renders without `audit.host`. Stated here
+# so the chart's own checks render the hop.
+audit:
+  host: audit
+  port: 50052
+  tls:
+    enabled: true
+    caSecret: audit-tls
+
 # B-N3E (K-8 expand, ADR-0852): the broker hop's switch, stated at its only
 # value this chart version accepts. `false` renders `NATS_TLS_ENABLED="0"`;
 # `true` is refused until B-N3, because platform's NATS serves no TLS until

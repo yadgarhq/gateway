@@ -82,6 +82,7 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
         ),
         wiki: None,
         agent_prompt: None,
+        audit: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -1849,6 +1850,7 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
         ),
         wiki: None,
         agent_prompt: None,
+        audit: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -3301,3 +3303,9 @@ mod agent_prompt_tools;
 /// Yaadgaar #793: the whole `tools/list` of a fully configured deployment,
 /// pinned byte for byte.
 mod tools_list;
+
+/// Audit AU10: `POST /admin/auth-events` against an `audit` stub, an
+/// unreachable one and none (ADR-1698 AQ4, ADR-1851). At the plan's path,
+/// mounted here so it reaches this file's harness.
+#[path = "admin/tests/auth_events.rs"]
+mod auth_events;

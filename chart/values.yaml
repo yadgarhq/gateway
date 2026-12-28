@@ -433,6 +433,32 @@ agentPrompt:
     # `agentPrompt.host`.
     domain: ""
 
+# THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth gRPC upstream and the
+# fourth optional hop, reached only from `POST /admin/auth-events` (never an MCP
+# tool, ADR-0492). ADR-1851 step 1: every `audit.*` key lands optional, with no
+# default host and no default port, so the parent chart and argocd can pin this
+# version before they state an `audit` block. With no `audit.host`, nothing
+# about `audit` renders: no AUDIT_* variable, no CA mount, and the route answers
+# 503. A later step makes the keys required, as for `block`.
+#
+# Set `audit.host` (the audit Service, ADR-0705 R-c), `audit.port` (the module
+# port, 50052, as on the other hops) and `audit.tls.enabled` together; the
+# template refuses a host without the other two. With TLS on,
+# `audit.tls.caSecret` (R-a) is required as well. None of the four is given a
+# value here, by design.
+audit:
+  # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
+  # AUDIT_REQUEST_TIMEOUT_SECONDS only when `audit.host` is set. 14..=18, the
+  # `task` range, for `memory`'s reason. 16, the `task` value.
+  requestTimeoutSeconds: 16
+  tls:
+    # The key inside `audit.tls.caSecret` which holds the bundle, mounted as
+    # `ca.pem`.
+    caSecretKey: ca.crt
+    # The name audit's certificate is verified against, when it is NOT
+    # `audit.host`.
+    domain: ""
+
 # LEDGER 881: what happens to a call whose claimed workspace resolves to nothing.
 #
 # Neither value has a compiled-in default (ADR-0569) — the chart is the ONE source
@@ -502,7 +528,7 @@ projectValidation:
 # servers it reaches. This is what it PRESENTS to them, so they can authenticate
 # the caller rather than accepting anything that reaches the port.
 #
-# ONE LEAF FOR ALL NINE UPSTREAMS, and that is why it lives here rather than
+# ONE LEAF FOR ALL TEN UPSTREAMS, and that is why it lives here rather than
 # inside each `tls` block. `gateway-client-tls` is this process's identity, not a
 # property of the hop, so it is mounted once and every hop is pointed at the
 # same two files. The per-upstream flags still decide WHICH hops present it —
@@ -588,7 +614,7 @@ clientCertificate:
 # process would go on using its day-0 material until something restarted it
 # (ADR-0523).
 #
-# So the gateway hashes the TLS files it read at boot — the eleven CA bundles, and
+# So the gateway hashes the TLS files it read at boot — the twelve CA bundles, and
 # the client certificate and key it presents to its peers — and when one of
 # them changes it logs which, and the old and new fingerprint, waits out this
 # pod's splay, drains, and exits 0. Kubelet restarts the container and the new
@@ -1206,7 +1232,7 @@ credentialLimits:
 # force spend a bucket an operator watching a dashboard reads as login pressure.
 #
 # EACH VERB KEYS ITS OWN BUCKET within these numbers: the key is
-# (source address, endpoint), and the nine administrative endpoints are nine labels — so
+# (source address, endpoint), and the ten administrative endpoints are ten labels — so
 # emptying one verb's budget does not refuse another.
 #
 # `<rate>:<burst>`, the same spelling rateLimit and credentialLimits use.

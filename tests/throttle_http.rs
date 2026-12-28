@@ -124,6 +124,7 @@ async fn an_empty_bucket_is_429_with_an_exact_retry_after_and_a_record() {
         ),
         wiki: None,
         agent_prompt: None,
+        audit: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),

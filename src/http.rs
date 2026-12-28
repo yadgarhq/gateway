@@ -76,8 +76,8 @@ const AUTH_ENROL: &str = "auth/enrol";
 /// same for both and splitting it would halve every count.
 const AUTH_MODULE: &str = "auth";
 
-/// The nine administrative endpoints' labels (ADR-0492, D73, ledger 638,
-/// ADR-0945, ADR-0972 (2), tag S8).
+/// The ten administrative endpoints' labels (ADR-0492, D73, ledger 638,
+/// ADR-0945, ADR-0972 (2), tag S8, audit AU10).
 ///
 /// PATHS rather than MCP methods, for [`AUTH_LOGIN`]'s reason — that is what they
 /// are — and `&'static` and closed for D67's.
@@ -97,6 +97,8 @@ const ADMIN_LIST_TAGS: &str = "admin/list-tags";
 const ADMIN_PROMOTE_TAG: &str = "admin/promote-tag";
 const ADMIN_ALIAS_TAG: &str = "admin/alias-tag";
 const ADMIN_RETIRE_TAG: &str = "admin/retire-tag";
+// Audit AU10: the authentication-trail read, its own throttle key.
+const ADMIN_AUTH_EVENTS: &str = "admin/auth-events";
 
 /// Where a caller presents D73's bootstrap token.
 ///
@@ -211,6 +213,11 @@ pub struct AppState {
     /// deployment set no `AGENT_PROMPT_HOST` (ADR-1851): the seven tools are
     /// then not offered at all.
     pub agent_prompt: Option<crate::upstream::AgentPromptUpstream>,
+    /// The `audit` logic service (audit AU10). Reached ONLY by
+    /// `POST /admin/auth-events`, behind an attested administrator; no MCP tool
+    /// calls it (ADR-0492). `None` when the deployment set no `AUDIT_HOST`
+    /// (ADR-1851): the route then answers 503 and dials nothing.
+    pub audit: Option<crate::upstream::AuditUpstream>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.
@@ -229,7 +236,7 @@ pub struct AppState {
     /// What bounds the two unauthenticated endpoints (task 497). See
     /// [`CredentialLimits`].
     pub credential_limits: CredentialLimits,
-    /// What bounds the nine administrative endpoints (§3.2).
+    /// What bounds the ten administrative endpoints (§3.2).
     ///
     /// **A THIRD AND FOURTH BUCKET RATHER THAN A SHARE OF
     /// [`Self::credential_limits`].** Sharing login's would make an

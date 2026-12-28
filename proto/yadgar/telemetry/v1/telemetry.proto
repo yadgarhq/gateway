@@ -42,7 +42,7 @@ message CallRecord {
   // A SESSION, spanning many calls — not this one.
   string instance_id = 3;
   string user_id = 4;
-  // Hierarchical (D53).
+  // The project id (a URN, ADR-1781), as `Scope.project_id`. Not a path.
   string project_id = 5;
 
   // The operation as a caller names it: "recall", "ask", "project_brief".
