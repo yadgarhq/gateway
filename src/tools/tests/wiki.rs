@@ -318,14 +318,16 @@ fn closed_task() -> TaskUpstream {
 async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
     let memory = closed_memory();
     call(
-        &closed_task(),
-        MemoryHop {
-            upstream: &memory,
-            queued: true,
+        Hops {
+            task: &closed_task(),
+            memory: MemoryHop {
+                upstream: &memory,
+                queued: true,
+            },
+            wiki: Some(wiki),
+            block: &closed_block(),
+            agent_prompt: None,
         },
-        Some(wiki),
-        &closed_block(),
-        None,
         scope(),
         name,
         &args,
@@ -424,11 +426,13 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
     for name in WIKI_TOOLS {
         let err = refused(
             call(
-                &closed_task(),
-                sync(&closed_memory()),
-                None,
-                &closed_block(),
-                None,
+                Hops {
+                    task: &closed_task(),
+                    memory: sync(&closed_memory()),
+                    wiki: None,
+                    block: &closed_block(),
+                    agent_prompt: None,
+                },
                 scope(),
                 name,
                 &json!({ "id": PAGE_ID }),
@@ -1155,11 +1159,13 @@ async fn a_create_wiki_page_with_no_queue_is_unknown_and_reaches_no_wiki() {
         let (wiki, memory) = (&wiki, &memory);
         async move {
             call(
-                &closed_task(),
-                sync(memory),
-                Some(wiki),
-                &closed_block(),
-                None,
+                Hops {
+                    task: &closed_task(),
+                    memory: sync(memory),
+                    wiki: Some(wiki),
+                    block: &closed_block(),
+                    agent_prompt: None,
+                },
                 scope(),
                 name,
                 &args,

@@ -36,12 +36,14 @@ pub(super) const VERSIONS: &str = "List the past versions of one agent prompt, n
 pub(super) const EDIT: &str = "Change an agent prompt you own: its purpose, its whole \
      content, the disciplines it composes, or several. The kind and name cannot \
      change. Refused if the prompt's version is not expect_version: re-read, then \
-     retry with the version you see. A seeded prompt is refused with a message \
-     starting SEEDED_READ_ONLY:.";
+     retry with the version you see. That refusal can start with VERSION_MISMATCH:. \
+     A seeded prompt cannot be edited or removed; the refusal can start with \
+     SEEDED_READ_ONLY: or be a plain refusal.";
 
 pub(super) const REMOVE: &str = "Remove an agent prompt you own. Refused if the \
-     prompt's version is not expect_version. A seeded prompt is refused with a \
-     message starting SEEDED_READ_ONLY:.";
+     prompt's version is not expect_version. That refusal can start with \
+     VERSION_MISMATCH:. A seeded prompt cannot be edited or removed; the refusal \
+     can start with SEEDED_READ_ONLY: or be a plain refusal.";
 
 pub(super) const COMPOSE: &str = "Compose the prelude to put before a dispatch prompt: \
      the contract, the disciplines the pattern composes, then the pattern, resolved \

@@ -379,26 +379,25 @@ async fn with_notices(
     args: &Value,
     reach: &[(String, String)],
 ) -> (&'static str, u32, Value) {
-    let memory = tools::MemoryHop {
-        upstream: &state.memory,
-        queued: state.queue.is_some(),
-    };
     let fetch = notices::fetched(state.queue.as_ref(), &scope);
-    let (wiki, block) = (state.wiki.as_ref(), &state.block);
-    let run = tools::call(
-        &state.task,
-        memory,
-        wiki,
-        block,
-        state.agent_prompt.as_ref(),
-        scope.clone(),
-        name,
-        args,
-        reach,
-    );
+    let run = tools::call(hops(state), scope.clone(), name, args, reach);
     let (outcome, delivered) = tokio::join!(run, fetch);
     let (status, rows, payload) = shape(id, outcome);
     (status, rows, notices::with_notices(payload, &delivered))
+}
+
+/// Every hop a tool reaches, as this deployment dialled them.
+fn hops(state: &AppState) -> tools::Hops<'_> {
+    tools::Hops {
+        task: &state.task,
+        memory: tools::MemoryHop {
+            upstream: &state.memory,
+            queued: state.queue.is_some(),
+        },
+        wiki: state.wiki.as_ref(),
+        block: &state.block,
+        agent_prompt: state.agent_prompt.as_ref(),
+    }
 }
 
 /// Which optional modules this deployment configured (ADR-1851), read off the

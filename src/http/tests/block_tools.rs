@@ -215,7 +215,20 @@ async fn run(block: &BlockUpstream, name: &str, args: Value) -> Result<Output, T
         upstream: &memory,
         queued: false,
     };
-    tools::call(&task, memory, None, block, None, scope(), name, &args, &[]).await
+    tools::call(
+        tools::Hops {
+            task: &task,
+            memory,
+            wiki: None,
+            block,
+            agent_prompt: None,
+        },
+        scope(),
+        name,
+        &args,
+        &[],
+    )
+    .await
 }
 
 fn ok(outcome: Result<Output, ToolError>) -> Output {

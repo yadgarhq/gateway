@@ -281,11 +281,13 @@ async fn run_on(
         queued: false,
     };
     tools::call(
-        &task,
-        memory,
-        None,
-        &block,
-        agent_prompt,
+        tools::Hops {
+            task: &task,
+            memory,
+            wiki: None,
+            block: &block,
+            agent_prompt,
+        },
         scope(),
         name,
         &args,
