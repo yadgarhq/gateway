@@ -173,6 +173,31 @@ pub const QUEUE: &str = "QUEUE";
 /// are read at every boot (`boot/wiring/block.rs`).
 pub const BLOCK: &str = "BLOCK";
 
+/// The agent-prompt module's logic tier (agent-prompt AP6). See [`TASK`].
+///
+/// A NINTH upstream and a ninth prefix, cut over to TLS on its own like the
+/// other eight. **OPTIONAL, AS [`WIKI`] IS** (ADR-1851): its variables are
+/// read only when `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` are set
+/// (`boot/wiring/agent_prompt.rs`). The first prefix of two words: its chart
+/// block is `agentPrompt` ([`chart_block`]).
+pub const AGENT_PROMPT: &str = "AGENT_PROMPT";
+
+/// The chart block a prefix's variables are rendered from: the prefix in
+/// lower camel case, so `TASK` is `task` and `AGENT_PROMPT` is `agentPrompt`.
+/// A refusal names this key, and it has to be one a values file can hold.
+pub(crate) fn chart_block(prefix: &str) -> String {
+    let mut words = prefix.split('_').map(str::to_ascii_lowercase);
+    let first = words.next().unwrap_or_default();
+    words.fold(first, |mut out, word| {
+        let mut chars = word.chars();
+        if let Some(c) = chars.next() {
+            out.push(c.to_ascii_uppercase());
+            out.extend(chars);
+        }
+        out
+    })
+}
+
 /// What a deployment got wrong about the transport, before anything is dialled.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsConfigError {
@@ -297,7 +322,7 @@ impl UpstreamTls {
         // switch decides the hop's posture silently, which is the exact
         // thing ADR-0569 forbids. "0" is the explicit, supported way to dial
         // in cleartext and the revert lever for the cut-over.
-        let chart_key = format!("{}.tls.enabled", prefix.to_lowercase());
+        let chart_key = format!("{}.tls.enabled", chart_block(prefix));
         let enabled = match get("TLS_ENABLED").as_deref() {
             Some("1") => true,
             Some("0") => false,

@@ -435,6 +435,7 @@ async fn gateway_with(
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
+        agent_prompt: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),

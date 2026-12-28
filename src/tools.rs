@@ -10,8 +10,9 @@ use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
 };
-use crate::upstream::{BlockUpstream, TaskUpstream, WikiUpstream};
+use crate::upstream::{AgentPromptUpstream, BlockUpstream, TaskUpstream, WikiUpstream};
 
+mod agent_prompt;
 mod block;
 mod bounded;
 mod change;
@@ -21,14 +22,20 @@ mod fields;
 mod find;
 mod list;
 mod memory;
+mod offer;
 pub(crate) mod reason;
 mod tags;
 mod view;
 mod wiki;
 
+pub use agent_prompt::{
+    COMPOSE_AGENT_PRELUDE, CREATE_AGENT_PROMPT, EDIT_AGENT_PROMPT, FIND_AGENT_PROMPTS,
+    FIND_AGENT_PROMPT_VERSIONS, READ_AGENT_PROMPT, REMOVE_AGENT_PROMPT,
+};
 pub use block::{CREATE_BLOCK, EDIT_BLOCK, FIND_BLOCKS, READ_BLOCKS, REMOVE_BLOCK};
 use bounded::bounded;
 pub use memory::{queued_catalogue, Hop as MemoryHop};
+pub use offer::{offered, offered_definitions, Optional};
 use view::status_name;
 pub use view::TaskView;
 pub use wiki::{
@@ -89,10 +96,11 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-/// The six wiki tools (wiki W6, ADR-1671) are members whether or not the
-/// deployment configured a wiki: membership is what the code serves, and
+/// The six wiki tools (wiki W6, ADR-1671) and the seven agent-prompt tools
+/// (agent-prompt AP6, ADR-1684) are members whether or not the deployment
+/// configured their module: membership is what the code serves, and
 /// [`offered`] is what one deployment advertises (ADR-1851).
-pub const SERVED: [&str; 22] = [
+pub const SERVED: [&str; 29] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -115,6 +123,13 @@ pub const SERVED: [&str; 22] = [
     FIND_BLOCKS,
     EDIT_BLOCK,
     REMOVE_BLOCK,
+    CREATE_AGENT_PROMPT,
+    READ_AGENT_PROMPT,
+    FIND_AGENT_PROMPTS,
+    FIND_AGENT_PROMPT_VERSIONS,
+    EDIT_AGENT_PROMPT,
+    REMOVE_AGENT_PROMPT,
+    COMPOSE_AGENT_PRELUDE,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -122,7 +137,7 @@ pub const SERVED: [&str; 22] = [
 /// **THE GUARD BEING THE ONLY ROUTE INTO EACH FUNCTION BELOW IS A REVIEW
 /// OBLIGATION, NOT AN ASSERTED ONE**, and it is stated here rather than left to
 /// be discovered.
-/// `the_served_set_is_the_task_tools_list_projects_and_the_memory_wiki_and_block_tools`
+/// `the_served_set_is_the_task_tools_list_projects_and_the_module_tools`
 /// bounds the ARRAY; nothing bounds the derivation. A `match` arm added AHEAD
 /// of one of these calls makes a verb reachable with the array untouched, and
 /// the tests catch it only if the verb happens to be one they probe by name.
@@ -161,6 +176,10 @@ pub fn is_write(name: &str) -> bool {
             | FIND_WIKI_PAGE_VERSIONS
             | READ_BLOCKS
             | FIND_BLOCKS
+            | READ_AGENT_PROMPT
+            | FIND_AGENT_PROMPTS
+            | FIND_AGENT_PROMPT_VERSIONS
+            | COMPOSE_AGENT_PRELUDE
     )
 }
 
@@ -190,6 +209,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         CREATE_MEMORY | READ_MEMORY | FIND_MEMORIES | EDIT_MEMORY | REMOVE_MEMORY => Some("memory"),
         name if wiki::TOOLS.contains(&name) => Some("wiki"),
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
+        name if agent_prompt::TOOLS.contains(&name) => Some("agent-prompt"),
         _ => None,
     }
 }
@@ -204,26 +224,6 @@ pub fn module_for(name: &str) -> Option<&'static str> {
 /// membership authority does not carry, and cannot silently drop one it does.
 pub fn definitions() -> Value {
     Value::Array(SERVED.iter().map(|&name| definition(name)).collect())
-}
-
-/// Whether one deployment OFFERS `name`: a member of [`SERVED`] whose module
-/// it configured. Only `wiki` can be absent (ADR-1851): with no `WIKI_HOST`
-/// the six wiki tools are left out of `tools/list` and a call of one is the
-/// unknown-tool error, so a client never sees a tool that cannot work here.
-pub fn offered(name: &str, wiki: bool) -> bool {
-    is_served(name) && (wiki || module_for(name) != Some("wiki"))
-}
-
-/// The `tools/list` payload one deployment sends: [`definitions`], less any
-/// tool it does not [`offered`].
-pub fn offered_definitions(wiki: bool) -> Value {
-    Value::Array(
-        SERVED
-            .iter()
-            .filter(|&&name| offered(name, wiki))
-            .map(|&name| definition(name))
-            .collect(),
-    )
 }
 
 /// One catalogue entry.
@@ -322,6 +322,7 @@ fn definition(name: &str) -> Value {
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => {
             block::definition(name)
         }
+        name if agent_prompt::TOOLS.contains(&name) => agent_prompt::definition(name),
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -375,9 +376,10 @@ pub struct Output {
 /// write is checked against it ([`child`]).
 ///
 /// `memory` is reached only by the five memory tools, `wiki` only by the six
-/// wiki tools and `block` only by the five block tools: [`module_for`] names
-/// the upstream. `wiki` is `None` where the deployment configured none, and a
-/// wiki tool is then unknown (ADR-1851). [`MemoryHop::queued`] routes
+/// wiki tools, `block` only by the five block tools and `agent_prompt` only by
+/// the seven agent-prompt tools: [`module_for`] names the upstream. `wiki` and
+/// `agent_prompt` are `None` where the deployment configured none, and their
+/// tools are then unknown (ADR-1851). [`MemoryHop::queued`] routes
 /// `create_memory` (queue QU8).
 ///
 #[allow(clippy::too_many_arguments)] // One per hop the tools reach, then the call.
@@ -386,6 +388,7 @@ pub async fn call(
     memory: MemoryHop<'_>,
     wiki: Option<&WikiUpstream>,
     block: &BlockUpstream,
+    agent_prompt: Option<&AgentPromptUpstream>,
     scope: Scope,
     name: &str,
     args: &Value,
@@ -409,6 +412,10 @@ pub async fn call(
             return wiki::call(wiki, scope, name, args).await;
         }
         Some("block") => return block::call(block, scope, name, args).await,
+        Some("agent-prompt") => {
+            let hop = agent_prompt.ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+            return agent_prompt::call(hop, scope, name, args).await;
+        }
         _ => {}
     }
 

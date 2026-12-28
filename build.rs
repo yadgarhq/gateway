@@ -167,6 +167,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // `BlockService` the five block tools call.
                 "proto/yadgar/block/v1/block.proto",
                 "proto/yadgar/blockapi/v1/blockapi.proto",
+                // THE AGENT-PROMPT MODULE (agent-prompt AP6), as block's above:
+                // `AgentPromptService` is what the seven agent-prompt tools call.
+                "proto/yadgar/agentprompt/v1/agentprompt.proto",
+                "proto/yadgar/agentpromptapi/v1/agentpromptapi.proto",
             ],
             &includes[..],
         )?;

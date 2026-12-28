@@ -9,6 +9,64 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The agent-prompt upstream and the seven agent-prompt tools, optional (agent-prompt AP6, yaadgaar #805)
+
+**Not breaking.** A values file that does not state `agentPrompt.host` renders
+exactly as before plus one inert default block
+(`agentPrompt.requestTimeoutSeconds`, `agentPrompt.tls.caSecretKey`,
+`agentPrompt.tls.domain`). No `AGENT_PROMPT_*` variable and no
+`agent-prompt-ca` mount are rendered. The binary then reads no
+`AGENT_PROMPT_*` variable, dials no agent-prompt, and does not offer the seven
+agent-prompt tools: `tools/list` names none of them, and a call of one is the
+unknown-tool error. No estate sets `agentPrompt.host` today.
+
+This is step 1 of ADR-1851, as for `wiki`: every new `agentPrompt.*` key is
+optional, and `agentPrompt.host` and `agentPrompt.port` have no chart default,
+so the parent chart's dial gate (`pre_pin_parent`) stays green at this pin.
+
+To turn the agent-prompt tools on, state all of these together:
+
+```yaml
+gateway:
+  agentPrompt:
+    host: agent-prompt # the agent-prompt Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: agent-prompt-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `agentPrompt.host` without `agentPrompt.tls.enabled` or
+  without `agentPrompt.port`, and `enabled: true` without
+  `agentPrompt.tls.caSecret`. Each refusal names the key.
+- The binary refuses a boot where only one of `AGENT_PROMPT_HOST` and
+  `AGENT_PROMPT_PORT` is set. With both set,
+  `AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS` and `AGENT_PROMPT_TLS_ENABLED` are
+  required, and their refusals name the `agentPrompt.*` chart key.
+- `agent-prompt` checks no caller CN: it admits any leaf from its CA under
+  `clientAuth` required. With TLS on, the gateway presents
+  `gateway-client-tls`, as on every other hop.
+- **Keep `enabled: false` until `platform` mints `agent-prompt-tls`** and the
+  agent-prompt chart serves TLS. A rendered `agent-prompt-ca` mount with no
+  Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `agent-prompt` costs the seven tools a
+  tool error and nothing else.
+- Rate limits: reads spend `agent-prompt.read` and writes `agent-prompt.write`.
+  An unconfigured pair takes the configured fallback.
+
+The next steps, in order (ADR-1851, K-8):
+
+1. `agent-prompt` and `agent-prompt-db` join `yadgarhq/chart`, so the parent
+   renders an `agent-prompt` Service on 50052. The parent dial gate refuses an
+   `AGENT_PROMPT_HOST` it cannot match to a Service.
+2. The parent fixture states `gateway.agentPrompt` and claims
+   `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` in
+   `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+3. A later gateway release makes the keys required
+   (`agentPrompt.tls.enabled` in the schema, `agentPrompt.host` and
+   `agentPrompt.port` in the template), as `block`'s are.
+
 ## `create_wiki_page` calls `SubmitWikiPage` and answers the queued job (queue QU12, yaadgaar #1029)
 
 **Not breaking.** The six wiki tools exist only where `wiki.host` is set, and

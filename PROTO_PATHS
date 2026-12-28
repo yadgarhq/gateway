@@ -103,3 +103,16 @@ yadgar/queueapi/v1
 # That is `block`'s own upstream, as `yadgar/memory/v1`'s `MemoryDbService` is
 # `memory`'s; build.rs compiles the file for the messages only.
 yadgar/blockapi/v1
+
+# The agent-prompt module's logic tier (agent-prompt AP6). This gateway is a
+# CLIENT of `AgentPromptService`, called from the seven agent-prompt tools:
+# `create_agent_prompt`, `read_agent_prompt`, `find_agent_prompts`,
+# `find_agent_prompt_versions`, `edit_agent_prompt`, `remove_agent_prompt` and
+# `compose_agent_prelude` (ADR-1684). Listed for the reason the paths above
+# are. The closure brings `yadgar/agentprompt/v1`, whose messages the
+# responses reuse.
+#
+# NOTHING HERE REACHES `AgentPromptDbService`, which `yadgar/agentprompt/v1`
+# declares. That is `agent-prompt`'s own upstream, as `BlockDbService` is
+# `block`'s; build.rs compiles the file for the messages only.
+yadgar/agentpromptapi/v1

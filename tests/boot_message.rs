@@ -389,6 +389,77 @@ fn a_wiki_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
+/// The four variables of a configured agent-prompt (agent-prompt AP6): every
+/// one valid, port 1 where nothing listens.
+fn with_agent_prompt() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("AGENT_PROMPT_HOST", "127.0.0.1"),
+        ("AGENT_PROMPT_PORT", "1"),
+        ("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("AGENT_PROMPT_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Agent-prompt AP6, ADR-1851 step 1: with no `AGENT_PROMPT_*` variable at
+/// all the gateway boots, says it has no agent-prompt, and dials none.
+#[test]
+fn a_gateway_with_no_agent_prompt_variable_boots_without_one() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("AGENT_PROMPT_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-agent-prompt line", BOOT_DEADLINE, |l| {
+        l.contains("no agent-prompt configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("agent-prompt channel ready")),
+        "no agent-prompt is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Agent-prompt AP6: once `AGENT_PROMPT_HOST` or `AGENT_PROMPT_PORT` is set,
+/// each of the four is required, and the boot fails naming the one missing.
+/// Each case drops ONE variable from a full set.
+#[test]
+fn a_half_configured_agent_prompt_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "AGENT_PROMPT_HOST",
+        "AGENT_PROMPT_PORT",
+        "AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS",
+        "AGENT_PROMPT_TLS_ENABLED",
+    ] {
+        let mut vars = with_agent_prompt();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Agent-prompt AP6: `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` name an
+/// address where nothing listens, and the boot still reaches the listener
+/// (lazy dial, ADR-0532). The tool error that follows is pinned in
+/// `src/http/tests/agent_prompt_tools.rs`.
+#[test]
+fn an_agent_prompt_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_agent_prompt());
+    let line = gateway.wait_for_line("the agent-prompt channel line", BOOT_DEADLINE, |l| {
+        l.contains("agent-prompt channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
 /// The six variables of a configured queue (queue QU8): every one valid,
 /// port 1 where nothing listens.
 fn with_queue() -> Vec<(&'static str, &'static str)> {

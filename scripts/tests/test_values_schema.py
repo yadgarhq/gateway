@@ -93,6 +93,12 @@ EXTRAS = (
     "queue.port",
     "queue.tls.enabled",
     "queue.tls.caSecret",
+    # Agent-prompt AP6 (ADR-1851 step 1): optional, no default host or port;
+    # the template reads each only when `agentPrompt.host` is set.
+    "agentPrompt.host",
+    "agentPrompt.port",
+    "agentPrompt.tls.enabled",
+    "agentPrompt.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -633,6 +639,8 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "queue.noticeBreakerFailures": {"type": "integer", "minimum": 1, "maximum": 100},
     "queue.noticeBreakerSeconds": {"type": "integer", "minimum": 1, "maximum": 600},
     "queue.tls.enabled": {"type": "boolean"},
+    "agentPrompt.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "agentPrompt.tls.enabled": {"type": "boolean"},
     "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -666,6 +674,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "queue": {"required": ["noticeTimeoutMilliseconds", "noticeBreakerFailures", "noticeBreakerSeconds"]},
     "block": {"required": ["requestTimeoutSeconds"]},
     "block.tls": {"required": ["enabled"]},
+    # Agent-prompt AP6: the switch is NOT required yet (ADR-1851 step 1).
+    "agentPrompt": {"required": ["requestTimeoutSeconds"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

@@ -1,0 +1,217 @@
+// The agent-prompt module's STORAGE contract (agent-prompt-db). A named prompt
+// that an agent dispatch is built from, at one of four levels (ADR-1618).
+// Addressed, with no provider, as yadgar.adr.v1. The logic API is
+// yadgar.agentpromptapi.v1, served by agent-prompt (ADR-1652).
+//
+// NO PROJECT AXIS (ADR-1685). A prompt resolves by kind, name and level only.
+// Meta.project_id records where it was written from and never filters a read.
+// NO TAGS (ADR-1677) and NO USE COUNT (ADR-1681): no message here has a `tags`
+// or a `uses` field.
+syntax = "proto3";
+
+package yadgar.agentprompt.v1;
+
+import "google/protobuf/field_mask.proto";
+import "google/protobuf/timestamp.proto";
+import "yadgar/common/v1/common.proto";
+
+enum Kind {
+  // Refused with INVALID_ARGUMENT on a write.
+  KIND_UNSPECIFIED = 0;
+  KIND_PATTERN = 1;
+  KIND_DISCIPLINE = 2;
+}
+
+// Entity fields start at 16: common.proto reserves 1-15 for the envelope, as
+// Task, Adr, WikiPage, Tag and Dashboard do.
+message AgentPrompt {
+  yadgar.common.v1.Meta meta = 1;
+  yadgar.common.v1.Level level = 16;
+  Kind kind = 17;
+  string name = 18;
+  string purpose = 19;
+  string content = 20;
+  // Names of the disciplines a PATTERN composes. A DISCIPLINE carries none.
+  repeated string composes = 21;
+  uint32 content_bytes = 22;
+  // 32 raw SHA-256 bytes of `content`.
+  bytes content_sha256 = 23;
+}
+
+// A row without its content.
+message AgentPromptSummary {
+  string id = 1;
+  uint64 version = 2;
+  yadgar.common.v1.Level level = 3;
+  Kind kind = 4;
+  string name = 5;
+  string purpose = 6;
+  uint32 content_bytes = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  // A USER row that a SYSTEM, ORG or caller's-TEAM row of the same kind and
+  // name shadows (ADR-1618). It never resolves; it is kept and listed.
+  bool shadowed = 9;
+}
+
+// One past version of a prompt, without its content.
+message AgentPromptVersionSummary {
+  uint64 version = 1;
+  string updated_by = 2;
+  google.protobuf.Timestamp created_at = 3;
+  uint32 content_bytes = 4;
+}
+
+message CreateAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  Kind kind = 3;
+  string name = 4;
+  string purpose = 5;
+  string content = 6;
+  repeated string composes = 7;
+}
+message CreateAgentPromptResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message GetAgentPromptRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+}
+message GetAgentPromptResponse {
+  AgentPrompt prompt = 1;
+}
+
+message ResolveAgentPromptsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  Kind kind = 2;
+  // 1 to 16 distinct names. More, or a repeat, is INVALID_ARGUMENT.
+  repeated string names = 3;
+}
+message Resolution {
+  string name = 1;
+  // Exactly one arm is set.
+  oneof outcome {
+    // The row that wins under the ladder (ADR-1618).
+    AgentPrompt winner = 2;
+    // No candidate at any level in reach. The value is always true.
+    bool missing = 3;
+    // No SYSTEM or ORG row holds the name, and two or more of the caller's
+    // teams do.
+    AmbiguousTeams ambiguous_teams = 4;
+  }
+}
+message AmbiguousTeams {
+  // Ascending.
+  repeated string team_ids = 1;
+}
+message ResolveAgentPromptsResponse {
+  // One per requested name, in request order.
+  repeated Resolution resolutions = 1;
+}
+
+message ListAgentPromptsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  // Zero (UNSPECIFIED) means every kind, and every level.
+  Kind kind = 2;
+  yadgar.common.v1.Level level = 3;
+  string name_prefix = 4;
+  int32 page_size = 5;
+  string page_token = 6;
+}
+message ListAgentPromptsResponse {
+  repeated AgentPromptSummary prompts = 1;
+  string next_page_token = 2;
+}
+
+message UpdateAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // Paths: purpose, content, composes. Any other path, or an empty mask, is
+  // INVALID_ARGUMENT.
+  google.protobuf.FieldMask mask = 5;
+  string purpose = 6;
+  string content = 7;
+  repeated string composes = 8;
+  // THE CALLER FINGERPRINT (ADR-1051), with the rules and the derivation of
+  // yadgar.task.v1.UpdateTaskRequest.caller_fingerprint: empty means absent,
+  // any other length than 32 is INVALID_ARGUMENT.
+  bytes caller_fingerprint = 9;
+}
+message UpdateAgentPromptResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+// Soft delete (D26), USER rows only, by the owner.
+message DeleteAgentPromptRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  // As UpdateAgentPromptRequest.caller_fingerprint.
+  bytes caller_fingerprint = 5;
+}
+message DeleteAgentPromptResponse {}
+
+message ListAgentPromptVersionsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListAgentPromptVersionsResponse {
+  // Newest first.
+  repeated AgentPromptVersionSummary versions = 1;
+  string next_page_token = 2;
+}
+
+message GetAgentPromptVersionRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  uint64 version = 3;
+}
+message GetAgentPromptVersionResponse {
+  // The prompt as that version held it.
+  AgentPrompt prompt = 1;
+}
+
+// The write RPC a claim was recorded for, as yadgar.task.v1.WriteRpc.
+enum WriteRpc {
+  // Refused with INVALID_ARGUMENT.
+  WRITE_RPC_UNSPECIFIED = 0;
+  WRITE_RPC_CREATE_AGENT_PROMPT = 1;
+  WRITE_RPC_UPDATE_AGENT_PROMPT = 2;
+  WRITE_RPC_DELETE_AGENT_PROMPT = 3;
+}
+
+// As yadgar.task.v1.LookupWriteRequest (ADR-1051): scope = 1 and
+// idempotency = 2 here, unlike the write requests.
+message LookupWriteRequest {
+  yadgar.common.v1.Scope scope = 1;
+  yadgar.common.v1.Idempotency idempotency = 2;
+  WriteRpc rpc = 3;
+  // Required, exactly 32 bytes, derived as on task/v1.
+  bytes caller_fingerprint = 4;
+}
+// An unset `outcome` is a miss and arrives as OK.
+message LookupWriteResponse {
+  oneof outcome {
+    CreateAgentPromptResponse create = 1;
+    UpdateAgentPromptResponse update = 2;
+    DeleteAgentPromptResponse delete = 3;
+  }
+}
+
+service AgentPromptDbService {
+  rpc CreateAgentPrompt(CreateAgentPromptRequest) returns (CreateAgentPromptResponse);
+  rpc GetAgentPrompt(GetAgentPromptRequest) returns (GetAgentPromptResponse);
+  rpc ResolveAgentPrompts(ResolveAgentPromptsRequest) returns (ResolveAgentPromptsResponse);
+  rpc ListAgentPrompts(ListAgentPromptsRequest) returns (ListAgentPromptsResponse);
+  rpc UpdateAgentPrompt(UpdateAgentPromptRequest) returns (UpdateAgentPromptResponse);
+  rpc DeleteAgentPrompt(DeleteAgentPromptRequest) returns (DeleteAgentPromptResponse);
+  rpc ListAgentPromptVersions(ListAgentPromptVersionsRequest) returns (ListAgentPromptVersionsResponse);
+  rpc GetAgentPromptVersion(GetAgentPromptVersionRequest) returns (GetAgentPromptVersionResponse);
+  rpc LookupWrite(LookupWriteRequest) returns (LookupWriteResponse);
+}

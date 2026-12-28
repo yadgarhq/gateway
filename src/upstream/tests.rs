@@ -212,11 +212,11 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// EIGHT UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// NINE UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the eight prefixes; `project`, `tag`, `memory`, `wiki`, `queue` and `block`
-/// each have a prefix of their own on the same rule.
+/// the nine prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block` and
+/// `agent-prompt` each have a prefix of their own on the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -495,7 +495,8 @@ fn gauge_for(emitted: &[Emitted], upstream: &str, want: f64) -> bool {
 
 /// ADR-0925 Q-C1: the per-request bound has NO compiled-in default (ADR-0569).
 /// An unset variable refuses the boot, and the refusal names BOTH the variable
-/// and the chart key that renders it, for each of the eight upstreams.
+/// and the chart key that renders it, for each of the required upstreams and
+/// for `agent-prompt`, whose chart key is camel case.
 #[test]
 fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
     for (prefix, var, key) in [
@@ -528,6 +529,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             BLOCK,
             "BLOCK_REQUEST_TIMEOUT_SECONDS",
             "block.requestTimeoutSeconds",
+        ),
+        (
+            AGENT_PROMPT,
+            "AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS",
+            "agentPrompt.requestTimeoutSeconds",
         ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
@@ -629,6 +635,45 @@ fn the_block_tls_switch_is_required_and_named() {
     assert!(missing.contains("block.tls.enabled"), "names the chart key");
     assert_eq!(
         UpstreamTls::from_lookup(BLOCK, lookup(&[("BLOCK_TLS_ENABLED", "0")])).unwrap(),
+        None
+    );
+}
+
+/// Agent-prompt AP6: the first two-word prefix. The variables keep the
+/// prefix's spelling, `AGENT_PROMPT_*`, and the chart key is the chart's
+/// camel-case block, `agentPrompt.*`, never `agent_prompt.*`, which no values
+/// file has.
+#[test]
+fn the_agent_prompt_timeout_and_switch_name_the_camel_case_chart_key() {
+    for value in ["13", "60"] {
+        let pairs = [("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS", value)];
+        let refusal = request_timeout(AGENT_PROMPT, lookup(&pairs)).expect_err("outside 14..=59");
+        assert!(
+            refusal.contains("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS")
+                && refusal.contains("agentPrompt.requestTimeoutSeconds"),
+            "{value}: the refusal must name the variable and the chart key: {refusal}"
+        );
+        assert!(!refusal.contains("agent_prompt."), "{refusal}");
+    }
+    let pairs = [("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS", "16")];
+    assert_eq!(
+        request_timeout(AGENT_PROMPT, lookup(&pairs)),
+        Ok(std::time::Duration::from_secs(16))
+    );
+    let missing = UpstreamTls::from_lookup(AGENT_PROMPT, lookup(&[]))
+        .expect_err("absent AGENT_PROMPT_TLS_ENABLED must refuse")
+        .to_string();
+    assert!(
+        missing.contains("AGENT_PROMPT_TLS_ENABLED"),
+        "names the variable"
+    );
+    assert!(
+        missing.contains("agentPrompt.tls.enabled"),
+        "names the chart key"
+    );
+    assert_eq!(
+        UpstreamTls::from_lookup(AGENT_PROMPT, lookup(&[("AGENT_PROMPT_TLS_ENABLED", "0")]))
+            .unwrap(),
         None
     );
 }

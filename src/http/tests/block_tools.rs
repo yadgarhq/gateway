@@ -215,7 +215,7 @@ async fn run(block: &BlockUpstream, name: &str, args: Value) -> Result<Output, T
         upstream: &memory,
         queued: false,
     };
-    tools::call(&task, memory, None, block, scope(), name, &args, &[]).await
+    tools::call(&task, memory, None, block, None, scope(), name, &args, &[]).await
 }
 
 fn ok(outcome: Result<Output, ToolError>) -> Output {
@@ -247,7 +247,7 @@ fn tool(name: &str) -> Value {
 #[test]
 fn served_ends_with_the_five_block_tools_each_once() {
     // After the eleven task, project and memory names and the six wiki names.
-    assert_eq!(&tools::SERVED[17..], &BLOCK_TOOLS);
+    assert_eq!(&tools::SERVED[17..22], &BLOCK_TOOLS);
     for name in BLOCK_TOOLS {
         assert_eq!(
             tools::SERVED.iter().filter(|n| **n == name).count(),

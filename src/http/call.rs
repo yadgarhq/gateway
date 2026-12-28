@@ -72,13 +72,14 @@ pub(super) fn observed(
 /// reach the metric layer or the bucket key, and that argument reads better
 /// beside the lookup than in the middle of a handler.
 ///
-/// `wiki` is whether this deployment configured a wiki: without one a wiki
-/// tool is as unknown as an invented name (ADR-1851, `tools::offered`), and is
-/// refused here, before attestation, the limiter or any dial.
+/// `optional` is which optional modules this deployment configured: without
+/// one (a wiki, an agent-prompt) its tools are as unknown as an invented name
+/// (ADR-1851, `tools::offered`), and are refused here, before attestation, the
+/// limiter or any dial.
 pub(super) fn resolved_tool(
     name: &str,
     id: &Value,
-    wiki: bool,
+    optional: tools::Optional,
 ) -> Result<(&'static str, &'static str), Box<Response>> {
     // Resolved to BOUNDED values before anything is measured. An unknown tool
     // never reaches the metric layer, so a caller cannot mint Prometheus series
@@ -96,7 +97,7 @@ pub(super) fn resolved_tool(
     // leaves `trustUnauthenticatedHeaders` at its `values.yaml` default of
     // `false`, so the var is unset and `Attestation::from_lookup` resolves
     // that to `Iam` instead.
-    let offered = tools::offered(name, wiki);
+    let offered = tools::offered(name, optional);
     let (Some(label), Some(module), true) =
         (tools::label_for(name), tools::module_for(name), offered)
     else {
@@ -343,16 +344,7 @@ pub(super) fn shape(
             // The count the tool already knew, carried through instead of
             // discarded — see `tools::Output`.
             out.rows,
-            mcp::result(
-                id,
-                as_object(json!({
-                    // Structured AND textual. `structuredContent` is what a
-                    // program consumes; `content` is what a model reads, and a
-                    // client that understands only one still works.
-                    "content": [{ "type": "text", "text": out.content.to_string() }],
-                    "structuredContent": out.content,
-                })),
-            ),
+            mcp::result(id, as_object(answered(out.content))),
         ),
         Err(e) => {
             // A TOOL-level failure, not a protocol error: the MCP request was
@@ -375,6 +367,28 @@ pub(super) fn shape(
                 ),
             )
         }
+    }
+}
+
+/// A successful tool answer, structured AND textual. `structuredContent` is
+/// what a program consumes; `content` is what a model reads, and a client that
+/// understands only one still works.
+///
+/// **A TOOL WHOSE ANSWER IS TEXT ANSWERS THAT TEXT AS IT IS** (agent-prompt
+/// AP6, `compose_agent_prelude`): a JSON string content is the text item byte
+/// for byte, not its JSON spelling with quotes and escapes, and
+/// `structuredContent`, which MCP requires to be an object, carries it as
+/// `text`. Every other answer's text is its JSON.
+fn answered(content: Value) -> Value {
+    match content {
+        Value::String(text) => json!({
+            "content": [{ "type": "text", "text": text }],
+            "structuredContent": { "text": text },
+        }),
+        content => json!({
+            "content": [{ "type": "text", "text": content.to_string() }],
+            "structuredContent": content,
+        }),
     }
 }
 

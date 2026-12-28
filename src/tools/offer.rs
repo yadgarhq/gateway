@@ -1,0 +1,54 @@
+//! What one deployment OFFERS: the members of [`super::SERVED`] whose module
+//! it configured.
+//!
+//! Its own file since agent-prompt AP6 made a second module optional, for the
+//! 500-line ceiling on `tools.rs`. The rule is unchanged: a module that can be
+//! absent (ADR-1851) has its tools left out of `tools/list`, and a call of one
+//! is the unknown-tool error, so a client never sees a tool that cannot work
+//! here.
+
+use serde_json::Value;
+
+use super::{definition, is_served, module_for, SERVED};
+
+/// The OPTIONAL modules one deployment configured. Every other module is
+/// always configured. Named fields, not positional booleans, so two optional
+/// modules cannot be swapped at a call site.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Optional {
+    /// `WIKI_HOST` is set (wiki W6).
+    pub wiki: bool,
+    /// `AGENT_PROMPT_HOST` is set (agent-prompt AP6).
+    pub agent_prompt: bool,
+}
+
+impl Optional {
+    /// Every optional module configured: the whole [`SERVED`] set is offered.
+    pub const ALL: Optional = Optional {
+        wiki: true,
+        agent_prompt: true,
+    };
+}
+
+/// Whether one deployment OFFERS `name`: a member of [`SERVED`] whose module
+/// it configured.
+pub fn offered(name: &str, optional: Optional) -> bool {
+    is_served(name)
+        && match module_for(name) {
+            Some("wiki") => optional.wiki,
+            Some("agent-prompt") => optional.agent_prompt,
+            _ => true,
+        }
+}
+
+/// The `tools/list` payload one deployment sends: [`super::definitions`], less
+/// any tool it does not [`offered`].
+pub fn offered_definitions(optional: Optional) -> Value {
+    Value::Array(
+        SERVED
+            .iter()
+            .filter(|&&name| offered(name, optional))
+            .map(|&name| definition(name))
+            .collect(),
+    )
+}

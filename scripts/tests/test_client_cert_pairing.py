@@ -21,6 +21,7 @@ still ships, so it names the same set `enabled` used to.
 from __future__ import annotations
 
 import posixpath
+import re
 
 import pytest
 import yaml
@@ -31,7 +32,10 @@ from test_render_checks import CHART, objects, render
 # hops present the same leaf. `wiki` since wiki W6: optional (ADR-1851), and
 # `chart/ci/values.yaml` states its host, so these renders reach its env.
 # `queue` since queue QU8, on `wiki`'s argument. `block` since block B6.
-EXPECTED_UPSTREAMS = {"task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "nats", "valkey"}
+# `agentPrompt` since agent-prompt AP6, on `wiki`'s argument.
+EXPECTED_UPSTREAMS = {
+    "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agentPrompt", "nats", "valkey",
+}
 SECRET = "gateway-client-tls-m-agahi"
 IDENTITY = (
     "--set", f"clientCertificate.secret={SECRET}",
@@ -81,6 +85,12 @@ def unbacked_client_cert_paths(spec: dict) -> list[str]:
     return missing
 
 
+def env_prefix(upstream: str) -> str:
+    """The variable prefix of a chart block: `task` is `TASK`, and the
+    camel-case `agentPrompt` is `AGENT_PROMPT` (agent-prompt AP6)."""
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", upstream).upper()
+
+
 def client_cert_env(spec: dict) -> list[str]:
     return [
         e["name"]
@@ -113,7 +123,7 @@ def tls_switches(on: str) -> tuple[str, ...]:
 def test_one_upstream_alone_presents_a_mounted_identity(upstream: str) -> None:
     spec = pod_spec(*IDENTITY, *tls_switches(upstream))
     # NOT VACUOUS: the env pair this case is about must actually render.
-    assert client_cert_env(spec) == [f"{upstream.upper()}_TLS_CLIENT_CERT_FILE"]
+    assert client_cert_env(spec) == [f"{env_prefix(upstream)}_TLS_CLIENT_CERT_FILE"]
     assert unbacked_client_cert_paths(spec) == [], (
         f"{upstream}.tls.enabled alone with clientCertificate.secret renders client-cert "
         "env vars with no Secret-backed mount: `$presentsIdentity` disagrees with the env gate"
@@ -135,6 +145,7 @@ def test_no_upstream_on_mounts_no_private_key() -> None:
         "--set", "wiki.tls.enabled=false",
         "--set", "queue.tls.enabled=false",
         "--set", "block.tls.enabled=false",
+        "--set", "agentPrompt.tls.enabled=false",
         "--set", "nats.tls.enabled=false",
         "--set", "valkey.tls.enabled=false",
     )

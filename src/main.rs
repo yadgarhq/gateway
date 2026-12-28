@@ -113,15 +113,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `project-db`'s port with nothing saying so. `tests/boot_ordering.rs` is
     // the guard; a scrape of a replica that never loaded is the proof.
     //
-    // FIRST, rather than merely above `boot::wiring`, because "above the one
-    // phase that publishes at boot today" has to be re-derived every time a
-    // phase is added — and stating the constraint at one call site demonstrably
-    // did not generalise to the next one. Nothing here depends on a boot phase:
-    // the address is one environment variable, and `install_prometheus` binds a
-    // listener and installs the global recorder. Two consequences, both
-    // accepted: "metrics endpoint listening" is now the first line of the boot
-    // log, and an unparseable METRICS_LISTEN fails the boot before the
-    // attestation source is resolved.
+    // FIRST, rather than merely above `boot::wiring`, because "above the one phase that publishes
+    // at boot today" has to be re-derived every time a phase is added — and stating the constraint
+    // at one call site demonstrably did not generalise to the next one. Nothing here depends on a
+    // boot phase: the address is one environment variable, and `install_prometheus` binds a
+    // listener and installs the global recorder. Two consequences, both accepted: "metrics endpoint
+    // listening" is now the first line of the boot log, and an unparseable METRICS_LISTEN fails the
+    // boot before the attestation source is resolved.
     //
     // The BINARY installs the exporter, never the library — a library that
     // installs one picks the backend for every service linking it. A failure is
@@ -150,6 +148,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         wiki,
         queue,
         block,
+        agent_prompt,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
@@ -179,6 +178,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         wiki,
         queue,
         block,
+        agent_prompt,
         credentials,
         limiter,
         allowed_origins,
