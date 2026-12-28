@@ -7,9 +7,10 @@
 //! before the first step, so a certificate minted per run does not exist yet,
 //! and nats-server reads its certificate once at startup. So each case mints its
 //! own authority with rcgen, writes it to a fresh directory, and starts
-//! `nats-server` with `docker run -d -v <dir>:/certs:ro` (the mechanism B-N0
-//! measured). The image is the one the platform chart vendors, pinned by digest
-//! (D61).
+//! `nats-server` with `docker create`, `docker cp <dir>/. <name>:/certs` and
+//! `docker start` (no bind mount, so it also runs where the container shim
+//! refuses host mounts; B-N0 measured `-v`). The image is the one the platform
+//! chart vendors, pinned by digest (D61).
 //!
 //! **IT FAILS RATHER THAN SKIPS WITHOUT DOCKER.** A suite that turns green on a
 //! machine that cannot run it is coverage that is not there. The shared CI's
@@ -139,34 +140,61 @@ impl Server {
     /// `dir/ca.pem` (`--tlsverify`, as B-N5 will run the platform broker).
     fn start(tls: Option<&Dir>) -> Self {
         let name = unique("server");
-        let mut command = Command::new("docker");
-        command.args(["run", "-d", "--name", &name, "-p", "127.0.0.1::4222"]);
-        if let Some(dir) = tls {
-            command.args(["-v", &format!("{}:/certs:ro", dir.0.display())]);
-        }
-        command.args([IMAGE, "-p", "4222"]);
+        // Constructed before any docker call, so a container that was created
+        // and then failed to start is still removed on drop.
+        let mut server = Self { name, port: 0 };
+        // CREATE, COPY, START rather than `run -v`: the files are copied into
+        // the container, so no host path is shared with it (the workstation
+        // shim refuses bind mounts; same as yadgarhq/iam `tests/nats_tls.rs`,
+        // iam#235, merge 6172899).
+        let mut create = vec![
+            "create".to_string(),
+            "--name".to_string(),
+            server.name.clone(),
+            "-p".to_string(),
+            "127.0.0.1::4222".to_string(),
+            IMAGE.to_string(),
+            "-p".to_string(),
+            "4222".to_string(),
+        ];
         if tls.is_some() {
-            command.args([
-                "--tlsverify",
-                "--tlscert=/certs/server.pem",
-                "--tlskey=/certs/server-key.pem",
-                "--tlscacert=/certs/ca.pem",
+            create.extend(
+                [
+                    "--tlsverify",
+                    "--tlscert=/certs/server.pem",
+                    "--tlskey=/certs/server-key.pem",
+                    "--tlscacert=/certs/ca.pem",
+                ]
+                .map(String::from),
+            );
+        }
+        let mut steps = vec![create];
+        if let Some(dir) = tls {
+            steps.push(vec![
+                "cp".to_string(),
+                format!("{}/.", dir.0.display()),
+                format!("{}:/certs", server.name),
             ]);
         }
-        let out = command.output().unwrap_or_else(|e| {
-            panic!(
-                "docker could not be run ({e}). This suite stands a real nats-server up and \
-                 FAILS rather than skips without one; install docker or run it where docker is."
-            )
-        });
-        // Constructed before the status check, so a container that started and
-        // then failed to report is still removed.
-        let mut server = Self { name, port: 0 };
-        assert!(
-            out.status.success(),
-            "docker run failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        steps.push(vec!["start".to_string(), server.name.clone()]);
+        for args in steps {
+            let out = Command::new("docker")
+                .args(&args)
+                .output()
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "docker could not be run ({e}). This suite stands a real nats-server up \
+                         and FAILS rather than skips without one; install docker or run it \
+                         where docker is."
+                    )
+                });
+            assert!(
+                out.status.success(),
+                "docker {} failed: {}",
+                args[0],
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
         server.port = server.published_port();
         server.wait_until_ready();
         server
