@@ -1012,6 +1012,7 @@ const CONTENT_SENTINEL: &str = "memory-content-sentinel-6f18-never-logged";
 #[test]
 fn no_notice_text_or_memory_content_reaches_a_log_line_or_record() {
     let _serial = hold_the_log_line();
+    crate::test_logs::listen_for_logs();
     let records = Records::default();
     let _sink = yadgar_telemetry::record::set_sink(Arc::new(records.clone()));
     let captured = Captured::default();

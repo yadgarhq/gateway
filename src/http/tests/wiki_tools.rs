@@ -337,6 +337,7 @@ impl yadgar_telemetry::record::Sink for Records {
 /// current-thread, so both thread-local captures see every call.
 #[tokio::test(flavor = "current_thread")]
 async fn no_page_text_or_tag_text_reaches_a_log_line() {
+    crate::test_logs::listen_for_logs();
     let records = Records::default();
     let _sink = yadgar_telemetry::record::set_sink(Arc::new(records.clone()));
     let captured = Captured::default();
@@ -346,8 +347,8 @@ async fn no_page_text_or_tag_text_reaches_a_log_line() {
         .with_writer(captured.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
-    // Another test thread may have cached a callsite's interest while no
-    // subscriber was set; rebuild it now that this one is.
+    // `listen_for_logs` keeps another thread from caching "never"; the rebuild
+    // makes this subscriber's interest count at once.
     tracing::callsite::rebuild_interest_cache();
 
     let (wiki, echo) = echo().await;

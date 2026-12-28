@@ -1007,6 +1007,7 @@ impl Captured {
 }
 
 fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
+    crate::test_logs::listen_for_logs();
     let captured = Captured::default();
     let subscriber = tracing_subscriber::fmt()
         .json()

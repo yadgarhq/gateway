@@ -1373,6 +1373,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
 /// by timestamp.
 #[tokio::test]
 async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
+    crate::test_logs::listen_for_logs();
     let captured = Captured::default();
     let subscriber = tracing_subscriber::fmt()
         .json()

@@ -72,6 +72,9 @@ pub mod upstream;
 #[cfg(test)]
 pub mod test_accounts;
 
+#[cfg(test)]
+pub(crate) mod test_logs;
+
 /// What this binary answers `server/discover` with, stamped at build time.
 ///
 /// **NOT `CARGO_PKG_VERSION`.** Nothing has ever written a version into
