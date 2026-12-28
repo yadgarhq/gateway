@@ -3297,3 +3297,7 @@ mod block_tools;
 /// Agent-prompt AP6: the seven agent-prompt tools (ADR-1684) against an
 /// `agent-prompt` stub, and what one deployment offers (ADR-1851).
 mod agent_prompt_tools;
+
+/// Yaadgaar #793: the whole `tools/list` of a fully configured deployment,
+/// pinned byte for byte.
+mod tools_list;

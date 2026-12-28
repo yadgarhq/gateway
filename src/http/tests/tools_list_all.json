@@ -1,0 +1,981 @@
+{
+  "id": 1,
+  "jsonrpc": "2.0",
+  "result": {
+    "_meta": {
+      "io.yadgarhq/toolsPollIntervalSeconds": 600
+    },
+    "cacheScope": "public",
+    "resultType": "complete",
+    "tools": [
+      {
+        "description": "Create a task in the caller's project. The id, number and version are assigned by the module.",
+        "inputSchema": {
+          "properties": {
+            "body": {
+              "description": "Full description",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe for at least the replay window, task-db's `retention.claimDays` (a value each install sets). Inside the window, the same key with the same arguments returns the first call's task, and the same key with different arguments is refused. After the window the claim may be gone, and the same key may then be a new write: it may create a second task, and the answer looks like a replay. A caller that retries later than the window, or needs certainty, reads first (find_tasks or read_task) before it writes again. Scoped to the caller and project. Keys compare case-insensitively (`-`, `_`, `.` and `:` are significant). A replay returns the first call's version, which can be stale: re-read before editing. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "legacy_ref": {
+              "description": "A reference to this task in another tracker, URN-shaped, e.g. urn:yadgar:ledger:yadgarhq/docs:1558. Stored verbatim (not trimmed) as the task's only link and returned in `links`. A caller-supplied reference, not a parent link",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "\\S",
+              "type": "string"
+            },
+            "tags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "Short summary of the task, at most 128 characters (Unicode code points); put detail in the body",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          "required": ["title"],
+          "type": "object"
+        },
+        "name": "create_task",
+        "title": "Create a task"
+      },
+      {
+        "description": "Read one task by its id or by its per-project number.",
+        "inputSchema": {
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:task:0192...",
+              "type": "string"
+            },
+            "number": {
+              "description": "Per-project task number",
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "read_task",
+        "title": "Read a task"
+      },
+      {
+        "description": "List tasks visible to the caller, oldest first (by id, a UUIDv7 timestamp; task-db runs 2 replicas, so ids are ordered to the millisecond across replicas, not strictly by number). Filter by status with `statuses`; ask for `fields: \"summary\"` to leave out bodies, tags and links, or `fields: \"index\"` for number, status and title only. A listing reaches the caller's project and the projects below it, but edit_task and transition_task resolve a number in the caller's exact project only. So an index row from another project carries its `project_id`: to edit or move that task, use its id (from `fields: \"summary\"`), or work from that project.",
+        "inputSchema": {
+          "properties": {
+            "fields": {
+              "default": "full",
+              "description": "summary: id, number, title, status and version only. index: number, status and title only, plus project_id (that project's name) on a row from a project other than the caller's",
+              "enum": ["full", "summary", "index"],
+              "type": "string"
+            },
+            "page_size": {
+              "description": "Maximum results",
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "Continuation token",
+              "type": "string"
+            },
+            "statuses": {
+              "description": "Only tasks in one of these statuses; omit for every status. A repeated status counts once",
+              "items": {
+                "enum": ["open", "in_progress", "blocked", "done", "dropped"],
+                "type": "string"
+              },
+              "maxItems": 5,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "find_tasks",
+        "title": "Find tasks"
+      },
+      {
+        "description": "Change a task's title, body, or both. Name the task by id or by number, not both. Only the fields sent are written; send at least one. Status is changed with transition_task, never here. Refused if the task's version is not expect_version, or if the body does not match expect_body_sha256. To change part of a body, send `patch` instead of `body`: a literal (not regex) replace of every occurrence of `old` by `new`, refused unless `old` occurs exactly expect_count times (counted non-overlapping, left to right). With a patch, expect_body_sha256 is the hash of the pre-edit body as read, and patch.expect_new_sha256 is the hash of `new`. `old` and `new` are at most 65536 bytes each. A refusal a program can act on starts with a reason token and a colon: VERSION_MISMATCH (re-read, then retry with the version you see), PATCH_COUNT_MISMATCH, PATCH_RESULT_TOO_LARGE, BODY_SHA256_MISMATCH or PATCH_NEW_SHA256_MISMATCH. Any other refusal carries no token.",
+        "inputSchema": {
+          "properties": {
+            "body": {
+              "description": "New full description; empty clears it",
+              "type": "string"
+            },
+            "expect_body_sha256": {
+              "description": "SHA-256 of the exact body bytes (sha256sum of the file you send); the edit is refused if the body that arrives does not match, so a cut-off body is never saved. With `patch`: SHA-256 of the pre-edit body as read",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; the edit is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:task:0192...",
+              "type": "string"
+            },
+            "number": {
+              "description": "Per-project task number, instead of id",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "patch": {
+              "additionalProperties": false,
+              "description": "Literal replace inside the stored body, instead of `body`",
+              "properties": {
+                "expect_count": {
+                  "description": "How many times `old` occurs; refused otherwise",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "expect_new_sha256": {
+                  "description": "SHA-256 of the exact bytes of `new`; the edit is refused if the `new` that arrives does not match, so a cut-off `new` is never applied",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "new": {
+                  "description": "Replacement; empty deletes",
+                  "type": "string"
+                },
+                "old": {
+                  "description": "Exact text to find; no regex, no normalisation",
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": ["old", "new", "expect_count"],
+              "type": "object"
+            },
+            "title": {
+              "description": "Short summary of the task, at most 128 characters (Unicode code points); put detail in the body",
+              "maxLength": 128,
+              "type": "string"
+            }
+          },
+          "required": ["expect_version"],
+          "type": "object"
+        },
+        "name": "edit_task",
+        "title": "Edit a task"
+      },
+      {
+        "description": "Move a task to another status. Name the task by id or by number, not both. The module decides which moves are legal. Refused if the task's version is not expect_version.",
+        "inputSchema": {
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; the move is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:task:0192...",
+              "type": "string"
+            },
+            "number": {
+              "description": "Per-project task number, instead of id",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "to": {
+              "description": "The status to move to",
+              "enum": ["open", "in_progress", "blocked", "done", "dropped"],
+              "type": "string"
+            }
+          },
+          "required": ["expect_version", "to"],
+          "type": "object"
+        },
+        "name": "transition_task",
+        "title": "Transition a task"
+      },
+      {
+        "description": "List the projects you may reach: every organisation project one of your teams is granted, with `access` read or readWrite, and your own private and local projects, with `access` owner. Each entry carries `name`, `id`, `status` (active or archived), `kind` (root, project, private or local) and `access`. Needs no x-yadgar-project header. Takes no arguments except `page_token`, the `next_page_token` of the previous page.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "page_token": {
+              "description": "The next_page_token a previous call answered",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "list_projects",
+        "title": "List your projects"
+      },
+      {
+        "description": "Create a memory in the caller's project: a working fact or gotcha worth keeping across sessions. The write is queued: the answer is {\"queued\":true,\"job_id\",\"idempotency_key\"}, and the id is assigned when the job is applied. A write the module refuses later comes back on a later answer as a notice that names the idempotency_key. If the notice's reason is GAVE_UP, or the answer to this call was lost, send the same arguments again under the same idempotency_key. For any other reason nothing was stored and the key is free: fix the content and create the memory again under a new key, or update the memory that target_urn names. Tags are names. A new tag name on a PRIVATE or TEAM memory becomes a PROPOSED tag that administrators see; they never see the memory. Without `visibility`, a memory in an organisation project is PROJECT and any other is PRIVATE; TEAM needs `team_id`. content, anchor_reason and tags are scanned for secrets: a match is refused with a message starting SECRET_DETECTED:, and a scan that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is stored either way.\nWhere a capture belongs: see the capture-routing block.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "anchor_reason": {
+              "description": "Why the memory is an anchor, at most 1024 bytes",
+              "type": ["string", "null"]
+            },
+            "content": {
+              "description": "The memory itself",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe. While the queued job is pending, the same key with the same arguments returns the same job_id, and with different arguments it is refused. Once the job settles, a resend under the same key is a new job with a new job_id. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "is_anchor": {
+              "description": "Exempt from heat decay",
+              "type": "boolean"
+            },
+            "provenance_agent": {
+              "description": "Which agent produced the memory",
+              "type": ["string", "null"]
+            },
+            "source_path": {
+              "description": "A real file path the memory is about, used only for staleness detection",
+              "type": ["string", "null"]
+            },
+            "tags": {
+              "description": "Tag names, resolved through the tag vocabulary",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "team_id": {
+              "description": "The team, with visibility team only",
+              "type": "string"
+            },
+            "valid_until": {
+              "description": "RFC 3339 time after which the memory is hidden, e.g. 2027-01-31T00:00:00Z",
+              "type": ["string", "null"]
+            },
+            "visibility": {
+              "description": "Who may read it. Omit for the project's default",
+              "enum": ["private", "team", "project", "org"],
+              "type": "string"
+            }
+          },
+          "required": ["content"],
+          "type": "object"
+        },
+        "name": "create_memory",
+        "title": "Create a memory"
+      },
+      {
+        "description": "Read memories by id. Send `id` for one memory, or `ids` for up to 500; not both. A batch answer is sparse and unordered: match by id. An id that is deleted, expired or out of reach is not found. Tags are shown as names; when tag names cannot be read, tags are ids and `warnings` says so.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:memory:0192...",
+              "type": "string"
+            },
+            "ids": {
+              "description": "Up to 500 ids, instead of id",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 500,
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "read_memory",
+        "title": "Read memories"
+      },
+      {
+        "description": "List the memories visible to the caller in the caller's project, oldest first (by id, a UUIDv7 timestamp). Each row carries id, version, tags, is_anchor and updated_at, never content: use read_memory for content. The answer carries the project_id it lists. Page with `page_size` and the previous answer's `next_page_token`.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "page_size": {
+              "description": "Maximum rows; 0 or absent lets the module choose",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The previous next_page_token",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "find_memories",
+        "title": "Find memories"
+      },
+      {
+        "description": "Change a memory. Only the fields sent are written: the fields named are the update mask. Send at least one of content, tags, source_path, provenance_agent, is_anchor, anchor_reason or valid_until. null on source_path, provenance_agent, anchor_reason or valid_until clears it. Setting is_anchor to false also clears anchor_reason. Refused if the memory's version is not expect_version: re-read, then retry with the version you see. A new tag name on a PRIVATE or TEAM memory becomes a PROPOSED tag that administrators see; they never see the memory. Changed content, anchor_reason and tags are scanned for secrets: a match is refused with a message starting SECRET_DETECTED:, and a scan that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is written either way.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "anchor_reason": {
+              "description": "Why the memory is an anchor, at most 1024 bytes",
+              "type": ["string", "null"]
+            },
+            "content": {
+              "description": "The memory itself",
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; the write is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:memory:0192...",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe: the same key with the same arguments returns the first call's answer; the same key with different arguments is refused. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "is_anchor": {
+              "description": "Exempt from heat decay",
+              "type": "boolean"
+            },
+            "provenance_agent": {
+              "description": "Which agent produced the memory",
+              "type": ["string", "null"]
+            },
+            "source_path": {
+              "description": "A real file path the memory is about, used only for staleness detection",
+              "type": ["string", "null"]
+            },
+            "tags": {
+              "description": "Tag names, resolved through the tag vocabulary",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "valid_until": {
+              "description": "RFC 3339 time after which the memory is hidden, e.g. 2027-01-31T00:00:00Z",
+              "type": ["string", "null"]
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "edit_memory",
+        "title": "Edit a memory"
+      },
+      {
+        "description": "Remove a memory. Only its owner may remove it; the removal is soft. Refused if the memory's version is not expect_version.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; the write is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:memory:0192...",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe: the same key with the same arguments returns the first call's answer; the same key with different arguments is refused. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "remove_memory",
+        "title": "Remove a memory"
+      },
+      {
+        "description": "Create a wiki page in the caller's project: curated, durable knowledge such as a convention, a runbook or how a mechanism works. The write is queued: the answer is {\"queued\":true,\"job_id\",\"idempotency_key\"} and any warnings, and the id is assigned when the job is applied. A write the module refuses later comes back on a later answer as a notice that names the idempotency_key. If the notice's reason is GAVE_UP, or the answer to this call was lost, send the same arguments again under the same idempotency_key. For any other reason nothing was stored and the key is free: fix the content and create the page again under a new key, or update the page that target_urn names. Without `visibility`, a page in an organisation project is PROJECT: the project's teams can read it unless you set visibility to private. In any other project it is PRIVATE. TEAM needs `team_id`. name, title, content, category, tags, links and a patch's new text are scanned for secrets: a match is refused with a message starting SECRET_DETECTED:, and a scan that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is written either way. Content over 65,536 bytes is written, and the answer carries a LARGE_PAGE: warning.\nWhere a capture belongs: see the capture-routing block.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "description": "Free text, at most 64 characters",
+              "type": "string"
+            },
+            "content": {
+              "description": "The page body, markdown, at most 1 MiB",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe. While the queued job is pending, the same key with the same arguments returns the same job_id, and with different arguments it is refused. Once the job settles, a resend under the same key is a new job with a new job_id. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "links": {
+              "description": "Outbound references as yadgar URNs; at most 100",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "Display name, not unique; at most 255 characters",
+              "type": "string"
+            },
+            "tags": {
+              "description": "Tag names, resolved through the tag vocabulary; at most 32",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "team_id": {
+              "description": "The team, with visibility team only",
+              "type": "string"
+            },
+            "title": {
+              "description": "What a reader sees; 1 to 256 characters",
+              "type": "string"
+            },
+            "visibility": {
+              "description": "Who may read it. Omit for the project's default",
+              "enum": ["private", "team", "project", "org"],
+              "type": "string"
+            }
+          },
+          "required": ["title", "content"],
+          "type": "object"
+        },
+        "name": "create_wiki_page",
+        "title": "Create a wiki page"
+      },
+      {
+        "description": "Read wiki pages by id. Send `id` for one page, with `version` for an older version of it, or `ids` for up to 500 current pages; not both. The whole body is returned. A batch answer is sparse and unordered: match by id. An id that is deleted, unknown or out of reach is not found. Tags are shown as names; when tag names cannot be read, tags are ids and `warnings` says so.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:wiki:0192...",
+              "type": "string"
+            },
+            "ids": {
+              "description": "Up to 500 ids, instead of id",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 500,
+              "minItems": 1,
+              "type": "array"
+            },
+            "version": {
+              "description": "With id: the version to read; 0 or absent reads the current one",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "read_wiki_page",
+        "title": "Read wiki pages"
+      },
+      {
+        "description": "List the wiki pages visible to the caller in the caller's project, oldest first. `name` matches a page name exactly; `tags` keeps only pages that carry every tag named. Each row carries id, version, name, title, category, tags, visibility, content_bytes and updated_at, never content: use read_wiki_page for content. The answer carries the project_id it lists. Page with `page_size` and the previous answer's `next_page_token`.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "description": "An exact page name",
+              "type": "string"
+            },
+            "page_size": {
+              "description": "Maximum rows; 0 or absent lets the module choose",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The previous next_page_token",
+              "type": "string"
+            },
+            "tags": {
+              "description": "Tag names; a page must carry every one",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "find_wiki_pages",
+        "title": "Find wiki pages"
+      },
+      {
+        "description": "List the versions of one wiki page, newest first. Each row carries version, title, updated_by, created_at and content_bytes; read one with read_wiki_page and `version`. Page with `page_size` and the previous answer's `next_page_token`.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:wiki:0192...",
+              "type": "string"
+            },
+            "page_size": {
+              "description": "Maximum rows; 0 or absent lets the module choose",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The previous next_page_token",
+              "type": "string"
+            }
+          },
+          "required": ["id"],
+          "type": "object"
+        },
+        "name": "find_wiki_page_versions",
+        "title": "Find a wiki page's versions"
+      },
+      {
+        "description": "Change a wiki page. Only the fields sent are written: the fields named are the update mask. Send at least one of name, title, content, category, tags, links or patch; not content and patch together, nor tags and patch. To change part of the body, send `patch`: a literal replace of every occurrence of `old` by `new`, refused unless `old` occurs exactly expect_count times. expect_body_sha256 is the SHA-256 of the sent content, or with a patch of the stored body, as 64 lowercase hex characters; patch.expect_new_sha256 is that of `new`. Refused if the page's version is not expect_version. Every call is a new request: there is no idempotency key. A refusal a program can act on starts with a reason token and a colon: VERSION_MISMATCH (re-read, then retry with the version you see), PATCH_COUNT_MISMATCH, PATCH_RESULT_TOO_LARGE, BODY_SHA256_MISMATCH or PATCH_NEW_SHA256_MISMATCH. name, title, content, category, tags, links and a patch's new text are scanned for secrets: a match is refused with a message starting SECRET_DETECTED:, and a scan that cannot finish with SECRET_SCAN_INCOMPLETE:. Nothing is written either way. Content over 65,536 bytes is written, and the answer carries a LARGE_PAGE: warning.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "description": "Free text, at most 64 characters",
+              "type": "string"
+            },
+            "content": {
+              "description": "The page body, markdown, at most 1 MiB",
+              "type": "string"
+            },
+            "expect_body_sha256": {
+              "description": "SHA-256 of the sent content, or with `patch` of the stored body",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; the write is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:wiki:0192...",
+              "type": "string"
+            },
+            "links": {
+              "description": "Outbound references as yadgar URNs; at most 100",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "name": {
+              "description": "Display name, not unique; at most 255 characters",
+              "type": "string"
+            },
+            "patch": {
+              "additionalProperties": false,
+              "description": "Literal replace inside the stored body, instead of `content`",
+              "properties": {
+                "expect_count": {
+                  "description": "How many times `old` occurs; refused otherwise",
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                "expect_new_sha256": {
+                  "description": "SHA-256 of the exact bytes of `new`",
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                "new": {
+                  "description": "Replacement; empty deletes",
+                  "type": "string"
+                },
+                "old": {
+                  "description": "Exact text to find; no regex, no normalisation",
+                  "type": "string"
+                }
+              },
+              "required": ["old", "new", "expect_count"],
+              "type": "object"
+            },
+            "tags": {
+              "description": "Tag names, resolved through the tag vocabulary; at most 32",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "What a reader sees; 1 to 256 characters",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "edit_wiki_page",
+        "title": "Edit a wiki page"
+      },
+      {
+        "description": "Remove a wiki page. Only its owner may remove it; the removal is soft. Refused if the page's version is not expect_version. Every call is a new request: there is no idempotency key.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; the write is refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:wiki:0192...",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "remove_wiki_page",
+        "title": "Remove a wiki page"
+      },
+      {
+        "description": "Create a block: a named piece of context, at most byte_cap bytes, that your client loads at session start. The block is yours, in the caller's project. The answer carries id, version and project_id. A name taken by a governed block, or by your own live block, is refused. Over the budget of 10 blocks and 16,384 bytes of byte_cap per project, the refusal starts BLOCK_BUDGET:.\nWhere a capture belongs: see the capture-routing block.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "byte_cap": {
+              "description": "The most bytes the content may hold. Omit for the module's default",
+              "maximum": 8192,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "content": {
+              "description": "The whole content",
+              "minLength": 1,
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe: the same key with the same arguments returns the first call's answer; the same key with different arguments is refused. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "name": {
+              "description": "Lower-case name, unique among your blocks in the project",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            }
+          },
+          "required": ["name", "content"],
+          "type": "object"
+        },
+        "name": "create_block",
+        "title": "Create a block"
+      },
+      {
+        "description": "Read the blocks your client loads for the caller's project: the resolved set, SYSTEM first, then ORG, TEAM and USER, each with its name, level and whole content. A name that two of your teams define is left out and listed under `ambiguous` with those teams. Takes no arguments.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {},
+          "type": "object"
+        },
+        "name": "read_blocks",
+        "title": "Read your blocks"
+      },
+      {
+        "description": "List the blocks you own, and the TEAM, ORG and SYSTEM blocks you can see, across projects. Each row carries id, version, name, level, project, byte_cap, content_bytes and shadowed (a higher level holds the name), never content. Page with `page_size` and the previous answer's `next_page_token`.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "page_size": {
+              "description": "Rows per page",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The next_page_token a previous call answered",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "name": "find_blocks",
+        "title": "Find your blocks"
+      },
+      {
+        "description": "Change a block you own. Send the whole new content, the new byte_cap, or both; there is no partial edit. The name cannot change. Refused if the block's version is not expect_version: re-read, then retry with the version you see. A seeded block is refused with a message starting SEEDED_READ_ONLY:, and a byte_cap over the budget with BLOCK_BUDGET:.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "byte_cap": {
+              "description": "The most bytes the content may hold. Omit for the module's default",
+              "maximum": 8192,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "content": {
+              "description": "The whole content",
+              "minLength": 1,
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:block:0192...",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "edit_block",
+        "title": "Edit a block"
+      },
+      {
+        "description": "Remove a block you own. Refused if the block's version is not expect_version. A seeded block is refused with a message starting SEEDED_READ_ONLY:.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:block:0192...",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "remove_block",
+        "title": "Remove a block"
+      },
+      {
+        "description": "Create an agent prompt: a named PATTERN (a dispatch prompt, which may compose disciplines) or DISCIPLINE (a rule a pattern composes). The prompt is yours, a USER prompt; a SYSTEM, ORG or team prompt of the same kind and name shadows it. The answer carries id, version and level.\nWhere a capture belongs: see the capture-routing block.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "composes": {
+              "description": "The names of the disciplines a pattern composes. A discipline composes none",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "The whole prompt",
+              "minLength": 1,
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe: the same key with the same arguments returns the first call's answer; the same key with different arguments is refused. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "kind": {
+              "description": "pattern or discipline",
+              "enum": ["pattern", "discipline"],
+              "type": "string"
+            },
+            "name": {
+              "description": "The prompt's name",
+              "minLength": 1,
+              "type": "string"
+            },
+            "purpose": {
+              "description": "One line: what the prompt is for",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["kind", "name", "purpose", "content"],
+          "type": "object"
+        },
+        "name": "create_agent_prompt",
+        "title": "Create an agent prompt"
+      },
+      {
+        "description": "Read one agent prompt whole: by id (optionally at a version), or by name and kind (pattern when kind is omitted), resolved SYSTEM first, then ORG, your teams and you. The answer carries the content, level, version and content_sha256. A name with no prompt is refused with a message starting UNRESOLVED_NAME:, and a name two of your teams define with AMBIGUOUS_LEVEL:; read one team's prompt by its id.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:agent-prompt:0192...",
+              "type": "string"
+            },
+            "kind": {
+              "description": "With name only: pattern (the default) or discipline",
+              "enum": ["pattern", "discipline"],
+              "type": "string"
+            },
+            "name": {
+              "description": "The prompt's name, instead of id",
+              "type": "string"
+            },
+            "version": {
+              "description": "With id only: the version to read. Omit for the current one",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "read_agent_prompt",
+        "title": "Read an agent prompt"
+      },
+      {
+        "description": "List the agent prompts you can see, of one kind or every kind, optionally by name prefix. Each row carries id, name, level, kind, purpose, version, content_bytes and shadowed (a higher level holds the name), never content. Page with `page_size` and the previous answer's `next_page_token`.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "description": "Omit for every kind",
+              "enum": ["pattern", "discipline"],
+              "type": "string"
+            },
+            "name_prefix": {
+              "description": "Only names that start with this",
+              "type": "string"
+            },
+            "page_size": {
+              "description": "Rows per page",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The next_page_token a previous call answered",
+              "type": "string"
+            }
+          },
+          "required": [],
+          "type": "object"
+        },
+        "name": "find_agent_prompts",
+        "title": "Find agent prompts"
+      },
+      {
+        "description": "List the past versions of one agent prompt, newest first. Each row carries version, updated_by and created_at, never content; read one with read_agent_prompt and its id and version.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:agent-prompt:0192...",
+              "type": "string"
+            },
+            "page_size": {
+              "description": "Rows per page",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The next_page_token a previous call answered",
+              "type": "string"
+            }
+          },
+          "required": ["id"],
+          "type": "object"
+        },
+        "name": "find_agent_prompt_versions",
+        "title": "Find an agent prompt's versions"
+      },
+      {
+        "description": "Change an agent prompt you own: its purpose, its whole content, the disciplines it composes, or several. The kind and name cannot change. Refused if the prompt's version is not expect_version: re-read, then retry with the version you see. A seeded prompt is refused with a message starting SEEDED_READ_ONLY:.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "composes": {
+              "description": "The names of the disciplines a pattern composes. A discipline composes none",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "content": {
+              "description": "The whole new content",
+              "minLength": 1,
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:agent-prompt:0192...",
+              "type": "string"
+            },
+            "purpose": {
+              "description": "The new purpose",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "edit_agent_prompt",
+        "title": "Edit an agent prompt"
+      },
+      {
+        "description": "Remove an agent prompt you own. Refused if the prompt's version is not expect_version. A seeded prompt is refused with a message starting SEEDED_READ_ONLY:.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:agent-prompt:0192...",
+              "type": "string"
+            }
+          },
+          "required": ["id", "expect_version"],
+          "type": "object"
+        },
+        "name": "remove_agent_prompt",
+        "title": "Remove an agent prompt"
+      },
+      {
+        "description": "Compose the prelude to put before a dispatch prompt: the contract, the disciplines the pattern composes, then the pattern, resolved for you. The answer is the prelude text, as the module wrote it. A pattern with no prompt is refused with a message starting UNRESOLVED_NAME:, a discipline it composes that has none with UNRESOLVED_DISCIPLINE:, and a name two of your teams define with AMBIGUOUS_LEVEL:.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "pattern": {
+              "description": "The pattern's name",
+              "minLength": 1,
+              "type": "string"
+            },
+            "task_topic": {
+              "description": "A short description of the task, at most 256 characters",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          "required": ["pattern"],
+          "type": "object"
+        },
+        "name": "compose_agent_prelude",
+        "title": "Compose a dispatch prelude"
+      }
+    ],
+    "ttlMs": 300000
+  }
+}
