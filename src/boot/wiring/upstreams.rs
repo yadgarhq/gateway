@@ -97,8 +97,8 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
     Ok((host, port, timeout))
 }
 
-/// Dial the upstreams: six always, and `wiki`, `queue`, `agent-prompt` and
-/// `audit` when configured.
+/// Dial the upstreams: seven always (`task`, `iam`, `project`, `tag`, `memory`,
+/// `block` and `agent-prompt`), and `wiki`, `queue` and `audit` when configured.
 ///
 /// **EVERY DIAL IS LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
@@ -137,8 +137,8 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
 /// - `block`: the block module's logic tier (block B6), reached only from the
 ///   five block tools, and always dialled (`super::block`).
 /// - `agent-prompt`: the agent-prompt module's logic tier (agent-prompt AP6),
-///   reached only from the seven agent-prompt tools, and dialled only when
-///   configured (ADR-1851).
+///   reached only from the seven agent-prompt tools, and always dialled
+///   (`super::agent_prompt`; ADR-1851 step 3).
 /// - `audit`: the audit module's logic tier (audit AU10), reached only from
 ///   `POST /admin/auth-events`, and dialled only when configured (ADR-1851).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {

@@ -156,3 +156,23 @@ fn a_host_with_an_injected_port_refuses_boot() {
         );
     }
 }
+
+/// `agent-prompt` is a required hop (ADR-1851 step 3), so there is no
+/// "hop off" for it: a Service named `agent-prompt` injects
+/// `AGENT_PROMPT_PORT=tcp://<ip>:50052`, and the chart's explicit value normally
+/// overrides it. If the injected value did reach the gateway beside a configured
+/// `AGENT_PROMPT_HOST`, it is not a port number and the boot refuses naming the
+/// variable. It is never parsed as an address, never dialled, never ignored.
+#[test]
+fn a_host_with_an_injected_agent_prompt_port_refuses_boot() {
+    let mut vars: Vec<(&str, &str)> = cleartext_env()
+        .into_iter()
+        .filter(|(k, _)| *k != "AGENT_PROMPT_PORT")
+        .collect();
+    vars.push(("AGENT_PROMPT_PORT", "tcp://10.0.0.1:50052"));
+    let line = refusal(&vars);
+    assert!(
+        line.contains("AGENT_PROMPT_PORT is not a port number"),
+        "the refusal must name AGENT_PROMPT_PORT: {line}"
+    );
+}
