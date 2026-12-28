@@ -17,7 +17,8 @@
 //! "idempotency_key":K}` with any `warnings`; a refusal the module makes later
 //! reaches the caller as a notice. It never calls `CreateWikiPage`, which stays
 //! synchronous for direct `wikiapi` callers. No wiki is live yet, so there is no
-//! synchronous path to keep here, unlike `create_memory`.
+//! synchronous path to keep here, unlike `create_memory`. With no queue it is
+//! not offered and a call of it is unknown (#1296); the five others still work.
 //!
 //! **EDIT AND REMOVE TAKE NO `idempotency_key`.** Each call sends a fresh key,
 //! as `edit_task` does, so a patch retried through MCP is a new request and is
@@ -75,7 +76,8 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
     }
 }
 
-/// Call one wiki tool.
+/// Call one wiki tool. `queued` is whether the deployment configured a queue
+/// (`QUEUE_HOST`): `create_wiki_page` is unknown without one (#1296).
 ///
 /// Every argument check runs BEFORE the client is used, so a refused call
 /// reaches no upstream. The scope is the attested one, forwarded unchanged.
@@ -84,6 +86,7 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
 /// `grpc-timeout` (ADR-1019).
 pub(super) async fn call(
     wiki: &WikiUpstream,
+    queued: bool,
     scope: Scope,
     name: &str,
     args: &Value,
@@ -95,6 +98,9 @@ pub(super) async fn call(
         &scope.request_id,
     ));
     match name {
+        // The defence behind the router (#1296): with no queue the notice that
+        // reports a refusal never reaches the caller, so the tool is unknown.
+        CREATE_WIKI_PAGE if !queued => Err(ToolError::Unknown(name.to_string())),
         CREATE_WIKI_PAGE => {
             let request = args::submit(args::create(scope, args, crate::idempotency_key)?);
             let key = request.idempotency.clone().unwrap_or_default().key;

@@ -313,10 +313,16 @@ fn closed_task() -> TaskUpstream {
     )
 }
 
+/// [`call`] on a deployment with a wiki and a queue: `create_wiki_page` needs
+/// the queue for its notice (#1296), so every wiki tool is callable here.
 async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
+    let memory = closed_memory();
     call(
         &closed_task(),
-        sync(&closed_memory()),
+        MemoryHop {
+            upstream: &memory,
+            queued: true,
+        },
         Some(wiki),
         &closed_block(),
         None,
@@ -380,6 +386,7 @@ fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
     let with = |wiki| Optional {
         wiki,
         agent_prompt: true,
+        queue: true,
     };
     let names = |wiki| -> Vec<String> {
         offered_definitions(with(wiki))
@@ -1094,5 +1101,116 @@ async fn every_wiki_rpc_states_its_deadline_and_answers_its_timeout() {
             stated <= BOUND - yadgar_dial::DEADLINE_MARGIN,
             "{rpc} stated {stated:?}"
         );
+    }
+}
+
+// ── #1296: create_wiki_page needs the queue ─────────────────────────────────
+
+/// #1296: `create_wiki_page` queues, and a refusal reaches the caller only as
+/// a notice, which needs `QUEUE_HOST`. With a wiki and no queue it is not
+/// offered; the five other wiki tools are.
+#[test]
+fn create_wiki_page_is_offered_only_where_a_queue_is_configured() {
+    let with = |queue| Optional {
+        wiki: true,
+        agent_prompt: true,
+        queue,
+    };
+    assert!(offered("create_wiki_page", with(true)));
+    assert!(!offered("create_wiki_page", with(false)));
+    for name in WIKI_TOOLS.iter().filter(|n| **n != "create_wiki_page") {
+        assert!(offered(name, with(false)), "{name}");
+    }
+    let listed = |queue| -> Vec<String> {
+        offered_definitions(with(queue))
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect()
+    };
+    let without = listed(false);
+    assert!(
+        !without.iter().any(|n| n == "create_wiki_page"),
+        "{without:?}"
+    );
+    assert_eq!(listed(true).len(), without.len() + 1);
+    let no_wiki = Optional {
+        wiki: false,
+        ..Optional::ALL
+    };
+    assert!(
+        !offered("create_wiki_page", no_wiki),
+        "a queue adds no wiki"
+    );
+}
+
+/// The defence behind the router: with no queue, `create_wiki_page` is the
+/// unknown-tool error and reaches no wiki; a read still does.
+#[tokio::test]
+async fn a_create_wiki_page_with_no_queue_is_unknown_and_reaches_no_wiki() {
+    let (wiki, seen) = stub(None).await;
+    let memory = closed_memory();
+    let run_sync = |name: &'static str, args: Value| {
+        let (wiki, memory) = (&wiki, &memory);
+        async move {
+            call(
+                &closed_task(),
+                sync(memory),
+                Some(wiki),
+                &closed_block(),
+                None,
+                scope(),
+                name,
+                &args,
+                &[],
+            )
+            .await
+        }
+    };
+    let err = refused(run_sync("create_wiki_page", json!({ "title": "T", "content": "c" })).await);
+    assert_eq!(err.to_string(), "unknown tool: create_wiki_page");
+    assert!(seen.rpcs.lock().unwrap().is_empty(), "no wiki call");
+    ok(run_sync("read_wiki_page", json!({ "id": PAGE_ID })).await);
+    assert_eq!(*seen.rpcs.lock().unwrap(), ["ReadWikiPage"]);
+}
+
+/// ADR-1860: the same key only for a GAVE_UP notice or a lost answer; for any
+/// other reason nothing was stored, so the page is fixed and re-created under
+/// a new key.
+#[test]
+fn create_wiki_page_scopes_the_same_key_to_gave_up_and_a_lost_answer() {
+    let create = flat("create_wiki_page");
+    assert!(
+        !create.contains("retry with the same key to repeat the same write"),
+        "{create}"
+    );
+    for sentence in [
+        "If the notice's reason is GAVE_UP, or the answer to this call was lost, send the \
+         same arguments again under the same idempotency_key.",
+        "For any other reason nothing was stored and the key is free: fix the content and \
+         create the page again under a new key, or update the page that target_urn names.",
+    ] {
+        assert!(create.contains(sentence), "lacks {sentence:?}: {create}");
+    }
+}
+
+/// On the queued path the key is held only while the job is pending.
+#[test]
+fn create_wiki_page_key_says_a_settled_job_takes_a_new_job_id() {
+    let key = tool("create_wiki_page")["inputSchema"]["properties"]["idempotency_key"]
+        ["description"]
+        .as_str()
+        .unwrap()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(!key.contains("returns the first call's answer"), "{key}");
+    for sentence in [
+        "While the queued job is pending, the same key with the same arguments returns the \
+         same job_id, and with different arguments it is refused.",
+        "Once the job settles, a resend under the same key is a new job with a new job_id.",
+    ] {
+        assert!(key.contains(sentence), "lacks {sentence:?}: {key}");
     }
 }

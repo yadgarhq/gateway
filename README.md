@@ -97,7 +97,8 @@ behaviours a caller cannot read off a schema:
   ADR-1701): it calls `SubmitMemory` and answers
   `{"queued":true,"job_id":…,"idempotency_key":…}`. A write the module
   refuses later reaches the caller as a notice on a later answer (see "Notices"
-  below). With no `QUEUE_HOST` it is synchronous (MO4 (a)): it answers with
+  below). The key rules are `create_wiki_page`'s, below (ADR-1860). With no
+  `QUEUE_HOST` it is synchronous (MO4 (a)): it answers with
   `id`, `version`, `project_id` and each tag as resolved, with its `status`. A
   tag name new to the vocabulary is `proposed`; on a PRIVATE or TEAM memory,
   administrators see that name and never the memory (ADR-1639 MQ4).
@@ -132,11 +133,20 @@ cannot read off a schema:
   With no `WIKI_HOST` and `WIKI_PORT` the gateway reads no other `WIKI_*`
   variable, `tools/list` names none of the six, and a call of one is the
   unknown-tool error.
-- **`create_wiki_page` is synchronous for now**: it answers with `id`,
-  `version`, `project_id`, each tag as resolved with its `status`, and
-  `warnings` when wiki sent any (`LARGE_PAGE:`). The queue plan's QU12 moves it
-  to `SubmitWikiPage` (ADR-1701). With no `visibility`, a page in an
-  organisation project is PROJECT (ADR-1672).
+- **`create_wiki_page` is also offered only where a queue is configured**
+  (#1296). Its refusal reaches the caller only as a notice, and with no
+  `QUEUE_HOST` no notice is fetched. With a wiki and no queue, `tools/list`
+  names the other five, and a call of `create_wiki_page` is the unknown-tool
+  error.
+- **`create_wiki_page` is queued** (queue QU12, ADR-1701): it calls
+  `SubmitWikiPage` and answers `{"queued":true,"job_id":…,"idempotency_key":…}`
+  and `warnings` when wiki sent any (`LARGE_PAGE:`). A refusal reaches the
+  caller later as a notice. For a GAVE_UP notice or a lost answer the caller
+  resends under the same key; for any other reason nothing was stored, and the
+  caller fixes the page and uses a new key (ADR-1860). The key returns the same
+  `job_id` only while the job is pending; after it settles a resend is a new
+  job. With no `visibility`, a page in an organisation project is PROJECT
+  (ADR-1672).
 - **`edit_wiki_page` and `remove_wiki_page` take no `idempotency_key`.** Each
   call sends a fresh key, as `edit_task` does. The edit's update mask is the
   set of fields the call names; `patch`, `expect_body_sha256` and
@@ -690,7 +700,7 @@ so it never spends login's budget.
 | `TAG_TLS_ENABLED` / `TAG_TLS_CA_FILE` / `TAG_TLS_DOMAIN` / `TAG_TLS_CLIENT_CERT_FILE` / `TAG_TLS_CLIENT_KEY_FILE`                                                                                                                    | `TAG_TLS_ENABLED` required UNCONDITIONALLY — from `tag.tls.enabled`, no default (ADR-0845); the rest as for `project`                                                                                         | the same shape as the `project` hop, for the tag hop (tag S8)                                                                                                                                                                                                                                             |
 | `MEMORY_TLS_ENABLED` / `MEMORY_TLS_CA_FILE` / `MEMORY_TLS_DOMAIN` / `MEMORY_TLS_CLIENT_CERT_FILE` / `MEMORY_TLS_CLIENT_KEY_FILE`                                                                                                     | `MEMORY_TLS_ENABLED` required UNCONDITIONALLY — from `memory.tls.enabled`, no default (ADR-0845); the CA bundle from `memory.tls.caSecret`, no default; the rest as for `project`                             | the same shape as the `project` hop, for the memory hop (memory M6)                                                                                                                                                                                                                                       |
 | `BLOCK_TLS_ENABLED` / `BLOCK_TLS_CA_FILE` / `BLOCK_TLS_DOMAIN` / `BLOCK_TLS_CLIENT_CERT_FILE` / `BLOCK_TLS_CLIENT_KEY_FILE`                                                                                                          | `BLOCK_TLS_ENABLED` required UNCONDITIONALLY — from `block.tls.enabled`, no default (ADR-0845); the CA bundle from `block.tls.caSecret`, no default; the rest as for `project`                                | the same shape as the `project` hop, for the block hop (block B6)                                                                                                                                                                                                                                         |
-| `WIKI_HOST` / `WIKI_PORT`                                                                                                                                                                                                            | optional together — from `wiki.host` / `wiki.port`, neither with a chart default (ADR-1851 step 1); one set without the other refuses the boot                                                                | the wiki module's logic tier (wiki W6), called only by the six wiki tools. Both unset: no wiki, and the six tools are not offered. Unreachable does NOT fail the boot                                                                                                                                     |
+| `WIKI_HOST` / `WIKI_PORT`                                                                                                                                                                                                            | optional together — from `wiki.host` / `wiki.port`, neither with a chart default (ADR-1851 step 1); one set without the other refuses the boot                                                                | the wiki module's logic tier (wiki W6), called only by the six wiki tools. Both unset: no wiki, and the six tools are not offered. `create_wiki_page` also needs `QUEUE_HOST`. Unreachable does NOT fail the boot                                                                                         |
 | `WIKI_REQUEST_TIMEOUT_SECONDS` / `WIKI_TLS_ENABLED` / `WIKI_TLS_CA_FILE` / `WIKI_TLS_DOMAIN` / `WIKI_TLS_CLIENT_CERT_FILE` / `WIKI_TLS_CLIENT_KEY_FILE`                                                                              | read only when `WIKI_HOST` and `WIKI_PORT` are set; then the timeout (`wiki.requestTimeoutSeconds`, `16`, schema `14..=18`) and `WIKI_TLS_ENABLED` are required, as for `memory`                              | the same shape as the `memory` hop, for the wiki hop                                                                                                                                                                                                                                                      |
 | `QUEUE_HOST` / `QUEUE_PORT`                                                                                                                                                                                                          | optional together — from `queue.host` / `queue.port`, neither with a chart default (ADR-1851 step 1); one set without the other refuses the boot                                                              | the queue module's logic tier (queue QU8): the notice fetch beside each attested call, and the switch that queues `create_memory`. Both unset: no notice is fetched and `create_memory` is synchronous. Unreachable does NOT fail the boot                                                                |
 | `QUEUE_NOTICE_TIMEOUT_MILLISECONDS` / `QUEUE_NOTICE_BREAKER_FAILURES` / `QUEUE_NOTICE_BREAKER_SECONDS` / `QUEUE_TLS_ENABLED` / `QUEUE_TLS_CA_FILE` / `QUEUE_TLS_DOMAIN` / `QUEUE_TLS_CLIENT_CERT_FILE` / `QUEUE_TLS_CLIENT_KEY_FILE` | read only when `QUEUE_HOST` and `QUEUE_PORT` are set; then the three knobs (`250`, `5`, `30`; schema `50..=1000`, `1..=100`, `1..=600`) and `QUEUE_TLS_ENABLED` are required                                  | the notice bound, the breaker's N and T, and the same TLS shape as the `wiki` hop                                                                                                                                                                                                                         |

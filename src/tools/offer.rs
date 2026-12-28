@@ -5,7 +5,8 @@
 //! 500-line ceiling on `tools.rs`. The rule is unchanged: a module that can be
 //! absent (ADR-1851) has its tools left out of `tools/list`, and a call of one
 //! is the unknown-tool error, so a client never sees a tool that cannot work
-//! here.
+//! here. `create_wiki_page` also needs the queue: its refusal arrives only as a
+//! notice, and a deployment with no `QUEUE_HOST` fetches none (#1296).
 
 use serde_json::Value;
 
@@ -20,6 +21,8 @@ pub struct Optional {
     pub wiki: bool,
     /// `AGENT_PROMPT_HOST` is set (agent-prompt AP6).
     pub agent_prompt: bool,
+    /// `QUEUE_HOST` is set (queue QU8). `create_wiki_page` needs it (#1296).
+    pub queue: bool,
 }
 
 impl Optional {
@@ -27,6 +30,7 @@ impl Optional {
     pub const ALL: Optional = Optional {
         wiki: true,
         agent_prompt: true,
+        queue: true,
     };
 }
 
@@ -35,6 +39,11 @@ impl Optional {
 pub fn offered(name: &str, optional: Optional) -> bool {
     is_served(name)
         && match module_for(name) {
+            // `create_wiki_page` queues: its refusal reaches the caller only
+            // as a notice, and notices need a queue (#1296).
+            Some("wiki") if name == super::wiki::CREATE_WIKI_PAGE => {
+                optional.wiki && optional.queue
+            }
             Some("wiki") => optional.wiki,
             Some("agent-prompt") => optional.agent_prompt,
             _ => true,

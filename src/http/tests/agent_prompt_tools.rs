@@ -360,6 +360,7 @@ fn the_seven_are_offered_only_where_an_agent_prompt_is_configured() {
     let with = |agent_prompt| tools::Optional {
         wiki: true,
         agent_prompt,
+        queue: true,
     };
     for name in TOOLS {
         assert!(tools::offered(name, with(true)), "{name}");

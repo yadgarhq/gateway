@@ -46,13 +46,17 @@ pub struct Hop<'a> {
 }
 
 /// The `tools/list` catalogue for a deployment that queues `create_memory`:
-/// `definitions` with that tool's description stating the queued answer.
+/// `definitions` with that tool's description stating the queued answer, and
+/// its `idempotency_key` text stating that the key is held only while the job
+/// is pending (ADR-1860).
 pub fn queued_catalogue(mut definitions: Value) -> Value {
     let create = definitions
         .as_array_mut()
         .and_then(|tools| tools.iter_mut().find(|t| t["name"] == CREATE_MEMORY));
     if let Some(tool) = create {
         tool["description"] = Value::from(schema::CREATE_QUEUED);
+        tool["inputSchema"]["properties"]["idempotency_key"]["description"] =
+            Value::from(schema::IDEMPOTENCY_QUEUED);
     }
     definitions
 }
