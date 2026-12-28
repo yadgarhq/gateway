@@ -54,7 +54,7 @@ pub async fn attest(
     let mut attested = attested(how, iam, cache, credential, claimed, request_id).await?;
     // THE NAME BECOMES AN ID (ADR-1781), always: a refusal is answered (OQ2),
     // and a resolution REPLACES the claim with the row's id — by assignment, so
-    // the only `Scope { … }` literal stays in [`scope`]. A read also carries the
+    // the only minting `Scope { … }` literal stays in [`scope`]. A read also carries the
     // read set (OQ1); a write carries none.
     let stamp = projects
         .resolve(
@@ -400,7 +400,8 @@ pub(super) fn overrides_from(list: Vec<RateLimitOverride>) -> Result<Overrides, 
 /// about no project, and an administrator's teams are not an input to it. No
 /// `owner_reads_own_record`: no record is read.
 ///
-/// Through [`scope`], so `grep 'Scope {' src/` still returns one hit.
+/// Through [`scope`], so it adds no minting literal (`src/tools/child.rs` only
+/// copies an attested scope).
 pub fn administrator_scope(user_id: String, request_id: String) -> Scope {
     scope(
         user_id,
@@ -417,8 +418,9 @@ pub fn administrator_scope(user_id: String, request_id: String) -> Scope {
 /// Private, and it takes strings rather than headers or a response: everything
 /// that decides WHERE a value came from has already happened by the time control
 /// reaches here, so this function cannot be the place a claim is mistaken for a
-/// fact. `grep 'Scope {' src/` returning one hit is what makes the contract's
-/// claim checkable, and that grep points at this body.
+/// fact. This is the only literal that mints a Scope; `src/tools/child.rs:59`
+/// is a second `Scope {` that copies an attested scope and overrides
+/// `project_ids` only. That is what makes the contract's claim checkable.
 ///
 /// **THE SETTING IS TAKEN AS AN `Option` AND WRITTEN AS ONE.** Every other
 /// parameter here is already the value it becomes, and this one is too: absence

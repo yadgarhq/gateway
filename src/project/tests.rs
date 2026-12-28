@@ -1292,6 +1292,24 @@ fn a_stamp_carries_the_resolved_rows_class() {
     }
 }
 
+/// The class comes from `RegisteredPath.kind` and NOT from the owner. An ORG
+/// row that carries a non-empty `owner_user_id` is invalid data
+/// (`ck_project_class` keeps the owner on PRIVATE and LOCAL rows only), but a
+/// mapping that read the owner (empty gives ORG, else OWNED) would stamp it
+/// OWNED. Pinned so that mutant dies.
+#[test]
+fn an_org_row_with_an_owner_still_stamps_org() {
+    use crate::pb::yadgar::common::v1::ScopeProjectClass as S;
+    let registry = Registry::loaded_from(vec![
+        org("acme"),
+        owned("acme/owned-org", ProjectKind::Org, MAX, "owned-org"),
+    ]);
+    for access in [Access::Write, Access::Read] {
+        let stamp = resolved(registry.clone(), access, MAX, "acme/owned-org").expect("resolves");
+        assert_eq!(stamp.class, S::Org, "{access:?}");
+    }
+}
+
 /// A row whose kind is UNSPECIFIED, or a number this build does not know, is
 /// refused, so no Scope is stamped from it and no class is guessed for it.
 #[test]
