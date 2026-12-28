@@ -116,3 +116,15 @@ yadgar/blockapi/v1
 # declares. That is `agent-prompt`'s own upstream, as `BlockDbService` is
 # `block`'s; build.rs compiles the file for the messages only.
 yadgar/agentpromptapi/v1
+
+# The audit module's logic tier (audit AU10). This gateway is a CLIENT of
+# `AuditService`, and only of `ListAuthEvents`, called from
+# `POST /admin/auth-events` (ADR-1698 AQ4; ADR-0492: never an MCP tool).
+# Listed for the reason the paths above are. The closure brings
+# `yadgar/audit/v1`, whose `AuthEvent`, `AuthKind` and `AuthOutcome` the
+# response reuses, and `yadgar/common/v1`, which is already here.
+#
+# NOTHING HERE REACHES `AuditDbService`, which `yadgar/audit/v1` declares.
+# That is `audit`'s own upstream, as `BlockDbService` is `block`'s; build.rs
+# compiles the file for the messages only.
+yadgar/auditapi/v1

@@ -15,13 +15,14 @@ use yadgar_gateway::http::{router, AppState};
 use yadgar_gateway::invalidate::Broker;
 use yadgar_gateway::rotate;
 use yadgar_gateway::upstream::{
-    self, AgentPromptUpstream, BlockUpstream, IamUpstream, MemoryUpstream, ProjectUpstream,
-    TagUpstream, TaskUpstream, WikiUpstream,
+    self, AgentPromptUpstream, AuditUpstream, BlockUpstream, IamUpstream, MemoryUpstream,
+    ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
 };
 
 use super::{bootstrap_path_message, bootstrap_token, env_required, refusal};
 
 mod agent_prompt;
+mod audit;
 mod block;
 mod optional;
 mod queue;
@@ -61,6 +62,10 @@ pub struct Wiring {
     /// from the seven agent-prompt tools. `None` when the deployment set no
     /// `AGENT_PROMPT_HOST` (ADR-1851).
     pub agent_prompt: Option<AgentPromptUpstream>,
+    /// The audit module's logic tier (audit AU10), called only from
+    /// `POST /admin/auth-events`. `None` when the deployment set no
+    /// `AUDIT_HOST` (ADR-1851).
+    pub audit: Option<AuditUpstream>,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -73,8 +78,8 @@ pub struct Wiring {
 }
 
 /// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the dials:
-/// six always, and `wiki`, `queue` and `agent-prompt` when the deployment
-/// configured them (ADR-1851).
+/// six always, and `wiki`, `queue`, `agent-prompt` and `audit` when the
+/// deployment configured them (ADR-1851).
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
@@ -154,6 +159,7 @@ pub async fn wiring(
         queue: dialled.queue,
         block: dialled.block,
         agent_prompt: dialled.agent_prompt,
+        audit: dialled.audit,
         projects,
     })
 }

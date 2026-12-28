@@ -61,6 +61,20 @@
 {{- if and $agentPromptOn (not $agentPromptTlsStated) }}{{ fail "agentPrompt.tls.enabled must be set to true or false whenever agentPrompt.host is set; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- $agentPromptTls := and $agentPromptOn $agentPrompt.tls.enabled -}}
 {{/*
+  AUDIT AU10, THE OPTIONAL TENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
+  `agentPrompt` is. Every `audit.*` key is optional and `audit.host` and
+  `audit.port` have no default, so a values file with no `audit.host` renders
+  nothing about `audit`: no AUDIT_* variable and no CA mount, and
+  `POST /admin/auth-events` then answers 503. Once `audit.host` is set,
+  `audit.tls.enabled` must be a bool and `audit.port` is required.
+*/}}
+{{- $audit := .Values.audit | default dict -}}
+{{- $auditOn := and (kindIs "map" $audit) $audit.host -}}
+{{- $auditTlsStated := and (kindIs "map" $audit) (kindIs "map" $audit.tls) (hasKey $audit.tls "enabled") -}}
+{{- if and $auditTlsStated (not (kindIs "bool" $audit.tls.enabled)) }}{{ fail "audit.tls.enabled must be true or false; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $auditOn (not $auditTlsStated) }}{{ fail "audit.tls.enabled must be set to true or false whenever audit.host is set; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $auditTls := and $auditOn $audit.tls.enabled -}}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
@@ -89,7 +103,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, NINE UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, TEN UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -106,18 +120,18 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS A TENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  THE BROKER HOP IS AN ELEVENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
   `nats.tls.enabled` joins the gRPC dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
 
-  THE CACHE HOP IS AN ELEVENTH (B-V3, ADR-0852), for the same reason:
+  THE CACHE HOP IS A TWELFTH (B-V3, ADR-0852), for the same reason:
   `valkey.tls.enabled` joins the others here, or the B-V4.2 shape — valkey
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls $auditTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -454,7 +468,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, nine upstreams.
+            # one leaf, one mount, ten upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -503,7 +517,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, nine upstreams — see the `iam` block above.
+            # One leaf, one mount, ten upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -537,7 +551,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, nine upstreams — see the `iam` block above.
+            # One leaf, one mount, ten upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -571,7 +585,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, nine upstreams — see the `iam` block above.
+            # One leaf, one mount, ten upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -714,6 +728,38 @@ spec:
             {{- if $agentPrompt.tls.domain }}
             - name: AGENT_PROMPT_TLS_DOMAIN
               value: {{ $agentPrompt.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $auditOn }}
+            # THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth hop and the
+            # fourth optional hop (ADR-1851): where `POST /admin/auth-events` is
+            # sent, and nothing else. Rendered only when `audit.host` is set;
+            # without it the gateway reads no AUDIT_* variable and the route
+            # answers 503. The dial is lazy (ADR-0532), so an absent `audit`
+            # costs that route a 503.
+            - name: AUDIT_HOST
+              value: {{ $audit.host | quote }}
+            - name: AUDIT_PORT
+              value: {{ required "audit.port names the port of the audit service and has no default; set it (50052, the module port) whenever audit.host is set" .Values.audit.port | int64 | quote }}
+            - name: AUDIT_REQUEST_TIMEOUT_SECONDS
+              value: {{ required "audit.requestTimeoutSeconds is the per-request bound on the audit hop; see the chart's values.yaml" .Values.audit.requestTimeoutSeconds | quote }}
+            - name: AUDIT_TLS_ENABLED
+              value: {{ ternary "1" "0" $audit.tls.enabled | quote }}
+            {{- if $auditTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: AUDIT_TLS_CA_FILE
+              value: /var/run/config/audit-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: AUDIT_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: AUDIT_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $audit.tls.domain }}
+            - name: AUDIT_TLS_DOMAIN
+              value: {{ $audit.tls.domain | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -1244,6 +1290,12 @@ spec:
               mountPath: /var/run/config/agent-prompt-ca
               readOnly: true
             {{- end }}
+            {{- if $auditTls }}
+            # SEPARATE AGAIN, for project's reason (audit AU10).
+            - name: audit-ca
+              mountPath: /var/run/config/audit-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.nats.tls.enabled }}
             # SEPARATE FROM EVERY UPSTREAM's, for the reason those are separate
             # from each other: one bundle trusting several authorities would
@@ -1269,7 +1321,7 @@ spec:
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL NINE UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL TEN UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1519,6 +1571,16 @@ spec:
             optional: true
             items:
               - key: {{ required "agentPrompt.tls.caSecretKey names the key inside agentPrompt.tls.caSecret that holds the CA bundle and must be set whenever agentPrompt.tls.enabled is; see the chart's values.yaml" .Values.agentPrompt.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $auditTls }}
+        - name: audit-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for agentPrompt.
+            secretName: {{ required "audit.tls.caSecret holds the CA bundle audit is verified against, has no default, and must be set whenever audit.tls.enabled is; see the chart's values.yaml" .Values.audit.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "audit.tls.caSecretKey names the key inside audit.tls.caSecret that holds the CA bundle and must be set whenever audit.tls.enabled is; see the chart's values.yaml" .Values.audit.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

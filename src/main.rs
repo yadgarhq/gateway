@@ -103,15 +103,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // wired before this call therefore publishes its boot value into nothing,
     // and the series never registers at all.
     //
-    // THAT IS NOT HYPOTHETICAL. This call used to sit seven lines BELOW the
-    // `boot::wiring` await. `Registry::start` sets
-    // `yadgar_gateway_project_registry_loaded` to `0` from inside that await, so
-    // the gauge reached a scrape ONLY once the registry had loaded and a replica
-    // whose registry had never loaded was indistinguishable from one nobody
-    // scraped — the exact failure that gauge's own comment forbids. The absent
-    // series is also why the gateway spent a release dialling `project` on
-    // `project-db`'s port with nothing saying so. `tests/boot_ordering.rs` is
-    // the guard; a scrape of a replica that never loaded is the proof.
+    // THAT IS NOT HYPOTHETICAL. This call used to sit seven lines BELOW the `boot::wiring` await.
+    // `Registry::start` sets `yadgar_gateway_project_registry_loaded` to `0` from inside that
+    // await, so the gauge reached a scrape ONLY once the registry had loaded and a replica whose
+    // registry had never loaded was indistinguishable from one nobody scraped — the exact failure
+    // that gauge's own comment forbids. The absent series is also why the gateway spent a release
+    // dialling `project` on `project-db`'s port with nothing saying so. `tests/boot_ordering.rs`
+    // is the guard; a scrape of a replica that never loaded is the proof.
     //
     // FIRST, rather than merely above `boot::wiring`, because "above the one phase that publishes
     // at boot today" has to be re-derived every time a phase is added — and stating the constraint
@@ -149,6 +147,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         queue,
         block,
         agent_prompt,
+        audit,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
@@ -179,6 +178,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         queue,
         block,
         agent_prompt,
+        audit,
         credentials,
         limiter,
         allowed_origins,

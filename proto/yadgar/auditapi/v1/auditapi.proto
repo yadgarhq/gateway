@@ -1,0 +1,34 @@
+// The audit module's PUBLIC API (D4). Served by `audit`, called by the
+// gateway's /admin/auth-events only (ADR-0492: never an MCP tool).
+//
+// The request and response types are separate from audit/v1's, because
+// `buf lint` refuses to share them between two RPCs (see taskapi.proto). The
+// entity message AuthEvent is shared.
+//
+// No request carries a Meta, a Scope or a caller fingerprint: the read path is
+// administrative and not project-scoped (ADR-0488), and the gateway decides who
+// is an administrator.
+syntax = "proto3";
+
+package yadgar.auditapi.v1;
+
+import "google/protobuf/timestamp.proto";
+import "yadgar/audit/v1/audit.proto";
+
+service AuditService {
+  rpc ListAuthEvents(ListAuthEventsRequest) returns (ListAuthEventsResponse);
+}
+
+message ListAuthEventsRequest {
+  optional google.protobuf.Timestamp since = 1;
+  optional google.protobuf.Timestamp until = 2;
+  optional string source_addr = 3;
+  optional string self_asserted_user_id = 4;
+  optional yadgar.audit.v1.AuthOutcome outcome = 5;
+  uint32 page_size = 6;
+  string page_token = 7;
+}
+message ListAuthEventsResponse {
+  repeated yadgar.audit.v1.AuthEvent events = 1;
+  string next_page_token = 2;
+}

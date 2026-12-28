@@ -1,11 +1,12 @@
-//! The nine administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2),
-//! tag S8).
+//! The ten administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2),
+//! tag S8, audit AU10).
 //!
 //! Split out of [`super`] for the file-size ceiling; the first,
 //! `create-user`, lives in [`create_user`] for the same reason, the third,
 //! `revoke-credentials`, in [`revoke`], and the
 //! fourth and fifth, `list-credentials` and `revoke-credential`, in
-//! [`credentials`], and the four tag curation routes in [`tags`]. `set-user-admin` is retired (team access stage 10): admin
+//! [`credentials`], the four tag curation routes in [`tags`], and the
+//! audit read in [`auth_events`]. `set-user-admin` is retired (team access stage 10): admin
 //! is membership of the declared `administrators` team (ADR-0962), so the
 //! route is gone and the path answers the router's 404. WHO is allowed to reach
 //! them is [`super::authority`]'s, and the split is deliberate in that
@@ -18,6 +19,7 @@ use super::gate::*;
 use super::*;
 use crate::upstream::CallError;
 
+pub(in crate::http) mod auth_events;
 pub(in crate::http) mod create_user;
 pub(in crate::http) mod credentials;
 pub(in crate::http) mod revoke;
@@ -82,6 +84,14 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route(
             "/admin/retire-tag",
             post(tags::admin_retire_tag).fallback(method_not_allowed),
+        )
+        // Audit AU10 (ADR-1698 AQ4): the authentication trail, `audit`'s only
+        // caller here. Above the layer and out of `tools::SERVED`, like the
+        // nine above it. Registered whether or not an audit is configured, so
+        // the 405 and the body limit hold either way (ADR-1851).
+        .route(
+            "/admin/auth-events",
+            post(auth_events::admin_auth_events).fallback(method_not_allowed),
         )
 }
 

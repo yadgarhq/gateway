@@ -61,10 +61,10 @@
 //! warned. It is also the ONLY certificate this process holds, so it is the only
 //! one the expiry gauge can speak for.
 //!
-//! **ONE LEAF, EVERY PEER.** `gateway-client-tls` is presented to the nine gRPC
+//! **ONE LEAF, EVERY PEER.** `gateway-client-tls` is presented to the ten gRPC
 //! upstreams (`task`, `iam`, `project`, `tag`, `memory`, `wiki`, `queue`,
-//! `block` and `agent-prompt`), and to the broker and the shared cache when
-//! their TLS is on, so the same pair of paths arrives up to eleven times. The crate's fold de-duplicates,
+//! `block`, `agent-prompt` and `audit`), and to the broker and the shared cache
+//! when their TLS is on, so the same pair of paths arrives up to twelve times. The crate's fold de-duplicates,
 //! which is what keeps the pair from being hashed more than once, named more
 //! than once in the change log line, and counted more than once by anything
 //! asserting membership.

@@ -112,9 +112,12 @@ message CreateWikiPageResponse {
 // queue's RESOURCE_EXHAUSTED and INVALID_ARGUMENT pass through unchanged; any
 // other failure of that call is UNAVAILABLE.
 //
-// A refusal that needs the corpus (from tag or wiki-db, a name already taken
-// for example) is not answered here. It arrives later as a notice
-// (ADR-1704, D95).
+// A refusal that needs the corpus (from tag or wiki-db, for example an
+// idempotency key already recorded for a different request or another RPC) is
+// not answered here. It arrives later as a notice (ADR-1704, D95). A page name
+// is not unique, so a name that another page holds is never refused. A notice
+// for a page create carries no target_urn: neither wiki nor wiki-db names a
+// colliding record in the `yadgar-target-urn` trailer.
 message SubmitWikiPageRequest {
   // Required. Queued under this key; the key reaches wiki-db unchanged and tag
   // as "wiki:<key>" when the job is applied.

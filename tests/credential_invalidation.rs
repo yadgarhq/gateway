@@ -1314,6 +1314,7 @@ fn revoking_gateway(iam: Channel) -> Arc<yadgar_gateway::http::AppState> {
         ),
         wiki: None,
         agent_prompt: None,
+        audit: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),

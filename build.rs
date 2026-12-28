@@ -171,6 +171,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // `AgentPromptService` is what the seven agent-prompt tools call.
                 "proto/yadgar/agentprompt/v1/agentprompt.proto",
                 "proto/yadgar/agentpromptapi/v1/agentpromptapi.proto",
+                // THE AUDIT MODULE (audit AU10), as block's: `AuditService` serves /admin/auth-events.
+                "proto/yadgar/audit/v1/audit.proto",
+                "proto/yadgar/auditapi/v1/auditapi.proto",
             ],
             &includes[..],
         )?;

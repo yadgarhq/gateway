@@ -233,6 +233,22 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.agentpromptapi.v1.rs"));
             }
         }
+        pub mod audit {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.audit.v1.rs"));
+            }
+        }
+        pub mod auditapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.auditapi.v1.rs"));
+            }
+        }
     }
 }
 

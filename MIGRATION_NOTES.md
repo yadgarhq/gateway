@@ -9,6 +9,60 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## `POST /admin/auth-events` and the optional audit upstream (audit AU10, yaadgaar #851)
+
+**Not breaking.** A values file that does not state `audit.host` renders
+exactly as before plus one inert default block (`audit.requestTimeoutSeconds`,
+`audit.tls.caSecretKey`, `audit.tls.domain`). No `AUDIT_*` variable and no
+`audit-ca` mount are rendered. The binary then reads no `AUDIT_*` variable and
+dials no audit. `POST /admin/auth-events` is served at every pin: with no audit
+it answers an administrator the opaque `503`, after the usual `401`, `403` and
+`400` checks. No estate sets `audit.host` today (checked 2026-12-28:
+`yadgarhq/argocd` `applications/yadgar.yaml` and `yadgarhq/chart`
+`chart/values.yaml` name no `audit`).
+
+This is step 1 of ADR-1851, as for `agentPrompt`: every new `audit.*` key is
+optional, and `audit.host` and `audit.port` have no chart default, so the parent
+chart's dial gate (`pre_pin_parent`) stays green at this pin. A Kubernetes
+service-link `AUDIT_PORT=tcp://…` with no `AUDIT_HOST`, which every gateway pod
+gets once a Service named `audit` exists in its namespace, counts as unset.
+
+To turn the route on, state all of these together:
+
+```yaml
+gateway:
+  audit:
+    host: audit # the audit Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: audit-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `audit.host` without `audit.tls.enabled` or without
+  `audit.port`, and `enabled: true` without `audit.tls.caSecret`. Each refusal
+  names the key.
+- The binary refuses a boot where only one of `AUDIT_HOST` and `AUDIT_PORT` is
+  set. With both set, `AUDIT_REQUEST_TIMEOUT_SECONDS` and `AUDIT_TLS_ENABLED`
+  are required, and their refusals name the `audit.*` chart key.
+- `audit`'s own ingress must admit the gateway (AU6, P7). This chart's
+  `networkpolicy.yaml` is unchanged: the gateway's policy declares no egress.
+- **Keep `enabled: false` until `platform` mints `audit-tls`** and the audit
+  chart serves TLS. A rendered `audit-ca` mount with no Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `audit` costs the route a `503` and
+  nothing else.
+- `PROTO_VERSION` moves from v11.2.0 to v11.2.1 (comment-only changes) and
+  `PROTO_PATHS` adds `yadgar/auditapi/v1`, whose closure brings
+  `yadgar/audit/v1`.
+
+The next steps, in order (ADR-1851, K-8), are yaadgaar follow-up work:
+
+1. The parent fixture states `gateway.audit` and claims `AUDIT_HOST` and
+   `AUDIT_PORT` in `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+2. A later gateway release makes the keys required (`audit.tls.enabled` in the
+   schema, `audit.host` and `audit.port` in the template), as `block`'s are.
+
 ## The agent-prompt upstream and the seven agent-prompt tools, optional (agent-prompt AP6, yaadgaar #805)
 
 **Not breaking.** A values file that does not state `agentPrompt.host` renders
