@@ -123,20 +123,12 @@ redis = { version = "1.6", default-features = false, features = [
   "tokio-rustls-comp",
 ] }
 
-# The PEM parsing the cache hop's boot-time checks use (B-V3, ADR-0852):
-# counting the certificates in `VALKEY_TLS_CA_FILE` and
-# `VALKEY_TLS_CLIENT_CERT_FILE` before `redis` ever dials, the same way
-# `async-nats`'s own re-export of `rustls` lets the broker hop do it without
-# a direct dependency of its own. `redis` depends on `rustls` too but
-# re-exports none of it (`redis::tls` exports only `ClientTlsConfig` and
-# `TlsCertificates`), so this crate names the smaller one directly rather
-# than pulling the whole of `rustls` for four lines of PEM counting.
-# `default-features = false`: this process parses PEM, nothing else — no
-# crypto provider, no `std`-only alloc shapes this chart's distroless image
-# would not already have through `async-nats`.
-rustls-pki-types = { version = "1", default-features = false, features = [
-  "alloc",
-] }
+# The cache hop's TLS material checks and byte reads (`src/limit/transport.rs`):
+# one implementation of them for the estate (plan stage C5, yaadgaar 1115),
+# which is why `rustls-pki-types` is no longer a direct dependency here. It
+# builds on the same `redis` line and features as above, so the tree holds one
+# `redis`. Pinned by release tag like every other in-org crate (ADR-0526).
+yadgar-cache = { git = "https://github.com/yadgarhq/cache.git", tag = "v0.1.4" }
 
 # The metrics facade, DIRECTLY rather than through yadgar-telemetry. The three
 # D67 signals go through that seam and still do; the rate limiter's degradation

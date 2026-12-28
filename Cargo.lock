@@ -2690,6 +2690,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aee1b19627c7c60102ab80d3a9cbe18de90bfe03bfa6c3715447681f0e8c8af6"
 
 [[package]]
+name = "yadgar-cache"
+version = "0.0.0"
+source = "git+https://github.com/yadgarhq/cache.git?tag=v0.1.4#31c5fb324c22de8e025ca2bb11801d279deec0c4"
+dependencies = [
+ "getrandom 0.4.3",
+ "metrics",
+ "redis",
+ "rustls",
+ "rustls-pki-types",
+ "sha2 0.11.3",
+ "thiserror",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "yadgar-dial"
 version = "0.1.0"
 source = "git+https://github.com/yadgarhq/dial.git?tag=v0.3.2#8a9602a138bd9a9e655751923c2a13fd57b7bba5"
@@ -2718,7 +2734,6 @@ dependencies = [
  "prost-types",
  "rcgen",
  "redis",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "serde_norway",
@@ -2735,6 +2750,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "yadgar-cache",
  "yadgar-dial",
  "yadgar-lifecycle",
  "yadgar-telemetry",
