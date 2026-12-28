@@ -9,6 +9,48 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The `agentPrompt` keys are required (agent-prompt AP6, ADR-1851 step 3, yaadgaar #822)
+
+**Breaking for every values file.** `agentPrompt.host`, `agentPrompt.port` and
+`agentPrompt.tls.enabled` have no chart default and are required, and
+`agentPrompt.tls.caSecret` is required whenever `agentPrompt.tls.enabled` is
+`true`:
+
+- `agentPrompt.tls.enabled` is schema-`required` (ADR-0845), as
+  `block.tls.enabled` is. Absent fails `helm template` with the schema
+  refusal, or with `agentPrompt.tls.enabled must be set to true or false; it
+renders AGENT_PROMPT_TLS_ENABLED`.
+- `agentPrompt.host` (ADR-0705 R-c) is template-`required`. Absent fails with
+  `agentPrompt.host names the agent-prompt service the seven agent-prompt tools
+are sent to`.
+- `agentPrompt.port` is template-`required`. Absent fails with
+  `agentPrompt.port names the port of the agent-prompt service`.
+- `agentPrompt.tls.caSecret` (ADR-0705 R-a) is template-`required` whenever
+  `agentPrompt.tls.enabled` is `true`.
+
+What changes in the binary:
+
+- The boot refuses a missing `AGENT_PROMPT_HOST`, `AGENT_PROMPT_PORT`,
+  `AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS` or `AGENT_PROMPT_TLS_ENABLED`, naming
+  it. A service-link `AGENT_PROMPT_PORT` (`tcp://...`) is no longer set aside:
+  it is an unparsable port.
+- The seven agent-prompt tools are always in `tools/list`. A call with no
+  `agent-prompt` running is a tool error (the dial is lazy, ADR-0532), not the
+  unknown-tool error.
+
+What to do:
+
+- **This is step 3 of ADR-1851.** The parent chart states the keys
+  (`yadgarhq/chart` chart#155: `gateway.agentPrompt {host: agent-prompt, port:
+50052, tls: {enabled: true, caSecret: agent-prompt-tls}}`) and
+  `yadgarhq/argocd` states the same block (argocd#356, af10f99, live at parent
+  0.74.7), so pinning this release needs no further values change there.
+- **Any other consumer states the keys BEFORE the pin moves.** An image run
+  outside this chart must set the four variables above.
+- **`agent-prompt` must be deployed to be useful**, but the dial is lazy: an
+  absent one costs the seven tools a tool error, and
+  `DialUpstreamNeverResolved{upstream="agent-prompt"}` fires.
+
 ## `POST /admin/auth-events` and the optional audit upstream (audit AU10, yaadgaar #851)
 
 **Not breaking.** A values file that does not state `audit.host` renders
@@ -63,7 +105,7 @@ The next steps, in order (ADR-1851, K-8), are yaadgaar follow-up work:
 2. A later gateway release makes the keys required (`audit.tls.enabled` in the
    schema, `audit.host` and `audit.port` in the template), as `block`'s are.
 
-## The agent-prompt upstream and the seven agent-prompt tools, optional (agent-prompt AP6, yaadgaar #805)
+## The agent-prompt upstream and the seven agent-prompt tools, optional (agent-prompt AP6, yaadgaar #805; required since ADR-1851 step 3, see the entry above)
 
 **Not breaking.** A values file that does not state `agentPrompt.host` renders
 exactly as before plus one inert default block

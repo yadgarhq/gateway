@@ -209,10 +209,9 @@ pub struct AppState {
     /// tools, through `tools::call`.
     pub block: crate::upstream::BlockUpstream,
     /// The `agent-prompt` logic service (agent-prompt AP6). Reached ONLY by the
-    /// seven agent-prompt tools, through `tools::call`. `None` when the
-    /// deployment set no `AGENT_PROMPT_HOST` (ADR-1851): the seven tools are
-    /// then not offered at all.
-    pub agent_prompt: Option<crate::upstream::AgentPromptUpstream>,
+    /// seven agent-prompt tools, through `tools::call`. Required since
+    /// ADR-1851 step 3, as `block` is.
+    pub agent_prompt: crate::upstream::AgentPromptUpstream,
     /// The `audit` logic service (audit AU10). Reached ONLY by
     /// `POST /admin/auth-events`, behind an attested administrator; no MCP tool
     /// calls it (ADR-0492). `None` when the deployment set no `AUDIT_HOST`

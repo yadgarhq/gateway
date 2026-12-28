@@ -2,7 +2,9 @@
 //! it configured.
 //!
 //! Its own file since agent-prompt AP6 made a second module optional, for the
-//! 500-line ceiling on `tools.rs`. The rule is unchanged: a module that can be
+//! 500-line ceiling on `tools.rs`. `agent-prompt` has been required since
+//! ADR-1851 step 3, so `wiki` and `queue` are the optional ones left. The rule
+//! is unchanged: a module that can be
 //! absent (ADR-1851) has its tools left out of `tools/list`, and a call of one
 //! is the unknown-tool error, so a client never sees a tool that cannot work
 //! here. `create_wiki_page` also needs the queue: its refusal arrives only as a
@@ -19,8 +21,6 @@ use super::{definition, is_served, module_for, SERVED};
 pub struct Optional {
     /// `WIKI_HOST` is set (wiki W6).
     pub wiki: bool,
-    /// `AGENT_PROMPT_HOST` is set (agent-prompt AP6).
-    pub agent_prompt: bool,
     /// `QUEUE_HOST` is set (queue QU8). `create_wiki_page` needs it (#1296).
     pub queue: bool,
 }
@@ -29,7 +29,6 @@ impl Optional {
     /// Every optional module configured: the whole [`SERVED`] set is offered.
     pub const ALL: Optional = Optional {
         wiki: true,
-        agent_prompt: true,
         queue: true,
     };
 }
@@ -45,7 +44,6 @@ pub fn offered(name: &str, optional: Optional) -> bool {
                 optional.wiki && optional.queue
             }
             Some("wiki") => optional.wiki,
-            Some("agent-prompt") => optional.agent_prompt,
             _ => true,
         }
 }

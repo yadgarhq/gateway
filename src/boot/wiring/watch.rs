@@ -70,7 +70,7 @@ pub fn inputs(
         tls.wiki.as_ref().and_then(|w| w.tls.as_ref()),
         tls.queue.as_ref().and_then(|q| q.tls.as_ref()),
         tls.block.as_ref(),
-        tls.agent_prompt.as_ref().and_then(|a| a.tls.as_ref()),
+        tls.agent_prompt.as_ref(),
         tls.audit.as_ref().and_then(|a| a.tls.as_ref()),
         broker.as_ref(),
         valkey_tls,

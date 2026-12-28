@@ -93,12 +93,11 @@ EXTRAS = (
     "queue.port",
     "queue.tls.enabled",
     "queue.tls.caSecret",
-    # Agent-prompt AP6 (ADR-1851 step 1): optional, no default host or port;
-    # the template reads each only when `agentPrompt.host` is set.
+    # Agent-prompt AP6 (ADR-1851 step 3): `agentPrompt.host` and
+    # `agentPrompt.port` are required with no default; the template reads each
+    # (`agentPrompt.tls.enabled` and `.caSecret` are in REQUIRED_NO_DEFAULT).
     "agentPrompt.host",
     "agentPrompt.port",
-    "agentPrompt.tls.enabled",
-    "agentPrompt.tls.caSecret",
     # Audit AU10 (ADR-1851 step 1): optional, no default host or port; the
     # template reads each only when `audit.host` is set.
     "audit.host",
@@ -130,6 +129,9 @@ REQUIRED_NO_DEFAULT = (
     "block.tls.enabled",
     "block.host",
     "block.tls.caSecret",
+    # Agent-prompt AP6, required since ADR-1851 step 3: as block B6's three.
+    "agentPrompt.tls.enabled",
+    "agentPrompt.tls.caSecret",
     "nats.tls.enabled",
     "valkey.tls.enabled",
 )
@@ -563,6 +565,7 @@ def test_the_argocd_gateway_section_still_renders(tmp_path):
         "tag": {"tls": {"enabled": True}},
         "memory": {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}},
         "block": {"host": "block", "tls": {"enabled": True, "caSecret": "block-tls"}},
+        "agentPrompt": {"host": "agent-prompt", "port": 50052, "tls": {"enabled": True, "caSecret": "agent-prompt-tls"}},
         "task": {"tls": {"enabled": True}},
     }
     result = render_with_overlay(CHART, body, tmp_path, *KEDA)
@@ -682,8 +685,9 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "queue": {"required": ["noticeTimeoutMilliseconds", "noticeBreakerFailures", "noticeBreakerSeconds"]},
     "block": {"required": ["requestTimeoutSeconds"]},
     "block.tls": {"required": ["enabled"]},
-    # Agent-prompt AP6: the switch is NOT required yet (ADR-1851 step 1).
+    # Agent-prompt AP6: the switch is required since ADR-1851 step 3, as block's.
     "agentPrompt": {"required": ["requestTimeoutSeconds"]},
+    "agentPrompt.tls": {"required": ["enabled"]},
     # Audit AU10: the switch is NOT required yet (ADR-1851 step 1).
     "audit": {"required": ["requestTimeoutSeconds"]},
     "credentialCache": {"required": ["ttlSeconds"]},

@@ -269,11 +269,7 @@ fn closed() -> crate::upstream::Upstream {
     )
 }
 
-async fn run_on(
-    agent_prompt: Option<&AgentPromptUpstream>,
-    name: &str,
-    args: Value,
-) -> Result<Output, ToolError> {
+async fn run(upstream: &AgentPromptUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
     let (task, memory, block): (TaskUpstream, MemoryUpstream, BlockUpstream) =
         (closed(), closed(), closed());
     let memory = tools::MemoryHop {
@@ -286,7 +282,7 @@ async fn run_on(
             memory,
             wiki: None,
             block: &block,
-            agent_prompt,
+            agent_prompt: upstream,
         },
         scope(),
         name,
@@ -294,10 +290,6 @@ async fn run_on(
         &[],
     )
     .await
-}
-
-async fn run(upstream: &AgentPromptUpstream, name: &str, args: Value) -> Result<Output, ToolError> {
-    run_on(Some(upstream), name, args).await
 }
 
 fn ok(outcome: Result<Output, ToolError>) -> Output {
@@ -357,43 +349,27 @@ fn each_agent_prompt_tool_belongs_to_agent_prompt_and_four_read() {
     }
 }
 
+/// ADR-1851 step 3: `agent-prompt` is a required hop, so its seven tools are
+/// offered whatever optional modules a deployment configured. Pinned on the
+/// all-off `Optional`, where only the optional modules' tools drop out.
 #[test]
-fn the_seven_are_offered_only_where_an_agent_prompt_is_configured() {
-    let with = |agent_prompt| tools::Optional {
-        wiki: true,
-        agent_prompt,
-        queue: true,
-    };
+fn the_seven_are_always_offered() {
+    let none = tools::Optional::default();
     for name in TOOLS {
-        assert!(tools::offered(name, with(true)), "{name}");
-        assert!(!tools::offered(name, with(false)), "{name}");
+        assert!(tools::offered(name, none), "{name}");
+        assert!(tools::offered(name, tools::Optional::ALL), "{name}");
     }
-    let listed = |agent_prompt| -> Vec<String> {
-        tools::offered_definitions(with(agent_prompt))
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|t| t["name"].as_str().unwrap().to_string())
-            .collect()
-    };
-    let without = listed(false);
+    let listed: Vec<String> = tools::offered_definitions(none)
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect();
     for name in TOOLS {
-        assert!(!without.iter().any(|n| n == name), "{name}: {without:?}");
+        assert!(listed.iter().any(|n| n == name), "{name}: {listed:?}");
     }
-    assert_eq!(listed(true).len(), without.len() + TOOLS.len());
-    assert!(tools::offered("read_task", with(false)));
-    assert!(tools::offered("read_wiki_page", with(false)));
-}
-
-#[tokio::test]
-async fn an_agent_prompt_tool_with_no_agent_prompt_is_unknown() {
-    for name in TOOLS {
-        let err = refused(run_on(None, name, json!({ "id": ID })).await);
-        assert!(
-            matches!(&err, ToolError::Unknown(n) if n == name),
-            "{name}: {err:?}"
-        );
-    }
+    assert!(tools::offered("read_task", none));
+    assert!(!tools::offered("read_wiki_page", none));
 }
 
 // ── schemas and descriptions ────────────────────────────────────────────────
@@ -876,7 +852,7 @@ async fn every_agent_prompt_rpc_states_its_deadline_and_answers_its_timeout() {
 /// A gateway attesting against a stub `iam`, with `agent_prompt` as given, and
 /// the stub's resolve counter.
 async fn gateway(
-    agent_prompt: Option<AgentPromptUpstream>,
+    agent_prompt: AgentPromptUpstream,
 ) -> (Arc<AppState>, Arc<std::sync::atomic::AtomicUsize>) {
     let (mut state, resolves) =
         state_resolving_to(a_live_credential(), Duration::from_secs(30)).await;
@@ -928,22 +904,9 @@ async fn call(state: Arc<AppState>, tool: &str, arguments: Value) -> (StatusCode
 }
 
 #[tokio::test]
-async fn with_no_agent_prompt_tools_list_names_none_of_the_seven() {
-    let (state, _) = gateway(None).await;
-    let names = list(state).await;
-    for name in TOOLS {
-        assert!(
-            !names.iter().any(|n| n == name),
-            "{name} is listed: {names:?}"
-        );
-    }
-    assert!(names.iter().any(|n| n == "read_task"), "{names:?}");
-}
-
-#[tokio::test]
-async fn with_an_agent_prompt_tools_list_names_all_seven() {
+async fn tools_list_names_all_seven() {
     let (upstream, _) = stub(None).await;
-    let (state, _) = gateway(Some(upstream)).await;
+    let (state, _) = gateway(upstream).await;
     let names = list(state).await;
     for name in TOOLS {
         assert!(
@@ -954,23 +917,12 @@ async fn with_an_agent_prompt_tools_list_names_all_seven() {
     assert!(!names.iter().any(|n| n == "agent_dispatch_prelude"));
 }
 
-/// The unknown-tool protocol error, refused before attestation: `iam` is never
-/// asked to resolve the token. `agent_dispatch_prelude` answers the same with
-/// an agent-prompt configured (ADR-1684).
+/// `agent_dispatch_prelude` is the unknown-tool protocol error, refused before
+/// attestation: `iam` is never asked to resolve the token (ADR-1684).
 #[tokio::test]
-async fn an_unoffered_tool_and_agent_dispatch_prelude_are_unknown_before_attestation() {
-    let (state, resolves) = gateway(None).await;
-    for name in TOOLS {
-        let (status, body) = call(Arc::clone(&state), name, json!({ "id": ID })).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert_eq!(
-            body["error"]["message"],
-            format!("unknown tool: {name}"),
-            "{body}"
-        );
-    }
+async fn agent_dispatch_prelude_is_unknown_before_attestation() {
     let (upstream, seen) = stub(None).await;
-    let (state, configured) = gateway(Some(upstream)).await;
+    let (state, resolves) = gateway(upstream).await;
     let (status, body) = call(
         state,
         "agent_dispatch_prelude",
@@ -983,7 +935,6 @@ async fn an_unoffered_tool_and_agent_dispatch_prelude_are_unknown_before_attesta
         "{body}"
     );
     assert_eq!(resolves.load(Ordering::SeqCst), 0, "no call reached iam");
-    assert_eq!(configured.load(Ordering::SeqCst), 0, "no call reached iam");
     assert!(seen.rpcs.lock().unwrap().is_empty());
 }
 
@@ -993,7 +944,7 @@ async fn an_unoffered_tool_and_agent_dispatch_prelude_are_unknown_before_attesta
 #[tokio::test]
 async fn compose_agent_prelude_answers_the_prelude_text_as_it_is() {
     let (upstream, seen) = stub(None).await;
-    let (state, _) = gateway(Some(upstream)).await;
+    let (state, _) = gateway(upstream).await;
     let (status, body) = call(
         state,
         "compose_agent_prelude",

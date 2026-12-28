@@ -225,6 +225,7 @@
             "caSecretKey": {},
             "domain": {}
           },
+          "required": ["enabled"],
           "additionalProperties": false
         }
       },

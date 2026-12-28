@@ -78,7 +78,7 @@ mount --bind "$1/gateway" /etc/yadgar/config/gateway
 exec "$2""#;
 
 /// A full, cleartext boot, down to the ports of `task`, `iam`, `project`,
-/// `tag`, `memory` and `block` (never the optional `wiki`, `queue` or `agent-prompt`, ADR-1851) and the project registry's own cadence. Port 0 on both
+/// `tag`, `memory`, `block` and `agent-prompt` (never the optional `wiki` or `queue`, ADR-1851) and the project registry's own cadence. Port 0 on both
 /// listeners, because the cases in a
 /// target run in parallel. Every `*_HOST` is an address rather than a name, so
 /// no case depends on DNS: every dial is lazy (ADR-0532), so nothing needs to
@@ -112,6 +112,8 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("MEMORY_PORT", "50055"),
         ("BLOCK_HOST", "127.0.0.1"),
         ("BLOCK_PORT", "50056"),
+        ("AGENT_PROMPT_HOST", "127.0.0.1"),
+        ("AGENT_PROMPT_PORT", "50057"),
         ("YADGAR_ALLOWED_ORIGINS", ""),
         ("YADGAR_TRUSTED_PROXY_CIDRS", ""),
         ("YADGAR_ALLOWED_ORIGINS_ALLOW_HTTP", "0"),
@@ -128,6 +130,7 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("TAG_TLS_ENABLED", "0"),
         ("MEMORY_TLS_ENABLED", "0"),
         ("BLOCK_TLS_ENABLED", "0"),
+        ("AGENT_PROMPT_TLS_ENABLED", "0"),
         ("VALKEY_TLS_ENABLED", "0"),
         ("TASK_REQUEST_TIMEOUT_SECONDS", "16"),
         ("IAM_REQUEST_TIMEOUT_SECONDS", "30"),
@@ -135,6 +138,7 @@ pub fn cleartext_env() -> Vec<(&'static str, &'static str)> {
         ("TAG_REQUEST_TIMEOUT_SECONDS", "30"),
         ("MEMORY_REQUEST_TIMEOUT_SECONDS", "16"),
         ("BLOCK_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS", "16"),
         ("LISTEN_HEADER_READ_TIMEOUT_SECS", "10"),
         ("YADGAR_ADMIN_REFUSE_PRE_MINTED_USER_ID", "0"),
     ]

@@ -176,9 +176,8 @@ pub const BLOCK: &str = "BLOCK";
 /// The agent-prompt module's logic tier (agent-prompt AP6). See [`TASK`].
 ///
 /// A NINTH upstream and a ninth prefix, cut over to TLS on its own like the
-/// other eight. **OPTIONAL, AS [`WIKI`] IS** (ADR-1851): its variables are
-/// read only when `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` are set
-/// (`boot/wiring/agent_prompt.rs`). The first prefix of two words: its chart
+/// other eight. **REQUIRED, AS [`BLOCK`] IS** (ADR-1851 step 3): its variables
+/// are always read (`boot/wiring/agent_prompt.rs`). The first prefix of two words: its chart
 /// block is `agentPrompt` ([`chart_block`]).
 pub const AGENT_PROMPT: &str = "AGENT_PROMPT";
 

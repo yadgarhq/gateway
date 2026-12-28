@@ -81,7 +81,10 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
-        agent_prompt: None,
+        agent_prompt: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         audit: None,
         queue: None,
         block: crate::upstream::Upstream::new(
@@ -1850,7 +1853,10 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             std::time::Duration::from_secs(30),
         ),
         wiki: None,
-        agent_prompt: None,
+        agent_prompt: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         audit: None,
         queue: None,
         block: crate::upstream::Upstream::new(

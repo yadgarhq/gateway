@@ -155,9 +155,8 @@ pub type QueueUpstream = Upstream;
 /// The `block` upstream (block B6).
 pub type BlockUpstream = Upstream;
 
-/// The `agent-prompt` upstream (agent-prompt AP6). Optional, as `wiki` is:
-/// `None` where it is held means the deployment configured no agent-prompt,
-/// and the seven agent-prompt tools are not offered.
+/// The `agent-prompt` upstream (agent-prompt AP6). Required since ADR-1851
+/// step 3, as `block` is.
 pub type AgentPromptUpstream = Upstream;
 
 /// The `audit` upstream (audit AU10). Optional, as `wiki` is: `None` where it

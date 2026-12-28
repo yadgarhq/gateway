@@ -389,66 +389,61 @@ fn a_wiki_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
-/// The four variables of a configured agent-prompt (agent-prompt AP6): every
-/// one valid, port 1 where nothing listens.
-fn with_agent_prompt() -> Vec<(&'static str, &'static str)> {
-    let mut vars = cleartext_env();
-    vars.extend([
-        ("AGENT_PROMPT_HOST", "127.0.0.1"),
-        ("AGENT_PROMPT_PORT", "1"),
-        ("AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS", "16"),
-        ("AGENT_PROMPT_TLS_ENABLED", "0"),
-    ]);
-    vars
-}
-
-/// Agent-prompt AP6, ADR-1851 step 1: with no `AGENT_PROMPT_*` variable at
-/// all the gateway boots, says it has no agent-prompt, and dials none.
+/// Agent-prompt, ADR-1851 step 3: `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT`
+/// are `env_required` as `BLOCK_HOST` and `BLOCK_PORT` are, and
+/// `AGENT_PROMPT_TLS_ENABLED` is required as every hop's switch is. Each case
+/// drops ONE variable from the full set `cleartext_env` carries, so the refusal
+/// is known to name THAT variable.
 #[test]
-fn a_gateway_with_no_agent_prompt_variable_boots_without_one() {
-    let vars = cleartext_env();
-    assert!(vars.iter().all(|(k, _)| !k.starts_with("AGENT_PROMPT_")));
-    let mut gateway = Booted::start(&vars);
-    gateway.wait_for_line("the no-agent-prompt line", BOOT_DEADLINE, |l| {
-        l.contains("no agent-prompt configured")
-    });
-    gateway.wait_until_listening();
-    assert!(
-        !gateway
-            .seen()
-            .iter()
-            .any(|l| l.contains("agent-prompt channel ready")),
-        "no agent-prompt is dialled"
-    );
-    gateway.terminate();
-}
-
-/// Agent-prompt AP6: once `AGENT_PROMPT_HOST` or `AGENT_PROMPT_PORT` is set,
-/// each of the four is required, and the boot fails naming the one missing.
-/// Each case drops ONE variable from a full set.
-#[test]
-fn a_half_configured_agent_prompt_refuses_boot_naming_the_missing_variable() {
+fn an_absent_agent_prompt_variable_refuses_boot_naming_it() {
     for var in [
         "AGENT_PROMPT_HOST",
         "AGENT_PROMPT_PORT",
         "AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS",
         "AGENT_PROMPT_TLS_ENABLED",
     ] {
-        let mut vars = with_agent_prompt();
+        let mut vars = cleartext_env();
+        assert!(
+            vars.iter().any(|(k, _)| *k == var),
+            "{var} is in the base set"
+        );
         vars.retain(|(k, _)| *k != var);
         let (status, stderr) = run_to_exit(&vars);
         let line = refusal_line(status, &stderr);
-        assert!(line.contains(var), "the refusal must name {var}: {line}");
+        assert!(
+            line.contains(var) && line.to_ascii_uppercase().contains("NOT SET"),
+            "the refusal must name {var}: {line}"
+        );
     }
 }
 
-/// Agent-prompt AP6: `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` name an
-/// address where nothing listens, and the boot still reaches the listener
-/// (lazy dial, ADR-0532). The tool error that follows is pinned in
+/// Agent-prompt, ADR-1851 step 3: a gateway with no `AGENT_PROMPT_HOST`
+/// no longer boots without the hop, and one with neither host nor port
+/// (the keys a values file that stated no `agentPrompt.host` would have left
+/// out) is refused naming the host.
+#[test]
+fn a_gateway_with_no_agent_prompt_host_or_port_refuses_boot_naming_the_host() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AGENT_PROMPT_HOST" && *k != "AGENT_PROMPT_PORT");
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("AGENT_PROMPT_HOST") && line.to_ascii_uppercase().contains("NOT SET"),
+        "the refusal must name AGENT_PROMPT_HOST: {line}"
+    );
+}
+
+/// Agent-prompt: `AGENT_PROMPT_HOST` and `AGENT_PROMPT_PORT` name an address
+/// where nothing listens, and the boot still reaches the listener (lazy dial,
+/// ADR-0532). The tool error that follows is pinned in
 /// `src/http/tests/agent_prompt_tools.rs`.
 #[test]
 fn an_agent_prompt_that_nothing_answers_does_not_stop_the_boot() {
-    let mut gateway = Booted::start(&with_agent_prompt());
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AGENT_PROMPT_PORT");
+    // Port 1: nothing listens there, and a refusal is immediate.
+    vars.push(("AGENT_PROMPT_PORT", "1"));
+    let mut gateway = Booted::start(&vars);
     let line = gateway.wait_for_line("the agent-prompt channel line", BOOT_DEADLINE, |l| {
         l.contains("agent-prompt channel ready")
     });
@@ -458,6 +453,20 @@ fn an_agent_prompt_that_nothing_answers_does_not_stop_the_boot() {
     );
     gateway.wait_until_listening();
     gateway.terminate();
+}
+
+/// `AGENT_PROMPT_PORT` is parsed as every other upstream port is.
+#[test]
+fn an_unparsable_agent_prompt_port_names_the_variable() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AGENT_PROMPT_PORT");
+    vars.push(("AGENT_PROMPT_PORT", "abc"));
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("AGENT_PROMPT_PORT is not a port number"),
+        "the refusal must name the variable: {line}"
+    );
 }
 
 /// The four variables of a configured audit (audit AU10): every one valid,
