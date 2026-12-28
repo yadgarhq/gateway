@@ -168,9 +168,9 @@ nil here and is refused too.
 {{- if and (kindIs "map" $queue) $queue.host (hasKey $queue "port") (not (kindIs "invalid" $queue.port)) }}
 {{- $checks = append $checks (dict "key" "queue.port" "value" $queue.port "min" 1 "max" 65535) }}
 {{- end }}
-{{- /* `agentPrompt.port` (agent-prompt AP6): checked as `wiki.port` is, only when `agentPrompt.host` is set (ADR-1851). */}}
+{{- /* `agentPrompt.port` (agent-prompt AP6, required since ADR-1851 step 3): checked when it is stated; `deployment.yaml`'s `required` refuses a render without it. */}}
 {{- $agentPrompt := .Values.agentPrompt | default dict }}
-{{- if and (kindIs "map" $agentPrompt) $agentPrompt.host (hasKey $agentPrompt "port") (not (kindIs "invalid" $agentPrompt.port)) }}
+{{- if and (kindIs "map" $agentPrompt) (hasKey $agentPrompt "port") (not (kindIs "invalid" $agentPrompt.port)) }}
 {{- $checks = append $checks (dict "key" "agentPrompt.port" "value" $agentPrompt.port "min" 1 "max" 65535) }}
 {{- end }}
 {{- /* `audit.port` (audit AU10): checked as `agentPrompt.port` is, only when `audit.host` is set (ADR-1851). */}}

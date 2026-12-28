@@ -326,7 +326,7 @@ async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, Too
             },
             wiki: Some(wiki),
             block: &closed_block(),
-            agent_prompt: None,
+            agent_prompt: &closed_agent_prompt(),
         },
         scope(),
         name,
@@ -385,11 +385,7 @@ fn each_wiki_tool_belongs_to_wiki_and_reads_are_reads() {
 #[test]
 fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
     // The other optional module configured, so only the wiki flag moves.
-    let with = |wiki| Optional {
-        wiki,
-        agent_prompt: true,
-        queue: true,
-    };
+    let with = |wiki| Optional { wiki, queue: true };
     let names = |wiki| -> Vec<String> {
         offered_definitions(with(wiki))
             .as_array()
@@ -431,7 +427,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
                     memory: sync(&closed_memory()),
                     wiki: None,
                     block: &closed_block(),
-                    agent_prompt: None,
+                    agent_prompt: &closed_agent_prompt(),
                 },
                 scope(),
                 name,
@@ -1115,11 +1111,7 @@ async fn every_wiki_rpc_states_its_deadline_and_answers_its_timeout() {
 /// offered; the five other wiki tools are.
 #[test]
 fn create_wiki_page_is_offered_only_where_a_queue_is_configured() {
-    let with = |queue| Optional {
-        wiki: true,
-        agent_prompt: true,
-        queue,
-    };
+    let with = |queue| Optional { wiki: true, queue };
     assert!(offered("create_wiki_page", with(true)));
     assert!(!offered("create_wiki_page", with(false)));
     for name in WIKI_TOOLS.iter().filter(|n| **n != "create_wiki_page") {
@@ -1164,7 +1156,7 @@ async fn a_create_wiki_page_with_no_queue_is_unknown_and_reaches_no_wiki() {
                     memory: sync(memory),
                     wiki: Some(wiki),
                     block: &closed_block(),
-                    agent_prompt: None,
+                    agent_prompt: &closed_agent_prompt(),
                 },
                 scope(),
                 name,

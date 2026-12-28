@@ -408,21 +408,22 @@ block:
     domain: ""
 
 # THE AGENT-PROMPT MODULE'S LOGIC TIER (agent-prompt AP6), the ninth gRPC
-# upstream and the third optional hop. ADR-1851 step 1: every `agentPrompt.*`
-# key lands optional, with no default host and no default port, so the parent
-# chart can pin this version before it states an `agentPrompt` block. With no
-# `agentPrompt.host`, nothing about `agent-prompt` renders: no AGENT_PROMPT_*
-# variable, no CA mount, and the gateway does not offer the seven agent-prompt
-# tools. A later step makes the keys required, as for `block`.
+# upstream, REQUIRED since ADR-1851 step 3 (step 1 landed every key optional so
+# the parent chart could pin it before stating them; the parent chart and argocd
+# now do). `agentPrompt.host`, `agentPrompt.port` and `agentPrompt.tls.enabled`
+# are each REQUIRED with no chart default, and a render without any of them
+# fails. With TLS on, `agentPrompt.tls.caSecret` (R-a) is required as well.
+# `agent-prompt` is reached only from the seven agent-prompt tools; the dial is
+# lazy, so one that is not deployed costs those tools a tool error and nothing
+# else, never the boot.
 #
 # Set `agentPrompt.host` (the agent-prompt Service, ADR-0705 R-c),
-# `agentPrompt.port` (the module port, 50052, as on the other hops) and
-# `agentPrompt.tls.enabled` together; the template refuses a host without the
-# other two. With TLS on, `agentPrompt.tls.caSecret` (R-a) is required as well.
+# `agentPrompt.port` (the module port, 50052, as on the other hops),
+# `agentPrompt.tls.enabled` and, with TLS on, `agentPrompt.tls.caSecret`.
 # None of the four is given a value here, by design.
 agentPrompt:
   # THE PER-REQUEST BOUND ON THIS HOP, in seconds (ADR-0925 Q-C1), rendered as
-  # AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS only when `agentPrompt.host` is set.
+  # AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS.
   # 14..=18, the `task` range, for `memory`'s reason. 16, the `task` value.
   requestTimeoutSeconds: 16
   tls:
@@ -434,7 +435,7 @@ agentPrompt:
     domain: ""
 
 # THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth gRPC upstream and the
-# fourth optional hop, reached only from `POST /admin/auth-events` (never an MCP
+# third optional hop, reached only from `POST /admin/auth-events` (never an MCP
 # tool, ADR-0492). ADR-1851 step 1: every `audit.*` key lands optional, with no
 # default host and no default port, so the parent chart and argocd can pin this
 # version before they state an `audit` block. With no `audit.host`, nothing

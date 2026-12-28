@@ -77,6 +77,14 @@ fn closed_block() -> crate::upstream::BlockUpstream {
     )
 }
 
+/// An `agent-prompt` upstream that never dials, for `memory`'s reason.
+fn closed_agent_prompt() -> crate::upstream::AgentPromptUpstream {
+    crate::upstream::AgentPromptUpstream::new(
+        tonic::transport::Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        Duration::from_secs(16),
+    )
+}
+
 fn sorted(names: &[&str]) -> Vec<String> {
     let mut out: Vec<String> = names.iter().map(|n| (*n).to_string()).collect();
     out.sort_unstable();
@@ -149,7 +157,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
             memory: sync(&closed_memory()),
             wiki: None,
             block: &closed_block(),
-            agent_prompt: None,
+            agent_prompt: &closed_agent_prompt(),
         },
         Scope::default(),
         "admin_create_user",
@@ -354,7 +362,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
             memory: sync(&closed_memory()),
             wiki: None,
             block: &closed_block(),
-            agent_prompt: None,
+            agent_prompt: &closed_agent_prompt(),
         },
         Scope::default(),
         name,
@@ -1187,7 +1195,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
                 memory: sync(&closed_memory()),
                 wiki: None,
                 block: &closed_block(),
-                agent_prompt: None,
+                agent_prompt: &closed_agent_prompt(),
             },
             Scope::default(),
             name,
@@ -1328,7 +1336,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
             memory: sync(&closed_memory()),
             wiki: None,
             block: &closed_block(),
-            agent_prompt: None,
+            agent_prompt: &closed_agent_prompt(),
         },
         Scope::default(),
         "find_tasks",
@@ -1409,7 +1417,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
                 memory: sync(&closed_memory()),
                 wiki: None,
                 block: &closed_block(),
-                agent_prompt: None,
+                agent_prompt: &closed_agent_prompt(),
             },
             scope,
             tool,

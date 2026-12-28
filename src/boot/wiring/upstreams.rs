@@ -1,7 +1,7 @@
 //! The ten gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
-//! `block` in [`super::block`] (block B6), and the optional `wiki`
-//! (`super::wiki`), `queue` (`super::queue`), `agent-prompt`
-//! (`super::agent_prompt`) and `audit` (`super::audit`), all collected in
+//! `block` in [`super::block`] (block B6) and `agent-prompt` in
+//! [`super::agent_prompt`], and the optional `wiki` (`super::wiki`), `queue`
+//! (`super::queue`) and `audit` (`super::audit`), all collected in
 //! [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
@@ -44,9 +44,7 @@ pub struct Transports {
     /// `None` when no queue is configured (ADR-1851); see `super::queue`.
     pub queue: Option<super::queue::Queue>,
     pub block: Option<upstream::UpstreamTls>,
-    /// `None` when no agent-prompt is configured (ADR-1851); see
-    /// `super::agent_prompt`.
-    pub agent_prompt: Option<super::agent_prompt::AgentPrompt>,
+    pub agent_prompt: Option<upstream::UpstreamTls>,
     /// `None` when no audit is configured (ADR-1851); see `super::audit`.
     pub audit: Option<super::audit::Audit>,
 }
@@ -78,7 +76,7 @@ pub struct Dialled {
     pub wiki: Option<WikiUpstream>,
     pub queue: Option<yadgar_gateway::http::Notices>,
     pub block: BlockUpstream,
-    pub agent_prompt: Option<AgentPromptUpstream>,
+    pub agent_prompt: AgentPromptUpstream,
     pub audit: Option<AuditUpstream>,
 }
 
@@ -207,7 +205,8 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
 
     // THE EIGHTH (block B6), whose configuration and dial are its own file.
     let block = super::block::dial(&tls.block).await?;
-    let agent_prompt = super::agent_prompt::dial(tls.agent_prompt.as_ref(), address).await?;
+    // THE NINTH (agent-prompt AP6, required since ADR-1851 step 3), likewise.
+    let agent_prompt = super::agent_prompt::dial(&tls.agent_prompt).await?;
     let audit = super::audit::dial(tls.audit.as_ref(), address).await?;
 
     Ok(Dialled {

@@ -16,6 +16,7 @@
 {{- if not (and (kindIs "map" .Values.tag.tls) (hasKey .Values.tag.tls "enabled") (kindIs "bool" .Values.tag.tls.enabled)) }}{{ fail "tag.tls.enabled must be set to true or false; it renders TAG_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.memory.tls) (hasKey .Values.memory.tls "enabled") (kindIs "bool" .Values.memory.tls.enabled)) }}{{ fail "memory.tls.enabled must be set to true or false; it renders MEMORY_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.block.tls) (hasKey .Values.block.tls "enabled") (kindIs "bool" .Values.block.tls.enabled)) }}{{ fail "block.tls.enabled must be set to true or false; it renders BLOCK_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if not (and (kindIs "map" .Values.agentPrompt.tls) (hasKey .Values.agentPrompt.tls "enabled") (kindIs "bool" .Values.agentPrompt.tls.enabled)) }}{{ fail "agentPrompt.tls.enabled must be set to true or false; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
   WIKI W6, THE OPTIONAL SIXTH HOP (ADR-1851 step 1, ADR-0845). Every `wiki.*`
   key is optional and `wiki.host` and `wiki.port` have no default, so a values
@@ -46,23 +47,19 @@
 {{- if and $queueOn (not $queueTlsStated) }}{{ fail "queue.tls.enabled must be set to true or false whenever queue.host is set; it renders QUEUE_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- $queueTls := and $queueOn $queue.tls.enabled -}}
 {{/*
-  AGENT-PROMPT AP6, THE OPTIONAL NINTH HOP (ADR-1851 step 1, ADR-0845), shaped
-  as `wiki` is. Every `agentPrompt.*` key is optional and `agentPrompt.host`
-  and `agentPrompt.port` have no default, so a values file with no
-  `agentPrompt.host` renders nothing about `agent-prompt`: no AGENT_PROMPT_*
-  variable and no CA mount, and the gateway then offers no agent-prompt tool.
-  Once `agentPrompt.host` is set, `agentPrompt.tls.enabled` must be a bool and
-  `agentPrompt.port` is required.
+  AGENT-PROMPT AP6, THE NINTH HOP, REQUIRED SINCE ADR-1851 STEP 3, shaped as
+  `block` is. Step 1 landed every `agentPrompt.*` key optional so the parent
+  chart could pin it before stating them; the parent chart (chart#155) and
+  argocd (argocd#356) now state them. `agentPrompt.host` and `agentPrompt.port`
+  have no default and are `required` below, `agentPrompt.tls.enabled` is
+  checked above and by the schema (ADR-0845), and `agentPrompt.tls.caSecret`
+  is `required` when TLS is on.
 */}}
-{{- $agentPrompt := .Values.agentPrompt | default dict -}}
-{{- $agentPromptOn := and (kindIs "map" $agentPrompt) $agentPrompt.host -}}
-{{- $agentPromptTlsStated := and (kindIs "map" $agentPrompt) (kindIs "map" $agentPrompt.tls) (hasKey $agentPrompt.tls "enabled") -}}
-{{- if and $agentPromptTlsStated (not (kindIs "bool" $agentPrompt.tls.enabled)) }}{{ fail "agentPrompt.tls.enabled must be true or false; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{- if and $agentPromptOn (not $agentPromptTlsStated) }}{{ fail "agentPrompt.tls.enabled must be set to true or false whenever agentPrompt.host is set; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{- $agentPromptTls := and $agentPromptOn $agentPrompt.tls.enabled -}}
+{{- $agentPrompt := .Values.agentPrompt -}}
+{{- $agentPromptTls := $agentPrompt.tls.enabled -}}
 {{/*
   AUDIT AU10, THE OPTIONAL TENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
-  `agentPrompt` is. Every `audit.*` key is optional and `audit.host` and
+  `agentPrompt` was. Every `audit.*` key is optional and `audit.host` and
   `audit.port` have no default, so a values file with no `audit.host` renders
   nothing about `audit`: no AUDIT_* variable and no CA mount, and
   `POST /admin/auth-events` then answers 503. Once `audit.host` is set,
@@ -698,18 +695,16 @@ spec:
               value: {{ .Values.block.tls.domain | quote }}
             {{- end }}
             {{- end }}
-            {{- if $agentPromptOn }}
             # THE AGENT-PROMPT MODULE'S LOGIC TIER (agent-prompt AP6), the ninth
-            # hop and the third optional hop (ADR-1851): where the seven
-            # agent-prompt tools are sent, and nothing else. Rendered only when
-            # `agentPrompt.host` is set; without it the gateway reads no
-            # AGENT_PROMPT_* variable and offers no agent-prompt tool. The dial
-            # is lazy (ADR-0532), so an absent `agent-prompt` costs those seven
-            # tools a tool error.
+            # hop, required since ADR-1851 step 3: where the seven agent-prompt
+            # tools are sent, and nothing else. The dial is lazy (ADR-0532), so
+            # an absent `agent-prompt` costs those seven tools a tool error.
+            # `agentPrompt.host` and `agentPrompt.port` have no chart default
+            # (ADR-0705 R-c), so both are `required` here.
             - name: AGENT_PROMPT_HOST
-              value: {{ $agentPrompt.host | quote }}
+              value: {{ required "agentPrompt.host names the agent-prompt service the seven agent-prompt tools are sent to and has no default; see the chart's values.yaml" $agentPrompt.host | quote }}
             - name: AGENT_PROMPT_PORT
-              value: {{ required "agentPrompt.port names the port of the agent-prompt service and has no default; set it (50052, the module port) whenever agentPrompt.host is set" .Values.agentPrompt.port | int64 | quote }}
+              value: {{ required "agentPrompt.port names the port of the agent-prompt service and has no default; set it (50052, the module port); see the chart's values.yaml" $agentPrompt.port | int64 | quote }}
             - name: AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS
               value: {{ required "agentPrompt.requestTimeoutSeconds is the per-request bound on the agent-prompt hop; see the chart's values.yaml" .Values.agentPrompt.requestTimeoutSeconds | quote }}
             - name: AGENT_PROMPT_TLS_ENABLED
@@ -730,10 +725,9 @@ spec:
               value: {{ $agentPrompt.tls.domain | quote }}
             {{- end }}
             {{- end }}
-            {{- end }}
             {{- if $auditOn }}
             # THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth hop and the
-            # fourth optional hop (ADR-1851): where `POST /admin/auth-events` is
+            # third optional hop (ADR-1851): where `POST /admin/auth-events` is
             # sent, and nothing else. Rendered only when `audit.host` is set;
             # without it the gateway reads no AUDIT_* variable and the route
             # answers 503. The dial is lazy (ADR-0532), so an absent `audit`
@@ -1566,7 +1560,7 @@ spec:
         {{- if $agentPromptTls }}
         - name: agent-prompt-ca
           secret:
-            # NO CHART DEFAULT (ADR-0705 R-a), as for wiki.
+            # NO CHART DEFAULT (ADR-0705 R-a), as for block.
             secretName: {{ required "agentPrompt.tls.caSecret holds the CA bundle agent-prompt is verified against, has no default, and must be set whenever agentPrompt.tls.enabled is; see the chart's values.yaml" .Values.agentPrompt.tls.caSecret }}
             optional: true
             items:

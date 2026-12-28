@@ -55,9 +55,9 @@ pub(super) fn definition(name: &str) -> Value {
 /// Every hop a tool reaches, as one deployment configured it.
 ///
 /// A struct rather than one argument per hop, so a module added later adds a
-/// field here rather than a ninth positional argument to [`call`]. `wiki` and
-/// `agent_prompt` are `None` where the deployment configured none, and their
-/// tools are then unknown (ADR-1851). [`MemoryHop::queued`] routes
+/// field here rather than a ninth positional argument to [`call`]. `wiki` is
+/// `None` where the deployment configured none, and its tools are then unknown
+/// (ADR-1851). [`MemoryHop::queued`] routes
 /// `create_memory` (queue QU8).
 #[derive(Clone, Copy)]
 pub struct Hops<'a> {
@@ -65,7 +65,7 @@ pub struct Hops<'a> {
     pub memory: MemoryHop<'a>,
     pub wiki: Option<&'a WikiUpstream>,
     pub block: &'a BlockUpstream,
-    pub agent_prompt: Option<&'a AgentPromptUpstream>,
+    pub agent_prompt: &'a AgentPromptUpstream,
 }
 
 /// Call one tool.
@@ -111,12 +111,7 @@ pub async fn call(
             wiki::call(wiki, hops.memory.queued, scope, name, args).await
         }
         Some("block") => block::call(hops.block, scope, name, args).await,
-        Some("agent-prompt") => {
-            let hop = hops
-                .agent_prompt
-                .ok_or_else(|| ToolError::Unknown(name.to_string()))?;
-            agent_prompt::call(hop, scope, name, args).await
-        }
+        Some("agent-prompt") => agent_prompt::call(hops.agent_prompt, scope, name, args).await,
         // `list_projects` is served by the gateway itself (`http::listing`)
         // and never reaches here; any other name is not a tool.
         _ => Err(ToolError::Unknown(name.to_string())),

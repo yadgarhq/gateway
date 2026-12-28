@@ -59,9 +59,8 @@ pub struct Wiring {
     /// block tools.
     pub block: BlockUpstream,
     /// The agent-prompt module's logic tier (agent-prompt AP6), called only
-    /// from the seven agent-prompt tools. `None` when the deployment set no
-    /// `AGENT_PROMPT_HOST` (ADR-1851).
-    pub agent_prompt: Option<AgentPromptUpstream>,
+    /// from the seven agent-prompt tools.
+    pub agent_prompt: AgentPromptUpstream,
     /// The audit module's logic tier (audit AU10), called only from
     /// `POST /admin/auth-events`. `None` when the deployment set no
     /// `AUDIT_HOST` (ADR-1851).

@@ -1,6 +1,6 @@
 """AUDIT AU10: THE OPTIONAL TENTH HOP (ADR-1851 step 1, ADR-0845, ADR-0705).
 
-Shaped as `test_agent_prompt_optional.py`. No estate sets `audit.host` yet, so
+Shaped as `test_wiki_optional.py`. No estate sets `audit.host` yet, so
 this release must render and boot exactly as before without it. Every `audit.*` key is optional, and
 `audit.host` and `audit.port` have no chart default. So a values
 file with no `audit.host` renders nothing about `audit`: no

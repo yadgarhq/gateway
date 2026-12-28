@@ -76,6 +76,18 @@ NATS_STATED = {"nats": {"tls": {"enabled": False}}}
 VALKEY_STATED = {"valkey": {"tls": {"enabled": False}}}
 
 
+# The ninth hop, required since ADR-1851 step 3 (`test_agent_prompt_required.py`):
+# `agentPrompt.host`, `.port` and `.tls` have no chart default, so every overlay
+# that renders the chart states them.
+AGENT_PROMPT_STATED = {
+    "agentPrompt": {
+        "host": "agent-prompt",
+        "port": 50052,
+        "tls": {"enabled": True, "caSecret": "agent-prompt-tls"},
+    }
+}
+
+
 def enabled(upstream: str) -> dict:
     """One dial stated with TLS on. `memory.host` and `memory.tls.caSecret` have
     no chart default (memory M6, ADR-0705 R-c and R-a), and nor have `block.host`
@@ -90,6 +102,7 @@ def others_enabled(upstream: str) -> dict:
     """The other upstreams satisfied, so only `upstream` is under test."""
     return {
         **{u: enabled(u) for u in UPSTREAMS if u != upstream},
+        **AGENT_PROMPT_STATED,
         **NATS_STATED,
         **VALKEY_STATED,
     }
@@ -98,6 +111,7 @@ def others_enabled(upstream: str) -> dict:
 def all_enabled() -> dict:
     return {
         **{u: enabled(u) for u in UPSTREAMS},
+        **AGENT_PROMPT_STATED,
         **NATS_STATED,
         **VALKEY_STATED,
     }

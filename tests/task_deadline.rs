@@ -41,6 +41,14 @@ fn closed_block() -> yadgar_gateway::upstream::BlockUpstream {
     )
 }
 
+/// An `agent-prompt` that never dials, for the same reason.
+fn closed_agent_prompt() -> yadgar_gateway::upstream::AgentPromptUpstream {
+    yadgar_gateway::upstream::AgentPromptUpstream::new(
+        Channel::from_static("http://127.0.0.1:1").connect_lazy(),
+        BOUND,
+    )
+}
+
 /// A server that accepts every connection and then says nothing, so the HTTP/2
 /// handshake never completes.
 async fn silent_task() -> std::net::SocketAddr {
@@ -89,7 +97,7 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
                     },
                     wiki: None,
                     block: &closed_block(),
-                    agent_prompt: None,
+                    agent_prompt: &closed_agent_prompt(),
                 },
                 Scope::default(),
                 name,

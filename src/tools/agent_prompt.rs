@@ -20,9 +20,10 @@
 //! `agentPrompt.requestTimeoutSeconds`, through [`super::bounded`], which sends
 //! it as `grpc-timeout` (ADR-1019), as the other module tools do.
 //!
-//! **OPTIONAL** (ADR-1851 step 1): with no `AGENT_PROMPT_HOST` the deployment
-//! offers none of the seven (`super::offered`), and [`super::call`] answers
-//! the unknown-tool error before this module is reached.
+//! **REQUIRED** (ADR-1851 step 3): the boot refuses a missing
+//! `AGENT_PROMPT_HOST`, so every deployment offers all seven
+//! (`super::offered`). An `agent-prompt` that does not answer costs these tools
+//! a tool error (the dial is lazy, ADR-0532).
 
 use serde_json::Value;
 

@@ -154,8 +154,8 @@ pub fn watch_set(
             // THE EIGHTH (block B6), for the third's reason. Unlike `wiki` and
             // `queue`, `block` is required, so only cleartext folds it away.
             &block,
-            // THE NINTH (agent-prompt AP6), for `wiki`'s reason: `None` where
-            // no agent-prompt is configured (ADR-1851).
+            // THE NINTH (agent-prompt AP6), for the eighth's reason: required
+            // since ADR-1851 step 3, so only cleartext folds it away.
             &agent_prompt,
             // THE TENTH (audit AU10), for `wiki`'s reason: `None` where no
             // audit is configured (ADR-1851).

@@ -290,7 +290,7 @@ fn sorted(paths: &[String]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn tools_list_advertises_the_task_memory_and_block_tools_and_list_projects_but_no_create_project(
+async fn tools_list_advertises_the_task_memory_block_and_agent_prompt_tools_and_list_projects_but_no_create_project(
 ) {
     let (status, body) = rpc("tools/list", Some(1)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -304,19 +304,26 @@ async fn tools_list_advertises_the_task_memory_and_block_tools_and_list_projects
     assert_eq!(
         names,
         [
+            "compose_agent_prelude",
+            "create_agent_prompt",
             "create_block",
             "create_memory",
             "create_task",
+            "edit_agent_prompt",
             "edit_block",
             "edit_memory",
             "edit_task",
+            "find_agent_prompt_versions",
+            "find_agent_prompts",
             "find_blocks",
             "find_memories",
             "find_tasks",
             "list_projects",
+            "read_agent_prompt",
             "read_blocks",
             "read_memory",
             "read_task",
+            "remove_agent_prompt",
             "remove_block",
             "remove_memory",
             "transition_task"

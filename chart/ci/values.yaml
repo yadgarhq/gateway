@@ -72,9 +72,9 @@ block:
     enabled: true
     caSecret: block-tls
 
-# Agent-prompt AP6 (ADR-1851 step 1): every `agentPrompt.*` key is optional
-# with no default host or port, and nothing renders without
-# `agentPrompt.host`. Stated here so the chart's own checks render the hop.
+# Agent-prompt AP6 (ADR-1851 step 3): `agentPrompt.host`, `.port` and
+# `.tls.enabled` have no default and are required, so the chart's own checks
+# state them.
 agentPrompt:
   host: agent-prompt
   port: 50052

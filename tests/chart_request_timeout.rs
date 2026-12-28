@@ -213,17 +213,14 @@ fn agent_prompt_takes_the_task_range_and_ships_16() {
     assert_eq!(set, ["16"], "agentPrompt.requestTimeoutSeconds must be 16");
 }
 
-/// Agent-prompt AP6, ADR-1851 step 1: `agentPrompt.tls.enabled` is a boolean
-/// and is NOT required yet. The template requires it only once
-/// `agentPrompt.host` is set.
+/// Agent-prompt AP6, ADR-1851 step 3: `agentPrompt.tls.enabled` is a boolean
+/// and is REQUIRED with no chart default (ADR-0845), as `block.tls.enabled` is.
 #[test]
-fn agent_prompt_tls_enabled_is_an_optional_boolean() {
+fn agent_prompt_tls_enabled_is_a_required_boolean() {
     let schema = schema();
     let tls = &schema["properties"]["agentPrompt"]["properties"]["tls"];
     assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
-    assert!(!tls["required"]
-        .as_array()
-        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+    assert_eq!(tls["required"], serde_json::json!(["enabled"]));
 }
 
 /// Audit AU10: `audit.requestTimeoutSeconds` is an integer, 14..=18, exactly
