@@ -176,3 +176,22 @@ fn a_host_with_an_injected_agent_prompt_port_refuses_boot() {
         "the refusal must name AGENT_PROMPT_PORT: {line}"
     );
 }
+
+/// `block` is a required hop too (ADR-1851 step 3), so the same collision
+/// applies: a Service named `block` injects `BLOCK_PORT=tcp://<ip>:<port>`, and
+/// the chart's explicit value normally overrides it. If the injected value did
+/// reach the gateway beside a configured `BLOCK_HOST`, the boot refuses naming
+/// the variable.
+#[test]
+fn a_host_with_an_injected_block_port_refuses_boot() {
+    let mut vars: Vec<(&str, &str)> = cleartext_env()
+        .into_iter()
+        .filter(|(k, _)| *k != "BLOCK_PORT")
+        .collect();
+    vars.push(("BLOCK_PORT", "tcp://10.0.0.1:50056"));
+    let line = refusal(&vars);
+    assert!(
+        line.contains("BLOCK_PORT is not a port number"),
+        "the refusal must name BLOCK_PORT: {line}"
+    );
+}
