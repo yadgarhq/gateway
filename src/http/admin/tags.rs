@@ -203,6 +203,7 @@ fn timed_out(state: &AppState, call: Call, endpoint: &'static str) -> Response {
 async fn curate(
     state: Arc<AppState>,
     headers: HeaderMap,
+    path: &str,
     body: Bytes,
     route: Route,
     call: Call,
@@ -220,6 +221,7 @@ async fn curate(
         verb,
         Ask::plain(),
         &headers,
+        path,
         request_id.clone(),
     )
     .await
@@ -268,6 +270,7 @@ pub(in crate::http) async fn admin_list_tags(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let route = Route {
@@ -290,7 +293,7 @@ pub(in crate::http) async fn admin_list_tags(
     }
     let request_id = crate::request_id();
     let call = Call::start(SERVICE, route.endpoint, route.kind, tel(request_id.clone()));
-    curate(state, headers, body, route, call, request_id).await
+    curate(state, headers, uri.path(), body, route, call, request_id).await
 }
 
 /// `tag.PromoteTag`, behind an attested administrator only.
@@ -298,6 +301,7 @@ pub(in crate::http) async fn admin_promote_tag(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let route = Route {
@@ -320,7 +324,7 @@ pub(in crate::http) async fn admin_promote_tag(
     }
     let request_id = crate::request_id();
     let call = Call::start(SERVICE, route.endpoint, route.kind, tel(request_id.clone()));
-    curate(state, headers, body, route, call, request_id).await
+    curate(state, headers, uri.path(), body, route, call, request_id).await
 }
 
 /// `tag.AliasTag`, behind an attested administrator only.
@@ -328,6 +332,7 @@ pub(in crate::http) async fn admin_alias_tag(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let route = Route {
@@ -350,7 +355,7 @@ pub(in crate::http) async fn admin_alias_tag(
     }
     let request_id = crate::request_id();
     let call = Call::start(SERVICE, route.endpoint, route.kind, tel(request_id.clone()));
-    curate(state, headers, body, route, call, request_id).await
+    curate(state, headers, uri.path(), body, route, call, request_id).await
 }
 
 /// `tag.RetireTag`, behind an attested administrator only.
@@ -358,6 +363,7 @@ pub(in crate::http) async fn admin_retire_tag(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let route = Route {
@@ -380,5 +386,5 @@ pub(in crate::http) async fn admin_retire_tag(
     }
     let request_id = crate::request_id();
     let call = Call::start(SERVICE, route.endpoint, route.kind, tel(request_id.clone()));
-    curate(state, headers, body, route, call, request_id).await
+    curate(state, headers, uri.path(), body, route, call, request_id).await
 }

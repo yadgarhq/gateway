@@ -3332,3 +3332,8 @@ mod session;
 /// Web W2: the one cookie reader and the closed route set `COOKIE_ROUTES`
 /// (ADR-1716 (2)-(4)), against an `iam` stub that records every token.
 mod cookie_scope;
+
+/// Web W2 follow-up: the cookie gate decides on the REAL request path, never on
+/// a D67 label, and the cookie value is in no log line and no record on an
+/// `/admin/*` route.
+mod cookie_gate;

@@ -174,6 +174,7 @@ pub(in crate::http) async fn admin_auth_events(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let kind = Kind::Read;
@@ -197,6 +198,7 @@ pub(in crate::http) async fn admin_auth_events(
         Verb::ListAuthEvents,
         Ask::plain(),
         &headers,
+        uri.path(),
         request_id.clone(),
     )
     .await

@@ -25,18 +25,19 @@ use crate::pb::yadgar::iam::v1::{
 
 /// The cookie's token. Distinctive, so a search of every log line and record
 /// for it cannot match anything else.
-const T: &str = "w2-cookie-token-7d3f0b";
+pub(super) const T: &str = "w2-cookie-token-7d3f0b";
 /// The bearer's token, a different one.
 const U: &str = "w2-bearer-token-91ac2e";
 const ADMIN: &str = "yadgar:user:0192f0a0-0000-7000-8000-00000000ad31";
-const LIST: &str = "/admin/list-credentials";
-const LIST_BODY: &str = r#"{"user_id":"yadgar:user:0192f0a0-0000-7000-8000-00000000ad31"}"#;
+pub(super) const LIST: &str = "/admin/list-credentials";
+pub(super) const LIST_BODY: &str =
+    r#"{"user_id":"yadgar:user:0192f0a0-0000-7000-8000-00000000ad31"}"#;
 const BOOTSTRAP_HEADER: &str = "x-yadgar-bootstrap-token";
 const BOOTSTRAP_SECRET: &str = "w2-bootstrap-secret";
 
 /// Every token `iam` was asked to resolve, in order.
 #[derive(Default)]
-struct Seen(Mutex<Vec<String>>);
+pub(super) struct Seen(pub(super) Mutex<Vec<String>>);
 
 struct RecordingIam(Arc<Seen>);
 
@@ -102,7 +103,7 @@ recording_iam_service! {
 
 /// A fresh gateway attesting through a [`RecordingIam`], with the bootstrap
 /// token configured when `bootstrap` is set.
-async fn gateway(bootstrap: bool) -> (Arc<AppState>, Arc<Seen>) {
+pub(super) async fn gateway(bootstrap: bool) -> (Arc<AppState>, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
     let incoming =
         tonic::transport::server::TcpIncoming::bind("127.0.0.1:0".parse().expect("addr"))
@@ -132,7 +133,12 @@ async fn gateway(bootstrap: bool) -> (Arc<AppState>, Arc<Seen>) {
 
 /// One request. On `/` it carries the MCP headers a `tools/call` of
 /// `find_tasks` needs, and an empty body there is replaced by [`mcp_body`].
-fn request(method: Method, path: &str, headers: &[(&str, &str)], body: &str) -> HttpRequest<Body> {
+pub(super) fn request(
+    method: Method,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> HttpRequest<Body> {
     let mut req = HttpRequest::builder()
         .method(method)
         .uri(path)
@@ -171,7 +177,7 @@ fn mcp_body() -> String {
 }
 
 /// Status and raw body, which is the answer a caller can compare.
-async fn send(state: &Arc<AppState>, req: HttpRequest<Body>) -> (StatusCode, String) {
+pub(super) async fn send(state: &Arc<AppState>, req: HttpRequest<Body>) -> (StatusCode, String) {
     let resp = router(Arc::clone(state))
         .oneshot(req)
         .await
@@ -194,7 +200,7 @@ async fn fresh(
     (got, asked)
 }
 
-fn cookie(token: &str) -> String {
+pub(super) fn cookie(token: &str) -> String {
     format!("__Host-yadgar-session={token}")
 }
 
@@ -202,7 +208,7 @@ fn bearer(token: &str) -> String {
     format!("Bearer {token}")
 }
 
-const SESSION: (&str, &str) = ("x-yadgar-session", "1");
+pub(super) const SESSION: (&str, &str) = ("x-yadgar-session", "1");
 
 /// Criteria 1 and 8: the cookie, in one field or in the second of two, gets
 /// the bearer's answer, and `iam` resolves the cookie's token.
