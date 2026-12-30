@@ -59,6 +59,73 @@ fn version() -> String {
     }
 }
 
+/// Every proto file compiled, in the order they were listed inline in `main`.
+///
+/// Every file, not just the entry point: prost generates only for the files it is given, and
+/// taskapi.proto merely IMPORTING common.proto does not produce a module for it. A constant so
+/// that `main` keeps room under the complexity hook's function ceiling (yaadgar 1436 item 6).
+const PROTOS: &[&str] = &[
+    "proto/yadgar/common/v1/common.proto",
+    "proto/yadgar/task/v1/task.proto",
+    "proto/yadgar/taskapi/v1/taskapi.proto",
+    "proto/yadgar/iam/v1/iam.proto",
+    // THE REGISTRY (ledger 881). ONE FILE HOLDS BOTH TIERS — `ProjectService`, which this
+    // gateway calls, and `ProjectDbService`, which is `project`'s own upstream — so compiling
+    // it mints a client for a service nothing here dials. That is unavoidable rather than
+    // accepted lightly: prost generates per FILE, and the two tiers share one file because the
+    // storage boundary took the package first, which `project.proto` explains in its own
+    // words. The unused client costs generated code in `OUT_DIR` and nothing in behaviour;
+    // splitting the contract to avoid it is the breaking change D16's gate refuses.
+    "proto/yadgar/project/v1/project.proto",
+    // THE TAG MODULE (tag S8). `tag.proto` is compiled for the `Tag`, `TagStatus` and
+    // `ResolvedTag` messages `tagapi.proto` reuses; its `TagDbService` client goes unused for
+    // the reason given on `project.proto` above. `tagapi.proto` is the `TagService` the four
+    // `/admin/*-tag` routes call.
+    "proto/yadgar/tag/v1/tag.proto",
+    "proto/yadgar/tagapi/v1/tagapi.proto",
+    // THE RECALL SCORE KINDS: `memory.proto` imports `recall.proto` from proto v13 (`ScoreKind`).
+    "proto/yadgar/recall/v1/recall.proto",
+    // THE MEMORY MODULE (memory M6). `memory.proto` is compiled for
+    // the `Memory` and `MemorySummary` messages `memoryapi.proto`
+    // reuses; its `MemoryDbService` client goes unused for the reason
+    // given on `project.proto` above. `memoryapi.proto` is the
+    // `MemoryService` the five memory tools call.
+    "proto/yadgar/memory/v1/memory.proto",
+    "proto/yadgar/memoryapi/v1/memoryapi.proto",
+    // THE WIKI MODULE (wiki W6). `wiki.proto` is compiled for the
+    // `WikiPage` and summary messages `wikiapi.proto` reuses; its
+    // `WikiDbService` client goes unused for the reason given on
+    // `project.proto` above. `wikiapi.proto` is the `WikiService`
+    // the six wiki tools call.
+    "proto/yadgar/wiki/v1/wiki.proto",
+    "proto/yadgar/wikiapi/v1/wikiapi.proto",
+    // THE QUEUE MODULE (queue QU8). `queue.proto` is compiled for
+    // the `Notice` message `queueapi.proto` reuses; its
+    // `QueueDbService` client goes unused for the reason given on
+    // `project.proto` above. `queueapi.proto` is the `QueueService`
+    // whose `DeliverNotices` the notice attach calls; its
+    // `WriteSinkService` is `write`'s hop and goes unused here.
+    "proto/yadgar/queue/v1/queue.proto",
+    "proto/yadgar/queueapi/v1/queueapi.proto",
+    // THE BLOCK MODULE (block B6). `block.proto` is compiled for the
+    // `Block`, `BlockSummary` and `Ambiguous` messages
+    // `blockapi.proto` reuses; its `BlockDbService` client goes
+    // unused, as `MemoryDbService`'s does. `blockapi.proto` is the
+    // `BlockService` the five block tools call.
+    "proto/yadgar/block/v1/block.proto",
+    "proto/yadgar/blockapi/v1/blockapi.proto",
+    // THE AGENT-PROMPT MODULE (agent-prompt AP6), as block's above:
+    // `AgentPromptService` is what the seven agent-prompt tools call.
+    "proto/yadgar/agentprompt/v1/agentprompt.proto",
+    "proto/yadgar/agentpromptapi/v1/agentpromptapi.proto",
+    // THE AUDIT MODULE (audit AU10), as block's: `AuditService` serves /admin/auth-events.
+    "proto/yadgar/audit/v1/audit.proto",
+    "proto/yadgar/auditapi/v1/auditapi.proto",
+    // THE ADR MODULE (adr S7), as block's: `AdrService` is what the five adr tools call.
+    "proto/yadgar/adr/v1/adr.proto",
+    "proto/yadgar/adrapi/v1/adrapi.proto",
+];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=proto");
     println!("cargo:rerun-if-env-changed=PROTOC_INCLUDE");
@@ -110,72 +177,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ".yadgar.telemetry.v1",
             "::yadgar_telemetry::pb::yadgar::telemetry::v1",
         )
-        // Every file, not just the entry point: prost generates only for the
-        // files it is given, and taskapi.proto merely IMPORTING common.proto does
-        // not produce a module for it.
-        .compile_protos(
-            &[
-                "proto/yadgar/common/v1/common.proto",
-                "proto/yadgar/task/v1/task.proto",
-                "proto/yadgar/taskapi/v1/taskapi.proto",
-                "proto/yadgar/iam/v1/iam.proto",
-                // THE REGISTRY (ledger 881). ONE FILE HOLDS BOTH TIERS — `ProjectService`, which this
-                // gateway calls, and `ProjectDbService`, which is `project`'s own upstream — so compiling
-                // it mints a client for a service nothing here dials. That is unavoidable rather than
-                // accepted lightly: prost generates per FILE, and the two tiers share one file because the
-                // storage boundary took the package first, which `project.proto` explains in its own
-                // words. The unused client costs generated code in `OUT_DIR` and nothing in behaviour;
-                // splitting the contract to avoid it is the breaking change D16's gate refuses.
-                "proto/yadgar/project/v1/project.proto",
-                // THE TAG MODULE (tag S8). `tag.proto` is compiled for the `Tag`, `TagStatus` and
-                // `ResolvedTag` messages `tagapi.proto` reuses; its `TagDbService` client goes unused for
-                // the reason given on `project.proto` above. `tagapi.proto` is the `TagService` the four
-                // `/admin/*-tag` routes call.
-                "proto/yadgar/tag/v1/tag.proto",
-                "proto/yadgar/tagapi/v1/tagapi.proto",
-                // THE RECALL SCORE KINDS: `memory.proto` imports `recall.proto` from proto v13 (`ScoreKind`).
-                "proto/yadgar/recall/v1/recall.proto",
-                // THE MEMORY MODULE (memory M6). `memory.proto` is compiled for
-                // the `Memory` and `MemorySummary` messages `memoryapi.proto`
-                // reuses; its `MemoryDbService` client goes unused for the reason
-                // given on `project.proto` above. `memoryapi.proto` is the
-                // `MemoryService` the five memory tools call.
-                "proto/yadgar/memory/v1/memory.proto",
-                "proto/yadgar/memoryapi/v1/memoryapi.proto",
-                // THE WIKI MODULE (wiki W6). `wiki.proto` is compiled for the
-                // `WikiPage` and summary messages `wikiapi.proto` reuses; its
-                // `WikiDbService` client goes unused for the reason given on
-                // `project.proto` above. `wikiapi.proto` is the `WikiService`
-                // the six wiki tools call.
-                "proto/yadgar/wiki/v1/wiki.proto",
-                "proto/yadgar/wikiapi/v1/wikiapi.proto",
-                // THE QUEUE MODULE (queue QU8). `queue.proto` is compiled for
-                // the `Notice` message `queueapi.proto` reuses; its
-                // `QueueDbService` client goes unused for the reason given on
-                // `project.proto` above. `queueapi.proto` is the `QueueService`
-                // whose `DeliverNotices` the notice attach calls; its
-                // `WriteSinkService` is `write`'s hop and goes unused here.
-                "proto/yadgar/queue/v1/queue.proto",
-                "proto/yadgar/queueapi/v1/queueapi.proto",
-                // THE BLOCK MODULE (block B6). `block.proto` is compiled for the
-                // `Block`, `BlockSummary` and `Ambiguous` messages
-                // `blockapi.proto` reuses; its `BlockDbService` client goes
-                // unused, as `MemoryDbService`'s does. `blockapi.proto` is the
-                // `BlockService` the five block tools call.
-                "proto/yadgar/block/v1/block.proto",
-                "proto/yadgar/blockapi/v1/blockapi.proto",
-                // THE AGENT-PROMPT MODULE (agent-prompt AP6), as block's above:
-                // `AgentPromptService` is what the seven agent-prompt tools call.
-                "proto/yadgar/agentprompt/v1/agentprompt.proto",
-                "proto/yadgar/agentpromptapi/v1/agentpromptapi.proto",
-                // THE AUDIT MODULE (audit AU10), as block's: `AuditService` serves /admin/auth-events.
-                "proto/yadgar/audit/v1/audit.proto",
-                "proto/yadgar/auditapi/v1/auditapi.proto",
-                // THE ADR MODULE (adr S7), as block's: `AdrService` is what the five adr tools call.
-                "proto/yadgar/adr/v1/adr.proto",
-                "proto/yadgar/adrapi/v1/adrapi.proto",
-            ],
-            &includes[..],
-        )?;
+        .compile_protos(PROTOS, &includes[..])?;
     Ok(())
 }
