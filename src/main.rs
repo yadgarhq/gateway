@@ -55,6 +55,27 @@
 //! else today**: `dial` exports no metric for the never-resolved state, no chart
 //! here ships a `PrometheusRule`, and nothing ships logs off the node. The
 //! signal exists and is not yet alertable.
+//!
+//! **WHY THE RECORDER IS FIRST (the prose that used to sit above `install_prometheus` in `run`).**
+//! THAT IS NOT HYPOTHETICAL. The call used to sit seven lines BELOW the `boot::wiring` await.
+//! `Registry::start` sets `yadgar_gateway_project_registry_loaded` to `0` from inside that
+//! await, so the gauge reached a scrape ONLY once the registry had loaded and a replica whose
+//! registry had never loaded was indistinguishable from one nobody scraped — the exact failure
+//! that gauge's own comment forbids. The absent series is also why the gateway spent a release
+//! dialling `project` on `project-db`'s port with nothing saying so. `tests/boot_ordering.rs`
+//! is the guard; a scrape of a replica that never loaded is the proof.
+//!
+//! FIRST, rather than merely above `boot::wiring`, because "above the one phase that publishes
+//! at boot today" has to be re-derived every time a phase is added — and stating the constraint
+//! at one call site demonstrably did not generalise to the next one. Nothing in `run` before the
+//! call depends on a boot phase: the address is one environment variable, and
+//! `install_prometheus` binds a listener and installs the global recorder. Two consequences,
+//! both accepted: "metrics endpoint listening" is now the first line of the boot log, and an
+//! unparseable METRICS_LISTEN fails the boot before the attestation source is resolved.
+//!
+//! The BINARY installs the exporter, never the library — a library that installs one picks the
+//! backend for every service linking it. A failure is logged and ignored: telemetry must never
+//! fail a call (D67), and that rule covers the metrics endpoint too.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -98,29 +119,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // PHASE 0: THE METRICS RECORDER, BEFORE EVERY OTHER PHASE (ADR-0677).
     //
     // NOTHING BELOW THIS LINE MAY MOVE ABOVE IT. `metrics::gauge!` and `metrics::counter!` are
-    // accepted whenever no recorder is installed and then DISCARDED SILENTLY — no error, no log
-    // line, no panic. A component wired before this call therefore publishes its boot value into
-    // nothing, and the series never registers at all.
-    //
-    // THAT IS NOT HYPOTHETICAL. This call used to sit seven lines BELOW the `boot::wiring` await.
-    // `Registry::start` sets `yadgar_gateway_project_registry_loaded` to `0` from inside that
-    // await, so the gauge reached a scrape ONLY once the registry had loaded and a replica whose
-    // registry had never loaded was indistinguishable from one nobody scraped — the exact failure
-    // that gauge's own comment forbids. The absent series is also why the gateway spent a release
-    // dialling `project` on `project-db`'s port with nothing saying so. `tests/boot_ordering.rs`
-    // is the guard; a scrape of a replica that never loaded is the proof.
-    //
-    // FIRST, rather than merely above `boot::wiring`, because "above the one phase that publishes
-    // at boot today" has to be re-derived every time a phase is added — and stating the constraint
-    // at one call site demonstrably did not generalise to the next one. Nothing here depends on a
-    // boot phase: the address is one environment variable, and `install_prometheus` binds a
-    // listener and installs the global recorder. Two consequences, both accepted: "metrics endpoint
-    // listening" is now the first line of the boot log, and an unparseable METRICS_LISTEN fails the
-    // boot before the attestation source is resolved.
-    //
-    // The BINARY installs the exporter, never the library — a library that installs one picks the
-    // backend for every service linking it. A failure is logged and ignored: telemetry must never
-    // fail a call (D67), and that rule covers the metrics endpoint too.
+    // accepted whenever no recorder is installed and then DISCARDED SILENTLY. The history, and why
+    // it is FIRST rather than merely above `boot::wiring`, is in the module docs. The BINARY
+    // installs the exporter, never the library; a failure is logged and ignored (D67).
     let metrics_addr: SocketAddr = env_required("METRICS_LISTEN")?
         .parse()
         .map_err(|e| format!("METRICS_LISTEN is not a host:port address: {e}"))?;
@@ -192,6 +193,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         broadcast,
     });
 
+    serve_state(state, broker, ttl, watch_inputs, schedule).await?;
+
+    Ok(())
+}
+
+/// The tail of the boot: warm the limiter, start invalidation, serve, and stop the warm-up.
+///
+/// Moved out of `run` unchanged (yaadgar 1436 item 6) so `run` keeps room under the complexity
+/// hook's function ceiling. The order is the one `run` had: warm, invalidation, serve, abort.
+async fn serve_state(
+    state: Arc<AppState>,
+    broker: Option<yadgar_gateway::invalidate::Broker>,
+    ttl: std::time::Duration,
+    watch_inputs: yadgar_gateway::rotate::Inputs,
+    schedule: yadgar_gateway::rotate::Schedule,
+) -> Result<(), Box<dyn std::error::Error>> {
     // SPAWNED, NEVER AWAITED (D69/ADR-0555, ledger 1430): `Limiter::warm` gives the cache
     // connection a head start in the background, but this boot must not wait on a downstream any
     // more than it ever did — `tokio::spawn` returns at once. A Valkey that is down at boot is
