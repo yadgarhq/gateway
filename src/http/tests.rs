@@ -3311,6 +3311,14 @@ mod agent_prompt_tools;
 /// pinned byte for byte.
 mod tools_list;
 
+/// Audit AU9: the attributed `source_addr` on `/auth/login` and `/auth/enrol`,
+/// as the `iam` stub receives it (D72, ADR-0520).
+mod auth_source;
+
+/// Audit AU9: no address in any tracing event or `Call` record (D72), the
+/// behavioural gate and the source-walk tripwire.
+mod telemetry_boundary;
+
 /// Audit AU10: `POST /admin/auth-events` against an `audit` stub, an
 /// unreachable one and none (ADR-1698 AQ4, ADR-1851). At the plan's path,
 /// mounted here so it reaches this file's harness.

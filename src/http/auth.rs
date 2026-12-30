@@ -132,10 +132,9 @@ pub(super) async fn login(
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        // proto v11.0.0's attributed address (ADR-0972). Not sent yet: the
-        // gateway sent none before this field existed, and wiki W6 changes
-        // nothing on the login path.
-        source_addr: None,
+        // The attributed address (AU9, D72), from AU1's boundary. iam writes
+        // it to the audit outbox and nowhere else; see [`attributed_addr`].
+        source_addr: attributed_addr(&state, peer, &headers),
     };
     // A DEADLINE, because this is the first surface reachable with no credential.
     // An `iam` that accepts the connection and then stalls would otherwise hold
@@ -344,8 +343,8 @@ pub(super) async fn enrol(
         idempotency: Some(Idempotency {
             key: crate::idempotency_key(),
         }),
-        // As on `login`: not sent yet.
-        source_addr: None,
+        // As on `login` (AU9): the attributed address, or absent.
+        source_addr: attributed_addr(&state, peer, &headers),
     };
     // A DEADLINE, for the reason on `login`'s: this is reachable with no
     // credential, so a stalled `iam` would otherwise let an unauthenticated caller
@@ -396,6 +395,22 @@ pub(super) async fn enrol(
         ..Default::default()
     });
     text(StatusCode::OK, &rendered)
+}
+
+/// The address `iam` records for this attempt, or `None` (AU9, D72).
+///
+/// **THE SAME RESOLUTION [`guard`] RUNS**, on the same inputs: AU1's
+/// boundary, the socket peer and `X-Forwarded-For`. `attributed()`, NEVER
+/// `key()`: `key()` also yields `Observed`, the proxy in front of everybody,
+/// which is honest as a throttle key and false as a record of who signed in
+/// (ADR-0520). An undeclared boundary, an untrusted peer or a short chain is
+/// `None` and never `Some("")`. The value goes on the request and NOWHERE
+/// ELSE: no log line, span or `Call` record may carry it (D72;
+/// `src/http/tests/telemetry_boundary.rs`).
+fn attributed_addr(state: &AppState, peer: Option<IpAddr>, headers: &HeaderMap) -> Option<String> {
+    Source::resolve(&state.trust, peer, headers)
+        .attributed()
+        .map(|addr| addr.to_string())
 }
 
 /// `body` with the credential's `expires_at` in RFC 3339, when `iam` sent one
