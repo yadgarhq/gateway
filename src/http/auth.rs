@@ -55,16 +55,23 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
 /// `iam`. It maps `e.code()` and logs `e`: the real code and message go to the
 /// log, where an operator can read them and a caller cannot.
 ///
-/// The THREE 400s below are the exception, and are not one in substance. They
+/// The FOUR 400s below are the exception, and are not one in substance. They
 /// are raised before the request is sent, so they describe THIS server's reading
 /// of the caller's own JSON and can disclose nothing about a password nobody has
 /// checked yet. In order: unparseable JSON, an absent `username` or `password`,
-/// and a `label` past what the store will hold (see [`label_ok`]).
+/// a `label` past what the store will hold (see [`label_ok`]), and a `session`
+/// key that is not `true` or lacks its header (see [`session::refused`]).
 ///
-/// **THE THIRD ONE IS NEWER THAN THE OTHER TWO AND IT IS WHY THIS COUNT IS
+/// **THE SESSION OPT-IN (web W1, ADR-1716 (1)).** A login with `"session":
+/// true` gets the same 200 with the token moved out of the body and into the
+/// session cookie, which [`session::answer`] sets. Without the key, every byte
+/// of the answer is what it was. A refusal is the same refusal either way: the
+/// opt-in changes only the success.
+///
+/// **THE LAST TWO ARE NEWER THAN THE FIRST TWO AND THEY ARE WHY THIS COUNT IS
 /// SPELLED OUT.** This comment said "the two 400s" while there were three, which
 /// is how an enumeration that reads as complete stops being one. The property is
-/// what matters and it is unchanged: each of the three is REQUEST-ONLY —
+/// what matters and it is unchanged: each of the four is REQUEST-ONLY —
 /// answerable from the caller's own bytes, with no dependence on stored state —
 /// which is precisely what makes a sharp status safe here and unsafe on anything
 /// [`opaque_status`] sees. A check that needed to know whether a username exists
@@ -111,7 +118,7 @@ pub(super) async fn login(
     // HMAC and states no bound, so a refusal here would be one no upstream has —
     // and a length-keyed 400 on this path is an account-enumeration oracle the
     // moment it correlates with anything about who exists.
-    if let Some(refusal) = label_ok(&req) {
+    if let Some(refusal) = label_ok(&req).or_else(|| session::refused(&req, &headers)) {
         call.fail("INVALID_ARGUMENT");
         return refusal;
     }
@@ -178,9 +185,10 @@ pub(super) async fn login(
     // value nothing reads is a value that only widens what a successful
     // response discloses. `expires_at` is read: the client stores it and
     // explains a 401 after it (ADR-0972 (3)).
-    let rendered = with_expiry(json!({ "token": resp.token }), resp.expires_at).to_string();
+    let rendered = with_expiry(session::shown(&req, &resp.token), resp.expires_at).to_string();
+    let (answer, status) = session::answer(&req, &resp.token, text(StatusCode::OK, &rendered));
     call.finish(Outcome {
-        status: "OK",
+        status,
         encoded_bytes: Some(rendered.len() as u64),
         // DELIBERATELY EMPTY, unlike every other record in this file. `payload`
         // is stored in the wide event, and the payload here is a bearer token
@@ -190,7 +198,7 @@ pub(super) async fn login(
         rows: 1,
         ..Default::default()
     });
-    text(StatusCode::OK, &rendered)
+    answer
 }
 
 /// An enrolment secret and a chosen password to a token (D72, D73).

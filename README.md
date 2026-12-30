@@ -35,14 +35,14 @@ cutoff.
 
 Consequences here:
 
-|                   |                                                                                                                                                                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Statelessness     | No session is minted or echoed. Any replica serves any request; no affinity, which is what D47 assumed.                                                                                                                                                                     |
-| One MCP endpoint  | `POST /`. GET and DELETE get `405` — there is no stream in this revision for a GET to open. `POST /auth/login`, `POST /auth/enrol`, `GET /auth/whoami` and the ten `POST /admin/*` verbs are the non-MCP paths. **An administrative verb is never an MCP tool** (ADR-0492). |
-| `server/discover` | Implemented, because the spec says servers MUST. It replaces the handshake a stateless protocol has nowhere to keep.                                                                                                                                                        |
-| Three headers     | `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` mirror the body's `_meta` and are cross-checked. Disagreement is `-32020 HeaderMismatch`.                                                                                                                               |
-| `resultType`      | Required on every result. This server only returns `complete`.                                                                                                                                                                                                              |
-| Origin            | Validated; an invalid one gets `403`. **This is not authentication** — it stops a browser page, not a client that sets its own headers.                                                                                                                                     |
+|                   |                                                                                                                                                                                                                                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Statelessness     | No session is minted or echoed. Any replica serves any request; no affinity, which is what D47 assumed.                                                                                                                                                                                          |
+| One MCP endpoint  | `POST /`. GET and DELETE get `405` — there is no stream in this revision for a GET to open. `POST /auth/login`, `POST /auth/enrol`, `GET /auth/whoami`, `POST /auth/logout` and the ten `POST /admin/*` verbs are the non-MCP paths. **An administrative verb is never an MCP tool** (ADR-0492). |
+| `server/discover` | Implemented, because the spec says servers MUST. It replaces the handshake a stateless protocol has nowhere to keep.                                                                                                                                                                             |
+| Three headers     | `MCP-Protocol-Version`, `Mcp-Method` and `Mcp-Name` mirror the body's `_meta` and are cross-checked. Disagreement is `-32020 HeaderMismatch`.                                                                                                                                                    |
+| `resultType`      | Required on every result. This server only returns `complete`.                                                                                                                                                                                                                                   |
+| Origin            | Validated; an invalid one gets `403`. **This is not authentication** — it stops a browser page, not a client that sets its own headers.                                                                                                                                                          |
 
 ### The task tools
 
@@ -453,6 +453,24 @@ as every other problem, so it is not a third thing to keep opaque.
 No rate limit and no audit record. Both are absent org-wide rather than skipped
 here; D74's buckets key on a user and a login has none yet.
 
+**The browser session opt-in (web W1, ADR-1716 (1); ADR-1713 UQ5 and UQ8).** A
+login whose body adds `"session": true` and whose request carries the header
+`X-Yadgar-Session: 1` gets the same `200` with the token moved out of the body:
+
+```text
+Set-Cookie: __Host-yadgar-session=<token>; HttpOnly; Secure; SameSite=Strict; Path=/
+{"expires_at": "…"}        (or {} when iam set no expiry; never "token")
+```
+
+The cookie is a session cookie: no `Max-Age`, `Expires` or `Domain`. `Secure` is
+written unconditionally, so a browser on an `http://` origin cannot hold it
+(UQ15, ADR-1715). Any other value of `session` (`false`, `"true"`, `1`, `null`),
+or `true` without the header, is a `400` before `iam` is asked. Without the key
+the answer is unchanged, byte for byte, and a refusal is the same refusal with or
+without it. A minted token that is not a valid cookie value (RFC 6265
+`cookie-octet`) is refused with the opaque `503` and never escaped. Nothing on
+this path reads the cookie; W2 reads it on a closed route set.
+
 ### `POST /auth/enrol`
 
 The other unauthenticated path (D73). An admin creates the account and hands over
@@ -698,6 +716,25 @@ It passes the same `guard` as the other non-MCP routes: the `Origin` check, then
 source-address bucket at `credentialLimits` rates under its own `auth/whoami` key,
 so it never spends login's budget.
 
+### `POST /auth/logout`
+
+Web W1 (ADR-1716 (5); ADR-1713 UQ7). Clears the browser session cookie and
+revokes nothing:
+
+```sh
+curl -sS -i -X POST -H 'X-Yadgar-Session: 1' https://<gateway-host>/auth/logout
+# 204
+# Set-Cookie: __Host-yadgar-session=; Max-Age=0; HttpOnly; Secure; SameSite=Strict; Path=/
+```
+
+The answer is the same with or without a cookie: the route reads no cookie, no
+body and no credential, and calls `iam` for nothing. The credential the cookie
+held stays live until it expires or an administrator revokes it; a revoke on
+logout is a stage R gate. Without `X-Yadgar-Session: 1` it answers `400` and sets
+no cookie, so a cross-site form cannot sign a browser out. Any method but `POST`
+is `405`. It passes the same `guard` as the other non-MCP routes, under its own
+`auth/logout` key at `credentialLimits` rates.
+
 ## Configuration
 
 | Variable                                                                                                                                                                                                                             | required? — and what the chart renders                                                                                                                                                                                     |                                                                                                                                                                                                                                                                                                           |
@@ -748,7 +785,7 @@ so it never spends login's budget.
 | `NATS_TLS_CLIENT_CERT_FILE` / `NATS_TLS_CLIENT_KEY_FILE`                                                                                                                                                                             | unset; rendered with `NATS_TLS_ENABLED=1` when `clientCertificate.secret` is set                                                                                                                                           | the same `gateway-client-tls` leaf the gRPC hops present, so a broker at `clientAuth: required` can verify this gateway. Both or neither; unreadable EXITS. `NATS_TLS_DOMAIN` is refused: async-nats verifies the `NATS_URL` host                                                                         |
 | `YADGAR_TRUSTED_PROXY_HOPS`                                                                                                                                                                                                          | always rendered, empty included; UNSET is the declared `Undeclared` state (an argued ADR-0569 exception)                                                                                                                   | how many proxies append to `X-Forwarded-For` in front. Unset RECORDS NO SOURCE ADDRESS; a non-number EXITS at boot                                                                                                                                                                                        |
 | `YADGAR_TRUSTED_PROXY_CIDRS`                                                                                                                                                                                                         | required, empty allowed; always rendered from `sourceAddress.trustedProxyCidrs`, comma-separated                                                                                                                           | which peers may be those proxies (CIDRs, IPv4 or IPv6, ADR-0520). `X-Forwarded-For` is read only when the socket peer is inside one. Set with the hop count or not at all: either alone, or ranges beside 0 hops, EXITS at boot; an entry that is not a CIDR EXITS naming it                              |
-| `YADGAR_LOGIN_RATE_LIMIT`                                                                                                                                                                                                            | required — from `credentialLimits.attributed`                                                                                                                                                                              | `<rate>:<burst>` for `/auth/login`, `/auth/enrol` and `/auth/whoami` (each its own bucket), per ATTRIBUTABLE client address                                                                                                                                                                               |
+| `YADGAR_LOGIN_RATE_LIMIT`                                                                                                                                                                                                            | required — from `credentialLimits.attributed`                                                                                                                                                                              | `<rate>:<burst>` for `/auth/login`, `/auth/enrol`, `/auth/whoami` and `/auth/logout` (each its own bucket), per ATTRIBUTABLE client address                                                                                                                                                               |
 | `YADGAR_LOGIN_UNATTRIBUTED_RATE_LIMIT`                                                                                                                                                                                               | required — from `credentialLimits.unattributed`                                                                                                                                                                            | the same, per OBSERVED HOP, which is what applies while no trust boundary is declared                                                                                                                                                                                                                     |
 | `YADGAR_ADMIN_RATE_LIMIT`                                                                                                                                                                                                            | required — from `adminLimits.attributed`                                                                                                                                                                                   | `<rate>:<burst>` for the ten `/admin/*` verbs, per ATTRIBUTABLE client address. A THIRD bucket rather than a share of login's, and each verb keys its own within it                                                                                                                                       |
 | `YADGAR_ADMIN_UNATTRIBUTED_RATE_LIMIT`                                                                                                                                                                                               | required — from `adminLimits.unattributed`                                                                                                                                                                                 | the same, per OBSERVED HOP                                                                                                                                                                                                                                                                                |
