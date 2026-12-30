@@ -49,6 +49,7 @@ mod dispatch;
 mod gate;
 mod listing;
 mod project_routes;
+mod session;
 mod whoami;
 
 pub use answer::{login_status, opaque_status};
@@ -316,6 +317,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .merge(auth::routes())
         .merge(admin::routes())
         .merge(whoami::routes())
+        .merge(session::routes())
         .merge(project_routes::routes())
         .layer(tower_http::limit::RequestBodyLimitLayer::new(
             MAX_BODY_BYTES,

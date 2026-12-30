@@ -3324,3 +3324,7 @@ mod telemetry_boundary;
 /// mounted here so it reaches this file's harness.
 #[path = "admin/tests/auth_events.rs"]
 mod auth_events;
+
+/// Web W1: the session opt-in on `/auth/login` and `/auth/logout` (ADR-1716
+/// (1) and (5)), against an `iam` stub that answers `Login`.
+mod session;

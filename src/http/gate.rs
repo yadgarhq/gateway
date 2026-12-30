@@ -127,7 +127,7 @@ pub(super) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
 ///
 /// `Some` is a response the caller must be sent; `None` means carry on.
 ///
-/// **THIRTEEN CALLERS NOW AND THIS COMMENT USED TO SAY TWO**, which is how an
+/// **FOURTEEN CALLERS NOW AND THIS COMMENT USED TO SAY TWO**, which is how an
 /// enumeration that reads as complete stops being one — the failure `login`'s
 /// "the two 400s" already cost this file once. `/auth/login` and `/auth/enrol`
 /// are the two UNAUTHENTICATED ones; `/admin/create-user`,
@@ -138,7 +138,9 @@ pub(super) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
 /// administrative ones, and they call it for a reason that is not symmetry
 /// (`/admin/set-user-admin` was another until team access stage 10 retired
 /// it). `/auth/whoami` (ADR-0959) is the thirteenth:
-/// attested, on `credential_limits` under its own label.
+/// attested, on `credential_limits` under its own label. `/auth/logout` (web
+/// W1, ADR-1716 (5)) is the fourteenth: it attests nobody and clears the
+/// session cookie, on `credential_limits` under its own label.
 /// `origin_ok` lives here rather than in a layer, so an `/admin` route that
 /// skipped this would have no `Origin` check and no throttle — reproducing the
 /// bug this function was written to fix, on the surface where a cross-origin POST
@@ -281,8 +283,8 @@ pub(super) async fn guard(
 
 /// The 429 every endpoint behind [`guard`] answers with.
 ///
-/// **THIRTEEN, NOT TWO** — the two credential endpoints, the ten administrative
-/// ones and `/auth/whoami`. See [`guard`] for why the count is spelled out rather than left as
+/// **FOURTEEN, NOT TWO** — the two credential endpoints, the ten administrative
+/// ones, `/auth/whoami` and `/auth/logout`. See [`guard`] for why the count is spelled out rather than left as
 /// "both".
 ///
 /// **OPAQUE, and deliberately more so than [`refusal`].** That one names the
