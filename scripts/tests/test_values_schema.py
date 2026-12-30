@@ -104,6 +104,12 @@ EXTRAS = (
     "audit.port",
     "audit.tls.enabled",
     "audit.tls.caSecret",
+    # Adr S7 (ADR-1851 step 1): optional, no default host or port; the
+    # template reads each only when `adr.host` is set.
+    "adr.host",
+    "adr.port",
+    "adr.tls.enabled",
+    "adr.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -652,6 +658,8 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "agentPrompt.tls.enabled": {"type": "boolean"},
     "audit.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "audit.tls.enabled": {"type": "boolean"},
+    "adr.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "adr.tls.enabled": {"type": "boolean"},
     "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -690,6 +698,8 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "agentPrompt.tls": {"required": ["enabled"]},
     # Audit AU10: the switch is NOT required yet (ADR-1851 step 1).
     "audit": {"required": ["requestTimeoutSeconds"]},
+    # Adr S7: the switch is NOT required yet (ADR-1851 step 1).
+    "adr": {"required": ["requestTimeoutSeconds"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

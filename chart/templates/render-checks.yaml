@@ -178,6 +178,11 @@ nil here and is refused too.
 {{- if and (kindIs "map" $audit) $audit.host (hasKey $audit "port") (not (kindIs "invalid" $audit.port)) }}
 {{- $checks = append $checks (dict "key" "audit.port" "value" $audit.port "min" 1 "max" 65535) }}
 {{- end }}
+{{- /* `adr.port` (adr S7): checked as `audit.port` is, only when `adr.host` is set (ADR-1851). */}}
+{{- $adr := .Values.adr | default dict }}
+{{- if and (kindIs "map" $adr) $adr.host (hasKey $adr "port") (not (kindIs "invalid" $adr.port)) }}
+{{- $checks = append $checks (dict "key" "adr.port" "value" $adr.port "min" 1 "max" 65535) }}
+{{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}

@@ -268,6 +268,32 @@ fn audit_ships_no_default_host_or_port() {
     }
 }
 
+/// Adr S7, ADR-1851 step 1 (the deploy-safety override of the plan's
+/// "`adr.port` is `50052`"): `adr` ships NO default host and NO default port,
+/// as `audit`, so a values file with no `adr.host` renders nothing for it. The
+/// operator states `adr.port: 50052`, the module port, with the host
+/// (MIGRATION_NOTES.md).
+#[test]
+fn adr_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("adr"),
+        "adr has a default port; ADR-1851 step 1 forbids it"
+    );
+    let children = children_of("adr");
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  requestTimeoutSeconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "adr states {key}: {children:?}"
+        );
+    }
+}
+
 /// The direct children of one top-level block of `chart/values.yaml`.
 fn children_of(block: &str) -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");

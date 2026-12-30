@@ -1,8 +1,8 @@
 //! The whole `tools/list` answer of a FULLY CONFIGURED deployment, pinned
 //! byte for byte (yaadgaar #793).
 //!
-//! Every optional module is configured here: `wiki` and the notice `queue`
-//! (ADR-1851); `agent-prompt` is always configured. So every member of `SERVED` is listed, and
+//! Every optional module is configured here: `wiki`, the notice `queue` and
+//! `adr` (ADR-1851); `agent-prompt` is always configured. So every member of `SERVED` is listed, and
 //! `create_memory` carries its queued text (queue QU8). A change to any name,
 //! title, description, schema or the order of the list turns this red.
 //!
@@ -38,6 +38,7 @@ fn fully_configured() -> Arc<AppState> {
     let s = Arc::get_mut(&mut state).expect("the state is not shared yet");
     let timeout = std::time::Duration::from_secs(16);
     s.wiki = Some(crate::upstream::WikiUpstream::new(nowhere(), timeout));
+    s.adr = Some(crate::upstream::AdrUpstream::new(nowhere(), timeout));
     s.queue = Some(Notices::new(
         crate::upstream::QueueUpstream::new(nowhere(), timeout),
         Knobs {

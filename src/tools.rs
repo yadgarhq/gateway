@@ -9,6 +9,7 @@
 
 use serde_json::Value;
 
+mod adr;
 mod agent_prompt;
 mod block;
 mod bounded;
@@ -27,6 +28,7 @@ mod task;
 mod view;
 mod wiki;
 
+pub use adr::{CREATE_ADR, EDIT_ADR, FIND_ADRS, READ_ADR, TRANSITION_ADR};
 pub use agent_prompt::{
     COMPOSE_AGENT_PRELUDE, CREATE_AGENT_PROMPT, EDIT_AGENT_PROMPT, FIND_AGENT_PROMPTS,
     FIND_AGENT_PROMPT_VERSIONS, READ_AGENT_PROMPT, REMOVE_AGENT_PROMPT,
@@ -87,11 +89,11 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// `assets/rules.md` list the served tool names. Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-/// The six wiki tools (wiki W6, ADR-1671) and the seven agent-prompt tools
-/// (agent-prompt AP6, ADR-1684) are members whether or not the deployment
-/// configured their module: membership is what the code serves, and
-/// [`offered`] is what one deployment advertises (ADR-1851).
-pub const SERVED: [&str; 29] = [
+/// The six wiki tools (wiki W6, ADR-1671) and the five adr tools (adr S7,
+/// ADR-1640) are members whether or not the deployment configured their
+/// module: membership is what the code serves, and [`offered`] is what one
+/// deployment advertises (ADR-1851).
+pub const SERVED: [&str; 34] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -121,6 +123,11 @@ pub const SERVED: [&str; 29] = [
     EDIT_AGENT_PROMPT,
     REMOVE_AGENT_PROMPT,
     COMPOSE_AGENT_PRELUDE,
+    CREATE_ADR,
+    READ_ADR,
+    FIND_ADRS,
+    EDIT_ADR,
+    TRANSITION_ADR,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -171,6 +178,8 @@ pub fn is_write(name: &str) -> bool {
             | FIND_AGENT_PROMPTS
             | FIND_AGENT_PROMPT_VERSIONS
             | COMPOSE_AGENT_PRELUDE
+            | READ_ADR
+            | FIND_ADRS
     )
 }
 
@@ -201,6 +210,7 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         name if wiki::TOOLS.contains(&name) => Some("wiki"),
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
         name if agent_prompt::TOOLS.contains(&name) => Some("agent-prompt"),
+        name if adr::TOOLS.contains(&name) => Some("adr"),
         _ => None,
     }
 }

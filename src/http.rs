@@ -218,6 +218,10 @@ pub struct AppState {
     /// calls it (ADR-0492). `None` when the deployment set no `AUDIT_HOST`
     /// (ADR-1851): the route then answers 503 and dials nothing.
     pub audit: Option<crate::upstream::AuditUpstream>,
+    /// The `adr` logic service (adr S7). Reached ONLY by the five adr tools,
+    /// through `tools::call`. `None` when the deployment set no `ADR_HOST`
+    /// (ADR-1851): the five tools are then not offered at all.
+    pub adr: Option<crate::upstream::AdrUpstream>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.

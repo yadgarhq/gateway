@@ -9,6 +9,67 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The optional adr upstream and the five adr tools (adr S7, yaadgaar #747)
+
+**Not breaking.** A values file that does not state `adr.host` renders exactly
+as before plus one inert default block (`adr.requestTimeoutSeconds`,
+`adr.tls.caSecretKey`, `adr.tls.domain`). No `ADR_*` variable and no `adr-ca`
+mount are rendered. The binary then reads no `ADR_*` variable, dials no adr,
+and `tools/list` names none of `create_adr`, `read_adr`, `find_adrs`,
+`edit_adr` and `transition_adr`; a call of one is the unknown-tool error. No
+estate sets `adr.host` today (checked 2026-12-30: `yadgarhq/argocd`
+`applications/yadgar.yaml` at 58bb930 and `yadgarhq/chart` `chart/values.yaml`
+at 3253cf2 name no `gateway.adr`).
+
+This is step 1 of ADR-1851, as for `audit`: every new `adr.*` key is optional,
+and `adr.host` and `adr.port` have no chart default, so the parent chart's dial
+gate (`pre_pin_parent`) stays green at this pin. A Kubernetes service-link
+`ADR_PORT=tcp://…` with no `ADR_HOST`, which every gateway pod gets once a
+Service named `adr` exists in its namespace, counts as unset.
+
+To offer the five tools, state all of these together:
+
+```yaml
+gateway:
+  adr:
+    host: adr # the adr Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: adr-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `adr.host` without `adr.tls.enabled` or without
+  `adr.port`, and `enabled: true` without `adr.tls.caSecret`. Each refusal
+  names the key.
+- The binary refuses a boot where only one of `ADR_HOST` and `ADR_PORT` is set.
+  With both set, `ADR_REQUEST_TIMEOUT_SECONDS` (14..=18, chart default 16) and
+  `ADR_TLS_ENABLED` are required, and their refusals name the `adr.*` chart
+  key.
+- `adr`'s own ingress must admit the gateway. This chart's `networkpolicy.yaml`
+  is unchanged: the gateway's policy declares no egress.
+- **Keep `enabled: false` until `platform` mints `adr-tls`** and the adr chart
+  serves TLS. A rendered `adr-ca` mount with no Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `adr` costs the five tools a tool
+  error and nothing else.
+- `PROTO_VERSION` moves from v11.2.1 to v13.1.0, the pin `adr` itself serves
+  (`AdrFields.visibility = 13`, S2b). `PROTO_PATHS` adds `yadgar/adrapi/v1`,
+  whose closure brings `yadgar/adr/v1`; `memory.proto` now imports
+  `yadgar/recall/v1`, which the closure brings too. The other vendored changes
+  are additive (`ReadWikiPageRequest.anchor`, memory search fields), and the
+  gateway sends their zero values.
+- **The yaadgaar client must list the five tools before the estate turns the
+  hop on** (adr S8, yaadgaar #748): its `GATEWAY_TOOLS` list and rules name the
+  served tools.
+
+The next steps, in order (ADR-1851, K-8), are yaadgaar follow-up work:
+
+1. The parent fixture states `gateway.adr` and claims `ADR_HOST` and
+   `ADR_PORT` in `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+2. A later gateway release makes the keys required (`adr.tls.enabled` in the
+   schema, `adr.host` and `adr.port` in the template), as `block`'s are.
+
 ## The `agentPrompt` keys are required (agent-prompt AP6, ADR-1851 step 3, yaadgaar #822)
 
 **Breaking for every values file.** `agentPrompt.host`, `agentPrompt.port` and

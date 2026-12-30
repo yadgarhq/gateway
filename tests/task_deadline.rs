@@ -98,6 +98,7 @@ async fn every_task_tool_returns_within_the_bound_when_task_never_answers() {
                     wiki: None,
                     block: &closed_block(),
                     agent_prompt: &closed_agent_prompt(),
+                    adr: None,
                 },
                 Scope::default(),
                 name,

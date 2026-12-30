@@ -189,6 +189,14 @@ pub const AGENT_PROMPT: &str = "AGENT_PROMPT";
 /// (`boot/wiring/audit.rs`). Reached only from `POST /admin/auth-events`.
 pub const AUDIT: &str = "AUDIT";
 
+/// The adr module's logic tier (adr S7). See [`TASK`].
+///
+/// An ELEVENTH upstream and an eleventh prefix, cut over to TLS on its own
+/// like the other ten. **OPTIONAL, AS [`AUDIT`] IS** (ADR-1851 step 1): its
+/// variables are read only when `ADR_HOST` and `ADR_PORT` are set
+/// (`boot/wiring/adr.rs`). Reached only from the five adr tools.
+pub const ADR: &str = "ADR";
+
 /// The chart block a prefix's variables are rendered from: the prefix in
 /// lower camel case, so `TASK` is `task` and `AGENT_PROMPT` is `agentPrompt`.
 /// A refusal names this key, and it has to be one a values file can hold.

@@ -5,20 +5,22 @@
 //! lines and five more module stages each owed it a dispatch arm. Each module
 //! keeps its own names, catalogue entries and calls in its own file
 //! ([`super::task`], [`super::memory`], [`super::wiki`], [`super::block`],
-//! [`super::agent_prompt`]); a new module adds one arm to each function here
+//! [`super::agent_prompt`], [`super::adr`]); a new module adds one arm to each function here
 //! and one field to [`Hops`]. Membership stays with [`super::SERVED`], and the
 //! module a name belongs to with [`super::module_for`].
 
 use serde_json::{json, Value};
 
 use super::{
-    agent_prompt, block, is_served, list, memory, module_for, task, wiki, MemoryHop, Output,
+    adr, agent_prompt, block, is_served, list, memory, module_for, task, wiki, MemoryHop, Output,
     ToolError, CREATE_BLOCK, CREATE_MEMORY, CREATE_TASK, EDIT_BLOCK, EDIT_MEMORY, EDIT_TASK,
     FIND_BLOCKS, FIND_MEMORIES, FIND_TASKS, LIST_PROJECTS, READ_BLOCKS, READ_MEMORY, READ_TASK,
     REMOVE_BLOCK, REMOVE_MEMORY, TRANSITION_TASK,
 };
 use crate::pb::yadgar::common::v1::Scope;
-use crate::upstream::{AgentPromptUpstream, BlockUpstream, TaskUpstream, WikiUpstream};
+use crate::upstream::{
+    AdrUpstream, AgentPromptUpstream, BlockUpstream, TaskUpstream, WikiUpstream,
+};
 
 /// One catalogue entry.
 ///
@@ -41,6 +43,7 @@ pub(super) fn definition(name: &str) -> Value {
             block::definition(name)
         }
         name if agent_prompt::TOOLS.contains(&name) => agent_prompt::definition(name),
+        name if adr::TOOLS.contains(&name) => adr::definition(name),
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -55,9 +58,9 @@ pub(super) fn definition(name: &str) -> Value {
 /// Every hop a tool reaches, as one deployment configured it.
 ///
 /// A struct rather than one argument per hop, so a module added later adds a
-/// field here rather than a ninth positional argument to [`call`]. `wiki` is
-/// `None` where the deployment configured none, and its tools are then unknown
-/// (ADR-1851). [`MemoryHop::queued`] routes
+/// field here rather than a ninth positional argument to [`call`]. `wiki` and
+/// `adr` are `None` where the deployment configured none, and their tools are
+/// then unknown (ADR-1851). [`MemoryHop::queued`] routes
 /// `create_memory` (queue QU8).
 #[derive(Clone, Copy)]
 pub struct Hops<'a> {
@@ -66,6 +69,7 @@ pub struct Hops<'a> {
     pub wiki: Option<&'a WikiUpstream>,
     pub block: &'a BlockUpstream,
     pub agent_prompt: &'a AgentPromptUpstream,
+    pub adr: Option<&'a AdrUpstream>,
 }
 
 /// Call one tool.
@@ -81,8 +85,9 @@ pub struct Hops<'a> {
 /// write is checked against it ([`super::child`]).
 ///
 /// `memory` is reached only by the five memory tools, `wiki` only by the six
-/// wiki tools, `block` only by the five block tools and `agent_prompt` only by
-/// the seven agent-prompt tools: [`module_for`] names the upstream.
+/// wiki tools, `block` only by the five block tools, `agent_prompt` only by
+/// the seven agent-prompt tools and `adr` only by the five adr tools:
+/// [`module_for`] names the upstream.
 pub async fn call(
     hops: Hops<'_>,
     scope: Scope,
@@ -112,6 +117,12 @@ pub async fn call(
         }
         Some("block") => block::call(hops.block, scope, name, args).await,
         Some("agent-prompt") => agent_prompt::call(hops.agent_prompt, scope, name, args).await,
+        Some("adr") => {
+            let adr = hops
+                .adr
+                .ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+            adr::call(adr, scope, name, args).await
+        }
         // `list_projects` is served by the gateway itself (`http::listing`)
         // and never reaches here; any other name is not a tool.
         _ => Err(ToolError::Unknown(name.to_string())),

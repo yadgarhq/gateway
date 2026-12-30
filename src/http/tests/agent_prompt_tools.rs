@@ -283,6 +283,7 @@ async fn run(upstream: &AgentPromptUpstream, name: &str, args: Value) -> Result<
             wiki: None,
             block: &block,
             agent_prompt: upstream,
+            adr: None,
         },
         scope(),
         name,
@@ -320,8 +321,9 @@ fn tool(name: &str) -> Value {
 
 #[test]
 fn served_ends_with_the_seven_agent_prompt_tools_each_once_and_no_alias() {
-    // After the twenty-two task, project, memory, wiki and block names.
-    assert_eq!(&tools::SERVED[22..], &TOOLS);
+    // After the twenty-two task, project, memory, wiki and block names, and
+    // before the five adr names (adr S7).
+    assert_eq!(&tools::SERVED[22..29], &TOOLS);
     for name in TOOLS {
         assert_eq!(
             tools::SERVED.iter().filter(|n| **n == name).count(),
@@ -810,7 +812,14 @@ async fn every_agent_prompt_rpc_states_its_deadline_and_answers_its_timeout() {
             BOUND,
         );
         let started = Instant::now();
-        let outcome = run(&upstream, name, args).await;
+        // Bounded here too, so a call that states no deadline fails this test
+        // rather than hanging it: `hang::AgentPrompt` never answers.
+        let outcome =
+            tokio::time::timeout(BOUND + Duration::from_secs(2), run(&upstream, name, args))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("{name} never returned: it carries no deadline (ADR-1019)")
+                });
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),

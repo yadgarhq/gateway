@@ -165,6 +165,7 @@ async fn gateway(answer: Answer) -> Arc<AppState> {
             std::time::Duration::from_secs(30),
         ),
         audit: None,
+        adr: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
