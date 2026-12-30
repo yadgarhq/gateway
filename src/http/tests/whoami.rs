@@ -292,3 +292,115 @@ async fn whoami_is_get_only() {
         StatusCode::METHOD_NOT_ALLOWED
     );
 }
+
+/// Web W2: whoami with the cookie and the header, and no `Authorization`.
+fn whoami_cookie(token: &str, header: bool) -> HttpRequest<Body> {
+    let mut req = whoami(None).header("cookie", format!("__Host-yadgar-session={token}"));
+    if header {
+        req = req.header("x-yadgar-session", "1");
+    }
+    req.body(Body::empty()).unwrap()
+}
+
+/// Web W2 criterion 5: the cookie with the header is the bearer's answer.
+/// Without the header it is the no-credential refusal, byte for byte, and
+/// `iam` is asked nothing.
+#[tokio::test]
+async fn whoami_reads_the_cookie_only_with_the_header() {
+    let (iam, resolves) = stub_iam_refusing(live(ALICE), None).await;
+    let lazy = || tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
+    let state = state_with_upstreams(iam, lazy(), std::time::Duration::from_secs(30));
+    let got = whole(state, whoami_cookie("alice-token", true)).await;
+    let want = whole(
+        resolving(live(ALICE), None).await,
+        whoami(Some("alice-token")).body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(got, want);
+    assert_eq!(resolves.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+    let (iam, resolves) = stub_iam_refusing(live(ALICE), None).await;
+    let state = state_with_upstreams(iam, lazy(), std::time::Duration::from_secs(30));
+    let got = whole(state, whoami_cookie("alice-token", false)).await;
+    let want = whole(
+        resolving(live(ALICE), None).await,
+        whoami(None).body(Body::empty()).unwrap(),
+    )
+    .await;
+    assert_eq!(got.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(got, want, "no header is no credential");
+    assert_eq!(resolves.load(std::sync::atomic::Ordering::SeqCst), 0);
+}
+
+/// Web W2: the cookie's value reaches no log line and no D67 record, on a
+/// served call and on a refused one. Current-thread, so the thread-local
+/// captures see every call.
+#[tokio::test(flavor = "current_thread")]
+async fn the_cookie_value_reaches_no_event_or_record() {
+    use std::sync::{Arc, Mutex};
+    const SECRET: &str = "w2-whoami-cookie-4e8a61";
+
+    #[derive(Clone, Default)]
+    struct Captured(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+        type Writer = Self;
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+    #[derive(Clone, Default)]
+    struct Records(Arc<Mutex<Vec<String>>>);
+    impl yadgar_telemetry::record::Sink for Records {
+        fn write_record(&self, line: &str) -> std::io::Result<()> {
+            self.0.lock().unwrap().push(line.to_string());
+            Ok(())
+        }
+    }
+
+    crate::test_logs::listen_for_logs();
+    let records = Records::default();
+    let _sink = yadgar_telemetry::record::set_sink(Arc::new(records.clone()));
+    let captured = Captured::default();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(captured.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
+
+    let served = whole(
+        resolving(live(ALICE), None).await,
+        whoami_cookie(SECRET, true),
+    )
+    .await;
+    assert_eq!(served.status, StatusCode::OK, "{served:?}");
+    let refused = whole(
+        resolving(live(ALICE), Some(tonic::Code::Unauthenticated)).await,
+        whoami_cookie(SECRET, true),
+    )
+    .await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{refused:?}");
+
+    let logs = String::from_utf8(captured.0.lock().unwrap().clone()).expect("utf8");
+    assert!(!logs.is_empty(), "the capture saw nothing");
+    assert!(
+        !logs.contains(SECRET),
+        "the cookie reached a log line: {logs}"
+    );
+    let records = records.0.lock().unwrap().join("\n");
+    assert!(records.contains("auth/whoami"), "no record: {records}");
+    assert!(
+        !records.contains(SECRET),
+        "the cookie reached a record: {records}"
+    );
+}

@@ -3328,3 +3328,7 @@ mod auth_events;
 /// Web W1: the session opt-in on `/auth/login` and `/auth/logout` (ADR-1716
 /// (1) and (5)), against an `iam` stub that answers `Login`.
 mod session;
+
+/// Web W2: the one cookie reader and the closed route set `COOKIE_ROUTES`
+/// (ADR-1716 (2)-(4)), against an `iam` stub that records every token.
+mod cookie_scope;
