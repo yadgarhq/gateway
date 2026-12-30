@@ -201,6 +201,50 @@ pub(super) async fn login(
     answer
 }
 
+/// What `/auth/enrol`'s body must carry before `iam` is asked.
+///
+/// Every refusal here is an `INVALID_ARGUMENT`, so the telemetry stays with
+/// the caller and is written ONCE rather than beside each of the four. The
+/// checks themselves are unchanged and are applied in the order they were.
+fn enrolment_fields(req: &Value) -> Result<(&str, &str), Box<Response>> {
+    let (Some(secret), Some(password)) = (
+        req.get("secret").and_then(Value::as_str),
+        req.get("password").and_then(Value::as_str),
+    ) else {
+        return Err(Box::new(text(
+            StatusCode::BAD_REQUEST,
+            r#"{"error":"`secret` and `password` are required"}"#,
+        )));
+    };
+    // THE PASSWORD IS BOUNDED HERE AND NOT ON `login`, because `iam` bounds it
+    // here and not there. See [`MAX_PASSWORD_BYTES`].
+    //
+    // **`secret` IS NOT CHECKED, AND IT IS THE CASE THAT DEFINES THE LINE.** A
+    // length or a charset bound on it would be answerable from the request alone
+    // — it passes the same test everything on this list passes — and `iam`
+    // refuses to check it anyway, because ONE FAILURE, NOT THREE means an unknown
+    // secret, a spent one and an expired one must be one answer. A caller holding
+    // a REAL secret that failed a shape check would get a 400 where the contract
+    // promises a 401, and the two statuses are the oracle. Request-only is
+    // NECESSARY and not SUFFICIENT.
+    if password.is_empty() {
+        return Err(Box::new(text(
+            StatusCode::BAD_REQUEST,
+            r#"{"error":"a `password` is required"}"#,
+        )));
+    }
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(Box::new(text(
+            StatusCode::BAD_REQUEST,
+            r#"{"error":"the `password` is longer than this service will hash: at most 1024 bytes"}"#,
+        )));
+    }
+    if let Some(refusal) = label_ok(req) {
+        return Err(Box::new(refusal));
+    }
+    Ok((secret, password))
+}
+
 /// An enrolment secret and a chosen password to a token (D72, D73).
 ///
 /// The SECOND endpoint on this server that takes no credential, and it is the one
@@ -252,50 +296,6 @@ pub(super) async fn login(
 /// the contract returns it because a person enrolling on their first machine
 /// otherwise has to be told their username separately — "a second artefact to
 /// lose, which is the exact failure the token's design exists to remove".
-/// What `/auth/enrol`'s body must carry before `iam` is asked.
-///
-/// Every refusal here is an `INVALID_ARGUMENT`, so the telemetry stays with
-/// the caller and is written ONCE rather than beside each of the four. The
-/// checks themselves are unchanged and are applied in the order they were.
-fn enrolment_fields(req: &Value) -> Result<(&str, &str), Box<Response>> {
-    let (Some(secret), Some(password)) = (
-        req.get("secret").and_then(Value::as_str),
-        req.get("password").and_then(Value::as_str),
-    ) else {
-        return Err(Box::new(text(
-            StatusCode::BAD_REQUEST,
-            r#"{"error":"`secret` and `password` are required"}"#,
-        )));
-    };
-    // THE PASSWORD IS BOUNDED HERE AND NOT ON `login`, because `iam` bounds it
-    // here and not there. See [`MAX_PASSWORD_BYTES`].
-    //
-    // **`secret` IS NOT CHECKED, AND IT IS THE CASE THAT DEFINES THE LINE.** A
-    // length or a charset bound on it would be answerable from the request alone
-    // — it passes the same test everything on this list passes — and `iam`
-    // refuses to check it anyway, because ONE FAILURE, NOT THREE means an unknown
-    // secret, a spent one and an expired one must be one answer. A caller holding
-    // a REAL secret that failed a shape check would get a 400 where the contract
-    // promises a 401, and the two statuses are the oracle. Request-only is
-    // NECESSARY and not SUFFICIENT.
-    if password.is_empty() {
-        return Err(Box::new(text(
-            StatusCode::BAD_REQUEST,
-            r#"{"error":"a `password` is required"}"#,
-        )));
-    }
-    if password.len() > MAX_PASSWORD_BYTES {
-        return Err(Box::new(text(
-            StatusCode::BAD_REQUEST,
-            r#"{"error":"the `password` is longer than this service will hash: at most 1024 bytes"}"#,
-        )));
-    }
-    if let Some(refusal) = label_ok(req) {
-        return Err(Box::new(refusal));
-    }
-    Ok((secret, password))
-}
-
 pub(super) async fn enrol(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,

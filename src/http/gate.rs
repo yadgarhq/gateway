@@ -127,10 +127,13 @@ pub(super) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
 ///
 /// `Some` is a response the caller must be sent; `None` means carry on.
 ///
-/// **FOURTEEN CALLERS NOW AND THIS COMMENT USED TO SAY TWO**, which is how an
+/// **EIGHTEEN ROUTES NOW AND THIS COMMENT USED TO SAY TWO**, which is how an
 /// enumeration that reads as complete stops being one — the failure `login`'s
-/// "the two 400s" already cost this file once. `/auth/login` and `/auth/enrol`
-/// are the two UNAUTHENTICATED ones; `/admin/create-user`,
+/// "the two 400s" already cost this file once. The count is ROUTES, not call
+/// sites: the four `/project/*` routes share the one `guard` call in
+/// `project_routes::serve`, so `git grep 'guard(' src/http` finds fourteen. A
+/// recount is that grep with `serve` counted four times. `/auth/login` and
+/// `/auth/enrol` are the two UNAUTHENTICATED ones; `/admin/create-user`,
 /// `/admin/issue-enrolment`, `/admin/revoke-credentials`,
 /// `/admin/list-credentials`, `/admin/revoke-credential`, tag S8's
 /// `/admin/list-tags`, `/admin/promote-tag`, `/admin/alias-tag` and
@@ -140,7 +143,10 @@ pub(super) fn origin_ok(state: &AppState, headers: &HeaderMap) -> bool {
 /// it). `/auth/whoami` (ADR-0959) is the thirteenth:
 /// attested, on `credential_limits` under its own label. `/auth/logout` (web
 /// W1, ADR-1716 (5)) is the fourteenth: it attests nobody and clears the
-/// session cookie, on `credential_limits` under its own label.
+/// session cookie, on `credential_limits` under its own label. The four
+/// project verbs `/project/create`, `/project/rename`, `/project/archive` and
+/// `/project/unarchive` (PX6) are the last four: attested, on
+/// `credential_limits` under a label per verb.
 /// `origin_ok` lives here rather than in a layer, so an `/admin` route that
 /// skipped this would have no `Origin` check and no throttle — reproducing the
 /// bug this function was written to fix, on the surface where a cross-origin POST
@@ -283,9 +289,10 @@ pub(super) async fn guard(
 
 /// The 429 every endpoint behind [`guard`] answers with.
 ///
-/// **FOURTEEN, NOT TWO** — the two credential endpoints, the ten administrative
-/// ones, `/auth/whoami` and `/auth/logout`. See [`guard`] for why the count is spelled out rather than left as
-/// "both".
+/// **EIGHTEEN, NOT TWO** — the two credential endpoints, the ten administrative
+/// ones, `/auth/whoami`, `/auth/logout` and the four `/project/*` verbs. See
+/// [`guard`] for why the count is spelled out rather than left as "both", and
+/// for why it counts routes rather than call sites.
 ///
 /// **OPAQUE, and deliberately more so than [`refusal`].** That one names the
 /// module and the kind because it answers an ATTESTED caller who is entitled to
