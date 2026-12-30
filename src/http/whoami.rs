@@ -59,6 +59,7 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
 pub(super) async fn whoami(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
+    OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
     // FIRST, as on every non-MCP route: the Origin check and a source-address
@@ -87,7 +88,7 @@ pub(super) async fn whoami(
         &state.attestation,
         &state.iam,
         &state.credentials,
-        super::session::credential(&headers, &format!("/{AUTH_WHOAMI}")).as_deref(),
+        super::session::credential(&headers, uri.path()).as_deref(),
         Claimed {
             // Read ONLY under `TrustedHeaders` (development). Under `Iam` the
             // token names the caller and this is ignored.

@@ -98,6 +98,7 @@ pub(in crate::http) async fn admin_create_user(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let kind = Kind::Write;
@@ -139,6 +140,7 @@ pub(in crate::http) async fn admin_create_user(
         Verb::CreateUser,
         ask,
         &headers,
+        uri.path(),
         request_id.clone(),
     )
     .await

@@ -139,6 +139,7 @@ pub(in crate::http) async fn admin_list_credentials(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     if let Some(refusal) = guard(
@@ -166,6 +167,7 @@ pub(in crate::http) async fn admin_list_credentials(
         Verb::ListCredentials,
         Ask::plain(),
         &headers,
+        uri.path(),
         request_id.clone(),
     )
     .await
@@ -224,6 +226,7 @@ pub(in crate::http) async fn admin_revoke_credential(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     if let Some(refusal) = guard(
@@ -251,6 +254,7 @@ pub(in crate::http) async fn admin_revoke_credential(
         Verb::RevokeCredential,
         Ask::plain(),
         &headers,
+        uri.path(),
         request_id.clone(),
     )
     .await

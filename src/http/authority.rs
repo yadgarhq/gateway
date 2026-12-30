@@ -75,12 +75,15 @@ impl Refusal {
 /// Routing it through [`attest_answer`] would render it as the 401 that arm
 /// produces, and would send an administrator's colleague to re-authenticate
 /// against a condition re-authenticating cannot fix.
+/// `path` is the REAL request path (`OriginalUri`), never the D67 label: the
+/// cookie gate (ADR-1716 (2)) decides on it, so a label cannot widen it.
 pub(super) async fn authorise(
     state: &AppState,
     endpoint: &'static str,
     verb: Verb,
     ask: Ask,
     headers: &HeaderMap,
+    path: &str,
     request_id: String,
 ) -> Result<Authority, Box<Refusal>> {
     // PRESENT-AND-UNREADABLE IS PRESENT, for `readable`'s reason: treating a
@@ -104,7 +107,7 @@ pub(super) async fn authorise(
         &state.attestation,
         &state.iam,
         &state.credentials,
-        super::session::credential(headers, &format!("/{endpoint}")).as_deref(),
+        super::session::credential(headers, path).as_deref(),
         Claimed {
             // NOT PASSED, exactly as on `tools_call`: a self-asserted username is
             // forgeable by anyone holding any valid token, so the bearer token is

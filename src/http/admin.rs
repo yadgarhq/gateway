@@ -131,6 +131,7 @@ pub(super) async fn admin_issue_enrolment(
     State(state): State<Arc<AppState>>,
     PeerAddr(peer): PeerAddr,
     headers: HeaderMap,
+    OriginalUri(uri): OriginalUri,
     body: Bytes,
 ) -> Response {
     let kind = Kind::Write;
@@ -179,6 +180,7 @@ pub(super) async fn admin_issue_enrolment(
         // read this absence as a refusal and break every enrolment.
         Ask::plain(),
         &headers,
+        uri.path(),
         request_id.clone(),
     )
     .await
