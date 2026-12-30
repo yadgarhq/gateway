@@ -114,6 +114,8 @@ pub(super) fn read(scope: Scope, args: &Value) -> Result<Read, ToolError> {
             scope: Some(scope),
             id: string(id, "id")?,
             version: version.unwrap_or_default(),
+            // proto v13's section read (ADR-1679) is not offered: the whole page.
+            anchor: String::new(),
         })),
         (None, Some(_)) if version.is_some() => Err(ToolError::Invalid(
             "`version` reads one page; send it with `id`, not with `ids`".into(),

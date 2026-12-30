@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package yadgar.adrapi.v1;
+
+import "google/protobuf/field_mask.proto";
+import "yadgar/adr/v1/adr.proto";
+import "yadgar/common/v1/common.proto";
+
+// A record named by exactly one of its URN or its number.
+// A number is unique across the estate (ADR-1636); a lookup by
+// number answers only in the caller's project.
+message AdrRef {
+  oneof key {
+    string id = 1;
+    uint32 number = 2;
+  }
+}
+
+// The caller-written content of a record. Shared by create and edit as a
+// nested message, so the two RPCs keep distinct request types.
+message AdrFields {
+  string title = 1;
+  yadgar.adr.v1.AdrStatus status = 2; // create only: PROPOSED or ACCEPTED
+  string decided_on = 3;
+  string context = 4;
+  string decision = 5;
+  string rationale = 6;
+  repeated string alternatives_rejected = 7;
+  string consequences = 8;
+  string revisit_trigger = 9;
+  string subsystem = 10;
+  repeated AdrRef supersedes = 11;
+  repeated string legacy_supersedes = 12;
+  // CREATE ONLY; a mask that names it is refused on edit (AO15). Unset takes
+  // the default from Scope.project_class (ADR-1672, ADR-1818): PROJECT for an
+  // org project with a non-empty Scope.project_id, PRIVATE otherwise. A writer
+  // may set PRIVATE or PROJECT; any other value is INVALID_ARGUMENT, and so is
+  // PROJECT with an empty Scope.project_id.
+  yadgar.common.v1.Visibility visibility = 13;
+}
+
+message CreateAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  AdrFields fields = 3;
+}
+message CreateAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+  uint32 number = 2;
+  repeated uint32 superseded_numbers = 3;
+}
+
+message ReadAdrRequest {
+  yadgar.common.v1.Scope scope = 1;
+  AdrRef adr = 2;
+}
+message ReadAdrResponse {
+  yadgar.adr.v1.Adr adr = 1;
+}
+
+message FindAdrsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  repeated yadgar.adr.v1.AdrStatus statuses = 2; // empty means every status
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message FindAdrsResponse {
+  repeated yadgar.adr.v1.AdrSummary adrs = 1;
+  string next_page_token = 2;
+}
+
+message EditAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  AdrRef adr = 3;
+  uint64 expect_version = 4;
+  // Only the paths in update_mask are read, relative to AdrFields.
+  // `status` in the mask is refused; status moves through TransitionAdr.
+  AdrFields fields = 5;
+  google.protobuf.FieldMask update_mask = 6;
+}
+message EditAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message TransitionAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  AdrRef adr = 3;
+  uint64 expect_version = 4;
+  yadgar.adr.v1.AdrStatus to = 5;
+}
+message TransitionAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+  yadgar.adr.v1.AdrStatus from = 2;
+  repeated uint32 superseded_numbers = 3;
+}
+
+service AdrService {
+  rpc CreateAdr(CreateAdrRequest) returns (CreateAdrResponse);
+  rpc ReadAdr(ReadAdrRequest) returns (ReadAdrResponse);
+  rpc FindAdrs(FindAdrsRequest) returns (FindAdrsResponse);
+  rpc EditAdr(EditAdrRequest) returns (EditAdrResponse);
+  rpc TransitionAdr(TransitionAdrRequest) returns (TransitionAdrResponse);
+}

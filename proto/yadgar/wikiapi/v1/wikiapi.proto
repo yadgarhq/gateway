@@ -159,6 +159,11 @@ message ReadWikiPageRequest {
   string id = 2;
   // 0 reads the current version; any other value reads that version.
   uint64 version = 3;
+  // Non-empty: return that section of the current version only (ADR-1679),
+  // in `section`. An `anchor` with a non-zero `version` is INVALID_ARGUMENT.
+  // An unknown anchor, and every case that is NOT_FOUND for the page, is
+  // NOT_FOUND, as yadgar.wiki.v1.GetWikiPageSectionRequest states.
+  string anchor = 4;
 }
 message ReadWikiPageResponse {
   yadgar.wiki.v1.WikiPage page = 1;
@@ -168,6 +173,8 @@ message ReadWikiPageResponse {
   repeated yadgar.tag.v1.Tag tag_rows = 2;
   // "TAG_NAMES_UNAVAILABLE: <code>" when the BatchGetTags call failed.
   repeated string warnings = 3;
+  // Set when `anchor` was sent. Fields 2 and 3 are tag_rows and warnings.
+  yadgar.wiki.v1.GetWikiPageSectionResponse section = 4;
 }
 
 message BatchReadWikiPagesRequest {

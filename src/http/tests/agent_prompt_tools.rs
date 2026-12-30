@@ -283,6 +283,7 @@ async fn run(upstream: &AgentPromptUpstream, name: &str, args: Value) -> Result<
             wiki: None,
             block: &block,
             agent_prompt: upstream,
+            adr: None,
         },
         scope(),
         name,
@@ -320,8 +321,9 @@ fn tool(name: &str) -> Value {
 
 #[test]
 fn served_ends_with_the_seven_agent_prompt_tools_each_once_and_no_alias() {
-    // After the twenty-two task, project, memory, wiki and block names.
-    assert_eq!(&tools::SERVED[22..], &TOOLS);
+    // After the twenty-two task, project, memory, wiki and block names, and
+    // before the five adr names (adr S7).
+    assert_eq!(&tools::SERVED[22..29], &TOOLS);
     for name in TOOLS {
         assert_eq!(
             tools::SERVED.iter().filter(|n| **n == name).count(),

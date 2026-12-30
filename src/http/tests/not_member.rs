@@ -21,12 +21,19 @@ use crate::pb::yadgar::project::v1::{ProjectKind, ProjectStatus, RegisteredPath}
 use crate::project::{Denied, Reason, Registry, Validator};
 use crate::test_accounts::id;
 
-const TOOLS: [&str; 5] = [
+/// The task tools, and the five adr tools (adr S7, ADR-1650): the membership
+/// check is the gateway's, before any upstream call, on every module's tools.
+const TOOLS: [&str; 10] = [
     "find_tasks",
     "read_task",
     "create_task",
     "edit_task",
     "transition_task",
+    "create_adr",
+    "read_adr",
+    "find_adrs",
+    "edit_adr",
+    "transition_adr",
 ];
 
 /// Owned rows: alice's local and private projects, an archived one, and an
@@ -47,9 +54,14 @@ fn state_owning() -> std::sync::Arc<crate::http::AppState> {
         ..RegisteredPath::default()
     });
     let mut state = state_with(Attestation::TrustedHeaders, Vec::new());
-    std::sync::Arc::get_mut(&mut state)
-        .expect("the state is not shared yet")
-        .projects = std::sync::Arc::new(Validator::new(
+    let s = std::sync::Arc::get_mut(&mut state).expect("the state is not shared yet");
+    // An `adr` nothing answers, so the five adr tools are offered (ADR-1851)
+    // and reach the membership check; none may reach the hop itself.
+    s.adr = Some(crate::upstream::Upstream::new(
+        tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+        std::time::Duration::from_secs(16),
+    ));
+    s.projects = std::sync::Arc::new(Validator::new(
         Registry::loaded_from(rows.into_iter().collect()),
         crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),

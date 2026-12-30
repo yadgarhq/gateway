@@ -1,8 +1,8 @@
-//! The ten gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
+//! The eleven gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
 //! `block` in [`super::block`] (block B6) and `agent-prompt` in
 //! [`super::agent_prompt`], and the optional `wiki` (`super::wiki`), `queue`
-//! (`super::queue`) and `audit` (`super::audit`), all collected in
-//! [`Dialled`].
+//! (`super::queue`), `audit` (`super::audit`) and `adr` (`super::adr`), all
+//! collected in [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
 //! [`super`] past the file-size ceiling and [`upstreams`] past the function
@@ -13,14 +13,14 @@
 use std::time::Duration;
 
 use yadgar_gateway::upstream::{
-    self, AgentPromptUpstream, AuditUpstream, BlockUpstream, IamUpstream, MemoryUpstream,
-    ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
+    self, AdrUpstream, AgentPromptUpstream, AuditUpstream, BlockUpstream, IamUpstream,
+    MemoryUpstream, ProjectUpstream, TagUpstream, TaskUpstream, WikiUpstream,
 };
 
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the ten hops uses, as this deployment configured it.
+/// What transport each of the eleven hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
 /// six can be cut over one at a time.** Nothing configured means the cleartext
@@ -47,6 +47,8 @@ pub struct Transports {
     pub agent_prompt: Option<upstream::UpstreamTls>,
     /// `None` when no audit is configured (ADR-1851); see `super::audit`.
     pub audit: Option<super::audit::Audit>,
+    /// `None` when no adr is configured (ADR-1851); see `super::adr`.
+    pub adr: Option<super::adr::Adr>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -62,6 +64,7 @@ pub fn transports() -> Result<Transports, Boxed> {
         block: super::block::transport()?,
         agent_prompt: super::agent_prompt::transport()?,
         audit: super::audit::transport()?,
+        adr: super::adr::transport()?,
     })
 }
 
@@ -78,6 +81,7 @@ pub struct Dialled {
     pub block: BlockUpstream,
     pub agent_prompt: AgentPromptUpstream,
     pub audit: Option<AuditUpstream>,
+    pub adr: Option<AdrUpstream>,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -208,6 +212,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     // THE NINTH (agent-prompt AP6, required since ADR-1851 step 3), likewise.
     let agent_prompt = super::agent_prompt::dial(&tls.agent_prompt).await?;
     let audit = super::audit::dial(tls.audit.as_ref(), address).await?;
+    let adr = super::adr::dial(tls.adr.as_ref(), address).await?;
 
     Ok(Dialled {
         task,
@@ -220,6 +225,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
         block,
         agent_prompt,
         audit,
+        adr,
     })
 }
 

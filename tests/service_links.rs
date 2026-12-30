@@ -81,6 +81,14 @@ fn an_injected_audit_port_alone_leaves_the_audit_off() {
     boots_with_hop_off("AUDIT", "50052", "audit");
 }
 
+/// Adr S7: a Service named `adr` puts `ADR_PORT=tcp://…` and no `ADR_HOST`
+/// into every new gateway pod. That must leave the hop off, never refuse the
+/// boot.
+#[test]
+fn an_injected_adr_port_alone_leaves_the_adr_off() {
+    boots_with_hop_off("ADR", "50052", "adr");
+}
+
 /// A plain-number `<HOP>_PORT` is the operator's form: alone, it is a half
 /// configuration and the boot fails naming `<HOP>_HOST`.
 #[test]
@@ -89,6 +97,7 @@ fn a_plain_port_alone_refuses_boot_naming_the_host() {
         ("QUEUE_PORT", "QUEUE_HOST"),
         ("WIKI_PORT", "WIKI_HOST"),
         ("AUDIT_PORT", "AUDIT_HOST"),
+        ("ADR_PORT", "ADR_HOST"),
     ] {
         let mut vars = cleartext_env();
         vars.push((port, "50052"));

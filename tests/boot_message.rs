@@ -541,6 +541,80 @@ fn an_audit_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
+/// The four variables of a configured adr (adr S7): every one valid, port 1
+/// where nothing listens.
+fn with_adr() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("ADR_HOST", "127.0.0.1"),
+        ("ADR_PORT", "1"),
+        ("ADR_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("ADR_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Adr S7, ADR-1851 step 1: with no `ADR_*` variable at all the gateway
+/// boots, says it has no adr, and dials none. No estate sets `ADR_HOST` yet,
+/// so this is the live gateway's next boot. The five adr tools are then not
+/// offered (`src/http/tests/adr_tools.rs`).
+#[test]
+fn a_gateway_with_no_adr_variable_boots_without_one() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("ADR_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-adr line", BOOT_DEADLINE, |l| {
+        l.contains("no adr configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("adr channel ready")),
+        "no adr is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Adr S7: once `ADR_HOST` or `ADR_PORT` is set, each of the four is required,
+/// and the boot fails naming the one missing (§ S7's "unset ... boot fails
+/// naming that variable", under ADR-1851 step 1). Each case drops ONE variable
+/// from a full set.
+#[test]
+fn a_half_configured_adr_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "ADR_HOST",
+        "ADR_PORT",
+        "ADR_REQUEST_TIMEOUT_SECONDS",
+        "ADR_TLS_ENABLED",
+    ] {
+        let mut vars = with_adr();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Adr S7: `ADR_HOST` and `ADR_PORT` name an address where nothing listens,
+/// and the boot still reaches the listener (lazy dial, ADR-0532). The
+/// `TRANSPORT_FAILED` tool error that follows is pinned in
+/// `src/http/tests/adr_tools.rs`; the task tools are untouched by the hop.
+#[test]
+fn an_adr_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_adr());
+    let line = gateway.wait_for_line("the adr channel line", BOOT_DEADLINE, |l| {
+        l.contains("adr channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
 /// The six variables of a configured queue (queue QU8): every one valid,
 /// port 1 where nothing listens.
 fn with_queue() -> Vec<(&'static str, &'static str)> {

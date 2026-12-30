@@ -222,6 +222,49 @@ async fn red_03_a_read_only_member_writing_is_a_403_read_only() {
     );
 }
 
+/// Adr S7 (ADR-0962, ADR-0963 (3)): a caller with only a `read` grant on
+/// `yadgarhq/docs` is refused `PROJECT_READ_ONLY` on the three adr writes and
+/// is served past attestation on the two adr reads. The `adr` here answers
+/// nothing, so a served read is a tool error, never a refusal reason.
+#[tokio::test]
+async fn a_read_only_member_is_refused_the_adr_writes_and_served_the_adr_reads() {
+    let mut state = as_member("rita", &[READERS], OrgGrants::Enforcing).await;
+    std::sync::Arc::get_mut(&mut state)
+        .expect("the state is not shared yet")
+        .adr = Some(crate::upstream::Upstream::new(
+        tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+        std::time::Duration::from_secs(16),
+    ));
+    for (tool, args) in [
+        ("create_adr", json!({ "title": "t" })),
+        (
+            "edit_adr",
+            json!({ "number": 1, "expect_version": 1, "title": "t" }),
+        ),
+        (
+            "transition_adr",
+            json!({ "number": 1, "expect_version": 1, "to": "accepted" }),
+        ),
+    ] {
+        let (status, body) = call(state.clone(), tool, args, Some("yadgarhq/docs")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tool}");
+        assert_eq!(reason(&body), Some(json!("PROJECT_READ_ONLY")), "{tool}");
+    }
+    for (tool, args) in [
+        ("read_adr", json!({ "number": 1 })),
+        ("find_adrs", json!({})),
+    ] {
+        let (status, body) = call(state.clone(), tool, args, Some("yadgarhq/docs")).await;
+        assert_eq!(status, StatusCode::OK, "{tool}");
+        assert_eq!(
+            reason(&body),
+            None,
+            "{tool} is served: {}",
+            String::from_utf8_lossy(&body)
+        );
+    }
+}
+
 /// The teams iam attests are what the check reads: the same credential with
 /// the administrators team writes.
 /// Red 8 through the router, the existence lens: under `orgGrants: enforcing`

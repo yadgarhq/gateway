@@ -156,6 +156,14 @@ pub mod pb {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.tagapi.v1.rs"));
             }
         }
+        pub mod recall {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.recall.v1.rs"));
+            }
+        }
         pub mod memory {
             // Allowed for the generated file only, for the reason written on
             // `project::v1` above.
@@ -250,6 +258,22 @@ pub mod pb {
             #[allow(clippy::doc_lazy_continuation)]
             pub mod v1 {
                 include!(concat!(env!("OUT_DIR"), "/yadgar.auditapi.v1.rs"));
+            }
+        }
+        pub mod adr {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.adr.v1.rs"));
+            }
+        }
+        pub mod adrapi {
+            // Allowed for the generated file only, for the reason written on
+            // `project::v1` above.
+            #[allow(clippy::doc_lazy_continuation)]
+            pub mod v1 {
+                include!(concat!(env!("OUT_DIR"), "/yadgar.adrapi.v1.rs"));
             }
         }
     }

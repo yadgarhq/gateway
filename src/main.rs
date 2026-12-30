@@ -97,11 +97,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     // PHASE 0: THE METRICS RECORDER, BEFORE EVERY OTHER PHASE (ADR-0677).
     //
-    // NOTHING BELOW THIS LINE MAY MOVE ABOVE IT. `metrics::gauge!` and
-    // `metrics::counter!` are accepted whenever no recorder is installed and
-    // then DISCARDED SILENTLY — no error, no log line, no panic. A component
-    // wired before this call therefore publishes its boot value into nothing,
-    // and the series never registers at all.
+    // NOTHING BELOW THIS LINE MAY MOVE ABOVE IT. `metrics::gauge!` and `metrics::counter!` are
+    // accepted whenever no recorder is installed and then DISCARDED SILENTLY — no error, no log
+    // line, no panic. A component wired before this call therefore publishes its boot value into
+    // nothing, and the series never registers at all.
     //
     // THAT IS NOT HYPOTHETICAL. This call used to sit seven lines BELOW the `boot::wiring` await.
     // `Registry::start` sets `yadgar_gateway_project_registry_loaded` to `0` from inside that
@@ -119,10 +118,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // listening" is now the first line of the boot log, and an unparseable METRICS_LISTEN fails the
     // boot before the attestation source is resolved.
     //
-    // The BINARY installs the exporter, never the library — a library that
-    // installs one picks the backend for every service linking it. A failure is
-    // logged and ignored: telemetry must never fail a call (D67), and that rule
-    // covers the metrics endpoint too.
+    // The BINARY installs the exporter, never the library — a library that installs one picks the
+    // backend for every service linking it. A failure is logged and ignored: telemetry must never
+    // fail a call (D67), and that rule covers the metrics endpoint too.
     let metrics_addr: SocketAddr = env_required("METRICS_LISTEN")?
         .parse()
         .map_err(|e| format!("METRICS_LISTEN is not a host:port address: {e}"))?;
@@ -148,6 +146,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         block,
         agent_prompt,
         audit,
+        adr,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
 
@@ -179,6 +178,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         block,
         agent_prompt,
         audit,
+        adr,
         credentials,
         limiter,
         allowed_origins,
