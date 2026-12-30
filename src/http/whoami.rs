@@ -87,7 +87,7 @@ pub(super) async fn whoami(
         &state.attestation,
         &state.iam,
         &state.credentials,
-        header(&headers, axum::http::header::AUTHORIZATION.as_str()),
+        super::session::credential(&headers, &format!("/{AUTH_WHOAMI}")).as_deref(),
         Claimed {
             // Read ONLY under `TrustedHeaders` (development). Under `Iam` the
             // token names the caller and this is ignored.

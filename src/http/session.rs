@@ -5,14 +5,17 @@
 //! calls in here for the opt-in and names neither, so the names live in one
 //! place and a search of `src/` for them finds this file and the tests.
 //!
-//! **THIS FILE READS NO COOKIE.** Logout clears the cookie without reading it
-//! (ADR-1716 (2)), and login sets it. Reading it on a route is W2's, on a
-//! closed route set that does not include either route here.
+//! **THE ONE COOKIE READER IS HERE TOO** (web W2; ADR-1716 (2)-(4); UQ6,
+//! ADR-1713): [`credential`] reads the cookie on [`COOKIE_ROUTES`] only.
+//! Neither route registered here is in that set: logout clears the cookie
+//! without reading it (ADR-1716 (2)), and login sets it.
 //!
 //! Its own file for the reason [`super::dispatch::routes`] gives: the route is
 //! registered beside its handler so `observe-coverage` can see the `Call`.
 
-use axum::http::header::SET_COOKIE;
+use std::borrow::Cow;
+
+use axum::http::header::{AUTHORIZATION, COOKIE as COOKIE_FIELD, SET_COOKIE};
 use axum::http::HeaderValue;
 
 use super::answer::*;
@@ -43,6 +46,63 @@ const ATTRIBUTES: &str = "HttpOnly; Secure; SameSite=Strict; Path=/";
 /// (UQ8 (b), ADR-1713). It makes the request non-simple, so a cross-origin
 /// page needs a preflight this server never grants.
 const HEADER: &str = "x-yadgar-session";
+
+/// The closed route set the cookie is read on (ADR-1716 (2); UQ6, ADR-1713),
+/// and the ONLY place a route joins it, by amending ADR-1716 (4). An entry
+/// ending in `/` is a prefix; any other entry is one exact path.
+///
+/// **NOT `/auth/logout`**, which clears the cookie without reading it, and
+/// never `/` (ADR-1716 (3)).
+pub(super) const COOKIE_ROUTES: [&str; 2] = ["/auth/whoami", "/admin/"];
+
+/// The credential a request presents on `path`, in the shape
+/// [`attest::attest_admin`] takes: an `Authorization` value. **THE ONE COOKIE
+/// READER**, so a route that calls it with a path outside [`COOKIE_ROUTES`]
+/// gets no cookie by construction.
+///
+/// 1. **`Authorization` wins** (ADR-1716 (2)). A field that is present is the
+///    answer, readable or not and well-formed or not: falling back to the
+///    cookie on a bad bearer would let the cookie beat the header.
+/// 2. **The path must be in [`COOKIE_ROUTES`]**, and the request must carry
+///    exactly one `X-Yadgar-Session: 1` (UQ8, ADR-1713).
+/// 3. **Exactly one value of the cookie**, across every `Cookie` field: HTTP/2
+///    sends one field per cookie (RFC 9113 §8.2.3). Two values, an
+///    unreadable field, an empty value or one that is not RFC 6265
+///    `cookie-octet` is no credential, so the route answers 401.
+///
+/// The value goes in no log line: it is returned and nothing else.
+pub(super) fn credential<'a>(headers: &'a HeaderMap, path: &str) -> Option<Cow<'a, str>> {
+    if headers.contains_key(AUTHORIZATION) {
+        return header(headers, AUTHORIZATION.as_str()).map(Cow::Borrowed);
+    }
+    if !in_cookie_routes(path) || !header_ok(headers) {
+        return None;
+    }
+    let mut found = None;
+    for field in headers.get_all(COOKIE_FIELD) {
+        for pair in field.to_str().ok()?.split(';') {
+            let Some((name, value)) = pair.trim().split_once('=') else {
+                continue;
+            };
+            if name == COOKIE && found.replace(value).is_some() {
+                return None;
+            }
+        }
+    }
+    let token = found.filter(|v| cookie_octets(v))?;
+    Some(Cow::Owned(format!("Bearer {token}")))
+}
+
+/// Whether `path` is a member of [`COOKIE_ROUTES`].
+fn in_cookie_routes(path: &str) -> bool {
+    COOKIE_ROUTES.iter().any(|route| {
+        if route.ends_with('/') {
+            path.starts_with(route)
+        } else {
+            path == *route
+        }
+    })
+}
 
 /// This module's routes. See [`super::dispatch::routes`] for why each set is
 /// registered beside its own handlers.

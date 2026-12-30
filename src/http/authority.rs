@@ -104,7 +104,7 @@ pub(super) async fn authorise(
         &state.attestation,
         &state.iam,
         &state.credentials,
-        header(headers, axum::http::header::AUTHORIZATION.as_str()),
+        super::session::credential(headers, &format!("/{endpoint}")).as_deref(),
         Claimed {
             // NOT PASSED, exactly as on `tools_call`: a self-asserted username is
             // forgeable by anyone holding any valid token, so the bearer token is
