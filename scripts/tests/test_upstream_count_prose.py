@@ -219,3 +219,20 @@ def test_deployment_mounts_thirteen_ca_bundles() -> None:
         "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agent-prompt", "audit", "adr",
         "nats", "valkey",
     }
+
+
+ORDINAL = r"(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|last|\d+(?:st|nd|rd|th))"
+CARDINAL = r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|\d+)"
+# A watch-set member is named, never numbered (yaadgaar #1436 item 5, #619): the
+# ordinal drifted every time an upstream was added. "MEMBER NINE", "MEMBERS NINE
+# AND ELEVEN", "THE ELEVENTH (adr S7)", "the third's reason" and "SEVENTEEN ARGUMENTS" are the shapes
+# that went stale; the upstream count ("the eleven gRPC upstreams") is not.
+MEMBER_NUMBER = re.compile(
+    rf"\bmembers? {CARDINAL}\b|\bthe {ORDINAL}(?: \(|'s\b| upstream\b)|\b{CARDINAL} arguments\b|\bis the {ORDINAL}\b",
+    re.I,
+)
+
+
+def test_watch_set_names_its_members_instead_of_numbering_them() -> None:
+    hits = [m.group(0) for m in MEMBER_NUMBER.finditer(prose("src/rotate/watch_set.rs"))]
+    assert not hits, f"watch_set.rs numbers its members: {hits}. Name the member (`broker`, `valkey`, ...) so the next upstream does not make it stale."
