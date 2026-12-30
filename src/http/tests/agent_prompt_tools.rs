@@ -812,7 +812,14 @@ async fn every_agent_prompt_rpc_states_its_deadline_and_answers_its_timeout() {
             BOUND,
         );
         let started = Instant::now();
-        let outcome = run(&upstream, name, args).await;
+        // Bounded here too, so a call that states no deadline fails this test
+        // rather than hanging it: `hang::AgentPrompt` never answers.
+        let outcome =
+            tokio::time::timeout(BOUND + Duration::from_secs(2), run(&upstream, name, args))
+                .await
+                .unwrap_or_else(|_| {
+                    panic!("{name} never returned: it carries no deadline (ADR-1019)")
+                });
         let took = started.elapsed();
         assert!(
             took < BOUND + Duration::from_millis(500),
