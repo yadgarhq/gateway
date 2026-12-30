@@ -43,6 +43,7 @@ UPSTREAMS = (
     ("block", 16, 18),
     ("agentPrompt", 16, 18),
     ("audit", 16, 18),
+    ("adr", 16, 18),
 )
 
 # `yadgar_dial::min_request_timeout()`; `tests/chart_request_timeout.rs` pins
@@ -56,13 +57,14 @@ def prefix(upstream: str) -> str:
 
 
 def stated() -> dict:
-    """Every dial satisfied, and `wiki`, `agentPrompt` and `audit` configured: their
+    """Every dial satisfied, and `wiki`, `agentPrompt`, `audit` and `adr` configured: their
     keys are optional (ADR-1851 step 1) and each timeout renders only once its
     host is set."""
     body = all_enabled()
     body["wiki"] = {"host": "wiki", "port": 50052, "tls": {"enabled": False}}
     body["agentPrompt"] = {"host": "agent-prompt", "port": 50052, "tls": {"enabled": False}}
     body["audit"] = {"host": "audit", "port": 50052, "tls": {"enabled": False}}
+    body["adr"] = {"host": "adr", "port": 50052, "tls": {"enabled": False}}
     return body
 
 

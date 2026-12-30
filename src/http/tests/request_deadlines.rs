@@ -152,3 +152,29 @@ fn the_client_outlasts_the_longest_agent_prompt_tool_path() {
         schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
     );
 }
+
+/// Adr S7: an adr tool's path is the block tool's with the `adr` hop in place
+/// of `block`'s, bounded the same way (ADR-0925), below the client's 30 s.
+#[test]
+fn the_client_outlasts_the_longest_adr_tool_path() {
+    let adr_max = Duration::from_secs(schema_value(
+        "/properties/adr/properties/requestTimeoutSeconds/maximum",
+    ));
+    let path = RESOLVE_DEADLINE + DIAL_CONNECT_AND_HANDSHAKE + adr_max + MARGIN;
+    assert!(
+        path < CLIENT_REQUEST_TIMEOUT,
+        "RESOLVE_DEADLINE {RESOLVE_DEADLINE:?} + dial connect+handshake \
+         {DIAL_CONNECT_AND_HANDSHAKE:?} + adr.requestTimeoutSeconds maximum {adr_max:?} + \
+         margin {MARGIN:?} = {path:?} must stay below the client's \
+         {CLIENT_REQUEST_TIMEOUT:?} (ledger 1284, ADR-0928)"
+    );
+    assert_eq!(
+        schema_value("/properties/adr/properties/requestTimeoutSeconds/maximum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/maximum"),
+        "the adr hop is bounded as the task hop is (adr S7)"
+    );
+    assert_eq!(
+        schema_value("/properties/adr/properties/requestTimeoutSeconds/minimum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
+    );
+}

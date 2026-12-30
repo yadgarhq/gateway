@@ -72,6 +72,20 @@
 {{- if and $auditOn (not $auditTlsStated) }}{{ fail "audit.tls.enabled must be set to true or false whenever audit.host is set; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- $auditTls := and $auditOn $audit.tls.enabled -}}
 {{/*
+  ADR S7, THE OPTIONAL ELEVENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
+  `audit` is. Every `adr.*` key is optional and `adr.host` and `adr.port` have
+  no default, so a values file with no `adr.host` renders nothing about `adr`:
+  no ADR_* variable and no CA mount, and the five adr tools are then not
+  offered. Once `adr.host` is set, `adr.tls.enabled` must be a bool and
+  `adr.port` is required.
+*/}}
+{{- $adr := .Values.adr | default dict -}}
+{{- $adrOn := and (kindIs "map" $adr) $adr.host -}}
+{{- $adrTlsStated := and (kindIs "map" $adr) (kindIs "map" $adr.tls) (hasKey $adr.tls "enabled") -}}
+{{- if and $adrTlsStated (not (kindIs "bool" $adr.tls.enabled)) }}{{ fail "adr.tls.enabled must be true or false; it renders ADR_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $adrOn (not $adrTlsStated) }}{{ fail "adr.tls.enabled must be set to true or false whenever adr.host is set; it renders ADR_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $adrTls := and $adrOn $adr.tls.enabled -}}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
@@ -100,7 +114,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, TEN UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, ELEVEN UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -117,18 +131,18 @@
   reverted state leaves nothing behind.
 */}}
 {{/*
-  THE BROKER HOP IS AN ELEVENTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
+  THE BROKER HOP IS A TWELFTH PLACE THE LEAF IS PRESENTED (B-N3, ADR-0852), so
   `nats.tls.enabled` joins the gRPC dials here. Without it, the B-N4.2 shape —
   NATS over TLS while every gRPC hop is still cleartext — renders
   `NATS_TLS_CLIENT_*` naming a `client-cert` mount that does not exist, and
   the pod exits at boot naming a path nothing mounted.
 
-  THE CACHE HOP IS A TWELFTH (B-V3, ADR-0852), for the same reason:
+  THE CACHE HOP IS A THIRTEENTH (B-V3, ADR-0852), for the same reason:
   `valkey.tls.enabled` joins the others here, or the B-V4.2 shape — valkey
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls $auditTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls $auditTls $adrTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -465,7 +479,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, ten upstreams.
+            # one leaf, one mount, eleven upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -514,7 +528,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, ten upstreams — see the `iam` block above.
+            # One leaf, one mount, eleven upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -548,7 +562,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, ten upstreams — see the `iam` block above.
+            # One leaf, one mount, eleven upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -582,7 +596,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, ten upstreams — see the `iam` block above.
+            # One leaf, one mount, eleven upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -754,6 +768,38 @@ spec:
             {{- if $audit.tls.domain }}
             - name: AUDIT_TLS_DOMAIN
               value: {{ $audit.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $adrOn }}
+            # THE ADR MODULE'S LOGIC TIER (adr S7), the eleventh hop and an
+            # optional one (ADR-1851): where the five adr tools are sent, and
+            # nothing else. Rendered only when `adr.host` is set; without it the
+            # gateway reads no ADR_* variable and the five tools are not
+            # offered. The dial is lazy (ADR-0532), so an absent `adr` costs
+            # those tools a tool error.
+            - name: ADR_HOST
+              value: {{ $adr.host | quote }}
+            - name: ADR_PORT
+              value: {{ required "adr.port names the port of the adr service and has no default; set it (50052, the module port) whenever adr.host is set" .Values.adr.port | int64 | quote }}
+            - name: ADR_REQUEST_TIMEOUT_SECONDS
+              value: {{ required "adr.requestTimeoutSeconds is the per-request bound on the adr hop; see the chart's values.yaml" .Values.adr.requestTimeoutSeconds | quote }}
+            - name: ADR_TLS_ENABLED
+              value: {{ ternary "1" "0" $adr.tls.enabled | quote }}
+            {{- if $adrTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: ADR_TLS_CA_FILE
+              value: /var/run/config/adr-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: ADR_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: ADR_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $adr.tls.domain }}
+            - name: ADR_TLS_DOMAIN
+              value: {{ $adr.tls.domain | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -1290,6 +1336,12 @@ spec:
               mountPath: /var/run/config/audit-ca
               readOnly: true
             {{- end }}
+            {{- if $adrTls }}
+            # SEPARATE AGAIN, for project's reason (adr S7).
+            - name: adr-ca
+              mountPath: /var/run/config/adr-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.nats.tls.enabled }}
             # SEPARATE FROM EVERY UPSTREAM's, for the reason those are separate
             # from each other: one bundle trusting several authorities would
@@ -1315,7 +1367,7 @@ spec:
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL TEN UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL ELEVEN UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1575,6 +1627,16 @@ spec:
             optional: true
             items:
               - key: {{ required "audit.tls.caSecretKey names the key inside audit.tls.caSecret that holds the CA bundle and must be set whenever audit.tls.enabled is; see the chart's values.yaml" .Values.audit.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $adrTls }}
+        - name: adr-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for audit.
+            secretName: {{ required "adr.tls.caSecret holds the CA bundle adr is verified against, has no default, and must be set whenever adr.tls.enabled is; see the chart's values.yaml" .Values.adr.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "adr.tls.caSecretKey names the key inside adr.tls.caSecret that holds the CA bundle and must be set whenever adr.tls.enabled is; see the chart's values.yaml" .Values.adr.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

@@ -63,9 +63,9 @@ yadgar/tagapi/v1
 #
 # NOTHING HERE REACHES `MemoryDbService`, which `yadgar/memory/v1` declares.
 # That is `memory`'s own upstream, as `yadgar/tag/v1`'s `TagDbService` is
-# `tag`'s; build.rs compiles the file for the messages only. At v5.1.0
-# `memory.proto` imports no `yadgar/recall/v1`; when a later pin adds that
-# import (memory M17), the closure brings it.
+# `tag`'s; build.rs compiles the file for the messages only. From v13
+# `memory.proto` imports `yadgar/recall/v1` (memory M17), and the closure
+# brings it; build.rs compiles it for `ScoreKind`.
 yadgar/memoryapi/v1
 
 # The wiki module's logic tier (wiki W6). This gateway is a CLIENT of
@@ -128,3 +128,14 @@ yadgar/agentpromptapi/v1
 # That is `audit`'s own upstream, as `BlockDbService` is `block`'s; build.rs
 # compiles the file for the messages only.
 yadgar/auditapi/v1
+
+# The adr module's logic tier (adr S7). This gateway is a CLIENT of
+# `AdrService`, called from the five adr tools: `create_adr`, `read_adr`,
+# `find_adrs`, `edit_adr` and `transition_adr` (ADR-1640). Listed for the
+# reason the paths above are. The closure brings `yadgar/adr/v1`, whose `Adr`,
+# `AdrStatus` and `AdrSummary` the requests and responses reuse.
+#
+# NOTHING HERE REACHES `AdrDbService`, which `yadgar/adr/v1` declares. That is
+# `adr`'s own upstream, as `BlockDbService` is `block`'s; build.rs compiles
+# the file for the messages only.
+yadgar/adrapi/v1

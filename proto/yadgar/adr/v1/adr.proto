@@ -1,0 +1,163 @@
+syntax = "proto3";
+
+package yadgar.adr.v1;
+
+import "google/protobuf/field_mask.proto";
+import "yadgar/common/v1/common.proto";
+
+enum AdrStatus {
+  ADR_STATUS_UNSPECIFIED = 0;
+  ADR_STATUS_PROPOSED = 1;
+  ADR_STATUS_ACCEPTED = 2;
+  ADR_STATUS_SUPERSEDED = 3;
+  ADR_STATUS_REJECTED = 4;
+}
+
+message Adr {
+  yadgar.common.v1.Meta meta = 1;
+
+  // The semantic reference. "ADR-0466" is how a human and an agent name this
+  // record, so it is a real field rather than a rendering of the URN. Allocated
+  // by this module's own sequence; nothing outside adr-db allocates it.
+  uint32 number = 16;
+
+  string title = 17;
+  AdrStatus status = 18;
+
+  // A decision states the RULE, not the work that produced it.
+  string decision = 19;
+  string context = 20;
+  string consequences = 21;
+  repeated string alternatives_rejected = 22;
+
+  // URNs of ADRs this one supersedes.
+  repeated string supersedes = 23;
+
+  string rationale = 24;
+  string revisit_trigger = 25;
+  // The date the decision was made, "YYYY-MM-DD". Not Meta.created_at, which
+  // is when the record was written.
+  string decided_on = 26;
+  // Optional grouping. Trimmed and lowercased by the module.
+  string subsystem = 27;
+  // OUTPUT ONLY. Derived on every read from the supersede edges of ACCEPTED
+  // and SUPERSEDED records; never stored. A request that sets it is refused.
+  repeated string superseded_by = 28;
+  // References to records outside this module, stored verbatim and resolved
+  // by nothing, e.g. "urn:yadgar:ledger:yadgarhq/docs:803".
+  repeated string legacy_supersedes = 29;
+  // OUTPUT ONLY. 32 raw SHA-256 bytes of the record's caller-written fields in
+  // the canonical form of the adr plan ("The digest", AO8): title, decided_on,
+  // context, decision, rationale, alternatives_rejected, consequences,
+  // revisit_trigger, subsystem, supersedes, legacy_supersedes, each as a
+  // 4-byte big-endian item count then length-prefixed UTF-8 items. Written on
+  // create and on every UpdateAdr; unchanged by a transition. A request that
+  // sets it is refused.
+  bytes fields_sha256 = 30;
+}
+
+message CreateAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  Adr adr = 3; // number assigned by the service
+}
+// Returns the envelope plus the assigned number — the two things the caller
+// cannot know. Not the Adr it just sent (D48).
+message CreateAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+  uint32 number = 2;
+}
+
+message UpdateAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  Adr adr = 5;
+  google.protobuf.FieldMask update_mask = 6;
+}
+message UpdateAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+}
+
+message GetAdrRequest {
+  yadgar.common.v1.Scope scope = 1;
+  oneof key {
+    string id = 2;
+    uint32 number = 3;
+  }
+}
+message GetAdrResponse {
+  Adr adr = 1;
+}
+
+// With statuses and view unset, ListAdrs behaves as shipped: field 2 filters
+// one status and full Adr records come back in adrs. page_size is a maximum,
+// so a FULL page may be shorter than page_size (D56).
+message ListAdrsRequest {
+  yadgar.common.v1.Scope scope = 1;
+  optional AdrStatus status = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+  repeated AdrStatus statuses = 5; // refused together with field 2
+  AdrListView view = 6;
+}
+message ListAdrsResponse {
+  repeated Adr adrs = 1;
+  string next_page_token = 2;
+  repeated AdrSummary summaries = 3;
+}
+
+enum AdrListView {
+  ADR_LIST_VIEW_UNSPECIFIED = 0; // full Adr records, as shipped
+  ADR_LIST_VIEW_SUMMARY = 1; // AdrSummary rows, no prose
+}
+
+// What a list returns without prose (D48). Enough to render an index or a
+// dump's rows; ReadAdr or GetAdr returns the prose.
+message AdrSummary {
+  string id = 1;
+  uint64 version = 2;
+  uint32 number = 3;
+  string title = 4;
+  AdrStatus status = 5;
+  string decided_on = 6;
+  string subsystem = 7;
+  repeated uint32 supersedes_numbers = 8;
+  repeated uint32 superseded_by_numbers = 9;
+  repeated string legacy_supersedes = 10;
+}
+
+message DeleteAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+}
+message DeleteAdrResponse {}
+
+message TransitionAdrRequest {
+  yadgar.common.v1.Idempotency idempotency = 1;
+  yadgar.common.v1.Scope scope = 2;
+  string id = 3;
+  uint64 expect_version = 4;
+  AdrStatus to = 5;
+}
+message TransitionAdrResponse {
+  yadgar.common.v1.Meta meta = 1;
+  AdrStatus from = 2;
+  // URNs flipped to SUPERSEDED by this call; empty unless `to` is ACCEPTED.
+  repeated string superseded = 3;
+}
+
+// No Search rpc and no RetrievalProvider: ADRs are addressed, not ranked.
+// Excluding them from recall is expressed by this service not implementing the
+// provider contract, rather than by a policy registry (D10).
+service AdrDbService {
+  rpc CreateAdr(CreateAdrRequest) returns (CreateAdrResponse);
+  rpc UpdateAdr(UpdateAdrRequest) returns (UpdateAdrResponse);
+  rpc GetAdr(GetAdrRequest) returns (GetAdrResponse);
+  rpc ListAdrs(ListAdrsRequest) returns (ListAdrsResponse);
+  rpc DeleteAdr(DeleteAdrRequest) returns (DeleteAdrResponse);
+  rpc TransitionAdr(TransitionAdrRequest) returns (TransitionAdrResponse);
+}

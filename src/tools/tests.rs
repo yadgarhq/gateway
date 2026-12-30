@@ -19,8 +19,11 @@ use std::time::Duration;
 /// The five memory tools follow, in this order (memory M6, ADR-1640): the
 /// standard verbs, with no alias. Then the six wiki tools (wiki W6, ADR-1671),
 /// members whether or not a deployment configures a wiki (ADR-1851). The five
-/// block tools follow them (block B6, ADR-1692), in the same verb order.
-const EXPECTED: [&str; 29] = [
+/// block tools follow them (block B6, ADR-1692), in the same verb order. The
+/// seven agent-prompt tools (agent-prompt AP6, ADR-1684) follow, then the five
+/// adr tools (adr S7, ADR-1640), members whether or not a deployment
+/// configures an adr (ADR-1851).
+const EXPECTED: [&str; 34] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -50,6 +53,11 @@ const EXPECTED: [&str; 29] = [
     "edit_agent_prompt",
     "remove_agent_prompt",
     "compose_agent_prelude",
+    "create_adr",
+    "read_adr",
+    "find_adrs",
+    "edit_adr",
+    "transition_adr",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
@@ -158,6 +166,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
             wiki: None,
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
+            adr: None,
         },
         Scope::default(),
         "admin_create_user",
@@ -363,6 +372,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
             wiki: None,
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
+            adr: None,
         },
         Scope::default(),
         name,
@@ -1196,6 +1206,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
                 wiki: None,
                 block: &closed_block(),
                 agent_prompt: &closed_agent_prompt(),
+                adr: None,
             },
             Scope::default(),
             name,
@@ -1337,6 +1348,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
             wiki: None,
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
+            adr: None,
         },
         Scope::default(),
         "find_tasks",
@@ -1418,6 +1430,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
                 wiki: None,
                 block: &closed_block(),
                 agent_prompt: &closed_agent_prompt(),
+                adr: None,
             },
             scope,
             tool,

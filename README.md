@@ -250,6 +250,33 @@ A refusal with a reason token passes through byte for byte: `UNRESOLVED_NAME:`
 `SEEDED_READ_ONLY:` (FAILED_PRECONDITION) (ADR-1625). An absent `agent-prompt`
 costs these seven tools a tool error and nothing else.
 
+### The adr tools (adr S7)
+
+`create_adr`, `read_adr`, `find_adrs`, `edit_adr` and `transition_adr` reach
+`adr`'s `AdrService` and nothing else (ADR-1640). No tool reaches `DeleteAdr`.
+Reads spend `adr.read` and writes `adr.write` (D74). The gateway checks
+project membership before any call (ADR-1650): a non-member is refused
+`PROJECT_NOT_MEMBER`, and a `read` grant serves the two reads and refuses the
+three writes `PROJECT_READ_ONLY`. Behaviours a caller cannot read off a schema:
+
+- **The five are offered only where an adr is configured** (ADR-1851 step 1):
+  with no `ADR_HOST`, `tools/list` names none of them and a call of one is the
+  unknown-tool error.
+- **A record is named by `id` (its URN) or `number`, never both.** A number
+  answers only in the caller's project. `supersedes` takes numbers or URNs.
+- **`find_adrs` with no `statuses` asks for `proposed` and `accepted`**, the
+  binding set. Its rows carry no prose: use `read_adr`.
+- **`create_adr` takes `visibility`** `private` or `project`; omitted, `adr`
+  stores the project's default. Only `create_adr` takes an `idempotency_key`;
+  `edit_adr` and `transition_adr` send a fresh key per call. The edit mask is
+  the set of fields the call names; `status` moves only through
+  `transition_adr` (to `accepted` or `rejected`).
+
+A `FAILED_PRECONDITION` (a moved version, or a record out of reach) renders as
+the module wrote it, under its code; a `VERSION_MISMATCH:` token passes through
+byte for byte (ADR-1625). An absent `adr` costs these five tools a tool error
+and nothing else.
+
 ### `list_projects`
 
 The one tool that needs no `x-yadgar-project` header (ADR-0963 (8)); a header
@@ -764,6 +791,8 @@ is `405`. It passes the same `guard` as the other non-MCP routes, under its own
 | `AGENT_PROMPT_REQUEST_TIMEOUT_SECONDS` / `AGENT_PROMPT_TLS_ENABLED` / `AGENT_PROMPT_TLS_CA_FILE` / `AGENT_PROMPT_TLS_DOMAIN` / `AGENT_PROMPT_TLS_CLIENT_CERT_FILE` / `AGENT_PROMPT_TLS_CLIENT_KEY_FILE`                              | the timeout (`agentPrompt.requestTimeoutSeconds`, `16`, schema `14..=18`) and `AGENT_PROMPT_TLS_ENABLED` are required, as for `block`; the other four are read when TLS is on                                              | the same shape as the `block` hop, for the agent-prompt hop                                                                                                                                                                                                                                               |
 | `AUDIT_HOST` / `AUDIT_PORT`                                                                                                                                                                                                          | optional together — from `audit.host` / `audit.port`, neither with a chart default (ADR-1851 step 1); one set without the other refuses the boot, and a Kubernetes service-link `AUDIT_PORT=tcp://…` alone counts as unset | the audit module's logic tier (audit AU10), called only by `POST /admin/auth-events`. Both unset: no audit, and the route answers `503`. Unreachable does NOT fail the boot                                                                                                                               |
 | `AUDIT_REQUEST_TIMEOUT_SECONDS` / `AUDIT_TLS_ENABLED` / `AUDIT_TLS_CA_FILE` / `AUDIT_TLS_DOMAIN` / `AUDIT_TLS_CLIENT_CERT_FILE` / `AUDIT_TLS_CLIENT_KEY_FILE`                                                                        | read only when `AUDIT_HOST` and `AUDIT_PORT` are set; then the timeout (`audit.requestTimeoutSeconds`, `16`, schema `14..=18`) and `AUDIT_TLS_ENABLED` are required, as for `agent-prompt`                                 | the same shape as the `agent-prompt` hop, for the audit hop                                                                                                                                                                                                                                               |
+| `ADR_HOST` / `ADR_PORT`                                                                                                                                                                                                              | optional together — from `adr.host` / `adr.port`, neither with a chart default (ADR-1851 step 1); one set without the other refuses the boot, and a Kubernetes service-link `ADR_PORT=tcp://…` alone counts as unset       | the adr module's logic tier (adr S7), called only by the five adr tools. Both unset: no adr, and the five tools are not offered. Unreachable does NOT fail the boot: the five tools answer a tool error                                                                                                   |
+| `ADR_REQUEST_TIMEOUT_SECONDS` / `ADR_TLS_ENABLED` / `ADR_TLS_CA_FILE` / `ADR_TLS_DOMAIN` / `ADR_TLS_CLIENT_CERT_FILE` / `ADR_TLS_CLIENT_KEY_FILE`                                                                                    | read only when `ADR_HOST` and `ADR_PORT` are set; then the timeout (`adr.requestTimeoutSeconds`, `16`, schema `14..=18`) and `ADR_TLS_ENABLED` are required, as for `audit`                                                | the same shape as the `audit` hop, for the adr hop                                                                                                                                                                                                                                                        |
 | `YADGAR_TRUST_UNAUTHENTICATED_HEADERS`                                                                                                                                                                                               | unset                                                                                                                                                                                                                      | `1` trusts caller identity — development only. Unset resolves the bearer token against `iam`                                                                                                                                                                                                              |
 | `YADGAR_ALLOWED_ORIGINS`                                                                                                                                                                                                             | required — empty when `cors.enabled` is false (false wins over both keys below), else from `cors.allowedOrigins`, else `https://` + `global.hostname`; EMPTY is a real answer                                              | comma-separated browser origins for the Origin check (not CORS). Empty rejects every browser origin. A wildcard, an `http://` entry without the switch below, and any entry a browser could never send (uppercase, a path or trailing slash, a default port) refuse the boot                              |
 | `YADGAR_ALLOWED_ORIGINS_ALLOW_HTTP`                                                                                                                                                                                                  | required — from `cors.allowHttpOrigins`, exactly `1` or `0`, no default (ADR-0569)                                                                                                                                         | `1` admits `http://` entries in `YADGAR_ALLOWED_ORIGINS`. Development only                                                                                                                                                                                                                                |
@@ -1021,7 +1050,7 @@ bucket" instead of becoming a refusal.
 ## Mutual TLS, and a renewed certificate arriving by restart
 
 **This gateway serves no certificate**, so unlike every other module the material
-it holds is entirely inbound-facing: the CA bundles it verifies `task`, `iam`, `project`, `tag`, `memory`, `wiki`, `queue`, `block`, `agent-prompt`, `audit`, NATS and Valkey
+it holds is entirely inbound-facing: the CA bundles it verifies `task`, `iam`, `project`, `tag`, `memory`, `wiki`, `queue`, `block`, `agent-prompt`, `audit`, `adr`, NATS and Valkey
 against, and — once ADR-0516's cut-over runs — the client certificate it presents
 to its peers. TLS at the edge is terminated by the ingress in front of it (D71, D80),
 and `gateway-tls` is never read by this process.
@@ -1097,7 +1126,7 @@ lives in `yadgar-dial`, shared with `task` rather than copied, because two
 services holding their own copy is how they come to disagree about how they find
 their peers.
 
-**ALL TEN gRPC upstreams — `task`, `iam`, `project`, `tag`, `memory`, `block`, `agent-prompt` and the optional `wiki`, `queue` and `audit` —
+**ALL ELEVEN gRPC upstreams — `task`, `iam`, `project`, `tag`, `memory`, `block`, `agent-prompt` and the optional `wiki`, `queue`, `audit` and `adr` —
 go through that crate.** The `iam` hop used to build its own
 `Endpoint`, because `iam`'s Service was a ClusterIP rather than headless at the
 time. That made no difference to the balancing — a ClusterIP resolves to one address, so

@@ -212,11 +212,12 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// TEN UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// ELEVEN UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the ten prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block`,
-/// `agent-prompt` and `audit` each have a prefix of their own on the same rule.
+/// the eleven prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block`,
+/// `agent-prompt`, `audit` and `adr` each have a prefix of their own on the
+/// same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -540,6 +541,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             "AUDIT_REQUEST_TIMEOUT_SECONDS",
             "audit.requestTimeoutSeconds",
         ),
+        (
+            ADR,
+            "ADR_REQUEST_TIMEOUT_SECONDS",
+            "adr.requestTimeoutSeconds",
+        ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
         assert!(
@@ -680,6 +686,29 @@ fn the_agent_prompt_timeout_and_switch_name_the_camel_case_chart_key() {
         UpstreamTls::from_lookup(AGENT_PROMPT, lookup(&[("AGENT_PROMPT_TLS_ENABLED", "0")]))
             .unwrap(),
         None
+    );
+}
+
+/// Adr S7: `ADR_TLS_ENABLED` is required once the hop is configured, with no
+/// default, and its refusal names the variable and `adr.tls.enabled`; the
+/// bound refuses 13 and 19 naming `adr.requestTimeoutSeconds`, and takes 16.
+#[test]
+fn the_adr_switch_and_timeout_name_the_adr_chart_keys() {
+    let missing = UpstreamTls::from_lookup(ADR, lookup(&[]))
+        .expect_err("absent ADR_TLS_ENABLED must refuse")
+        .to_string();
+    assert!(missing.contains("ADR_TLS_ENABLED"), "names the variable");
+    assert!(missing.contains("adr.tls.enabled"), "names the chart key");
+    assert_eq!(
+        UpstreamTls::from_lookup(ADR, lookup(&[("ADR_TLS_ENABLED", "0")])).unwrap(),
+        None
+    );
+    let refusal = request_timeout(ADR, lookup(&[("ADR_REQUEST_TIMEOUT_SECONDS", "13")]))
+        .expect_err("13 is below 14");
+    assert!(refusal.contains("adr.requestTimeoutSeconds"), "{refusal}");
+    assert_eq!(
+        request_timeout(ADR, lookup(&[("ADR_REQUEST_TIMEOUT_SECONDS", "16")])),
+        Ok(std::time::Duration::from_secs(16))
     );
 }
 

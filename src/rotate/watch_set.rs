@@ -22,7 +22,7 @@ use crate::upstream::UpstreamTls;
 /// [`yadgar_lifecycle::rotate::watch`] never ends on one.
 ///
 /// **THE SHARED CLIENT PAIR IS HASHED ONCE.** `gateway-client-tls` is presented
-/// to every peer, so the same two paths arrive up to twelve times; the fold watches
+/// to every peer, so the same two paths arrive up to thirteen times; the fold watches
 /// a path once, in the position it first appeared.
 ///
 /// **THE TWO PASSWORDS ARE MEMBERS NINE AND ELEVEN, and neither is transport.**
@@ -100,7 +100,7 @@ use crate::upstream::UpstreamTls;
 /// Collecting paths and reading them when the watcher first polls would put the
 /// rest of boot inside a window where a kubelet swap quietly becomes the
 /// baseline, and the real rotation would never be noticed.
-/// **SIXTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
+/// **SEVENTEEN ARGUMENTS, AND THE ALTERNATIVE IS WORSE THAN THE LINT.** Grouping
 /// them into a struct is what clippy is asking for, and a struct that satisfied
 /// the call sites would carry `Default` — at which point `tests/assembly.rs`'s
 /// per-half cases could omit a member with `..Default::default()`, and a NEW
@@ -121,6 +121,7 @@ pub fn watch_set(
     block: Option<&UpstreamTls>,
     agent_prompt: Option<&UpstreamTls>,
     audit: Option<&UpstreamTls>,
+    adr: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -160,6 +161,9 @@ pub fn watch_set(
             // THE TENTH (audit AU10), for `wiki`'s reason: `None` where no
             // audit is configured (ADR-1851).
             &audit,
+            // THE ELEVENTH (adr S7), for `audit`'s reason: `None` where no adr
+            // is configured (ADR-1851).
+            &adr,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

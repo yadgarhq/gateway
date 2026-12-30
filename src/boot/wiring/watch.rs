@@ -11,7 +11,7 @@
 //! becomes the baseline, and the real rotation would never be noticed.
 //!
 //! EVERY PEER, AND ONE CLIENT LEAF BETWEEN THEM. `gateway-client-tls` goes to every gRPC
-//! upstream, the broker and the cache, so the same paths arrive up to 12x; the fold
+//! upstream, the broker and the cache, so the same paths arrive up to 13x; the fold
 //! de-duplicates, so the pair is hashed once and named once in the line that reports a change.
 //!
 //! AND THE TWO PASSWORDS, WHICH ARE NOT TRANSPORT. The broker password and
@@ -72,6 +72,7 @@ pub fn inputs(
         tls.block.as_ref(),
         tls.agent_prompt.as_ref(),
         tls.audit.as_ref().and_then(|a| a.tls.as_ref()),
+        tls.adr.as_ref().and_then(|a| a.tls.as_ref()),
         broker.as_ref(),
         valkey_tls,
         valkey_password.as_ref().map(|(_, file)| file.as_path()),

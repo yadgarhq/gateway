@@ -17,7 +17,7 @@ use std::time::Duration;
 use tonic::transport::Channel;
 
 pub use tls::{
-    TlsConfigError, UpstreamTls, AGENT_PROMPT, AUDIT, BLOCK, IAM, MEMORY, PROJECT, QUEUE, TAG,
+    TlsConfigError, UpstreamTls, ADR, AGENT_PROMPT, AUDIT, BLOCK, IAM, MEMORY, PROJECT, QUEUE, TAG,
     TASK, WIKI,
 };
 
@@ -36,8 +36,8 @@ mod tls;
 /// `call` and not by `dial`. A separate field on the state would let the
 /// ceiling and the dialled value drift.
 ///
-/// ONE type for all ten upstreams, named ten ways below, because the ten
-/// carry the same pair for the same reason.
+/// ONE type for all eleven upstreams, named eleven ways below, because the
+/// eleven carry the same pair for the same reason.
 ///
 /// No `From<Channel>` and no default: the value comes from the chart (ADR-0569).
 #[derive(Clone)]
@@ -163,6 +163,11 @@ pub type AgentPromptUpstream = Upstream;
 /// is held means the deployment configured no audit, and
 /// `POST /admin/auth-events` answers 503 without a dial.
 pub type AuditUpstream = Upstream;
+
+/// The `adr` upstream (adr S7). Optional, as `audit` is: `None` where it is
+/// held means the deployment configured no adr, and the five adr tools are not
+/// offered.
+pub type AdrUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -433,7 +438,19 @@ pub async fn connect_audit(
     dial(host, port, tls, timeout).await
 }
 
-/// The one dial all ten `connect_*` share: `tls` picks the transport and
+/// Connect to `adr`, the adr module's logic tier (adr S7). Lazy, and called
+/// only when the deployment configured an adr, as [`connect_audit`] is: an
+/// absent `adr` costs the five adr tools a tool error, never the boot.
+pub async fn connect_adr(
+    host: &str,
+    port: u16,
+    tls: Option<&UpstreamTls>,
+    timeout: Duration,
+) -> Result<Channel, yadgar_dial::BalanceError> {
+    dial(host, port, tls, timeout).await
+}
+
+/// The one dial all eleven `connect_*` share: `tls` picks the transport and
 /// `timeout` is the per-request bound [`request_timeout`] read.
 async fn dial(
     host: &str,
@@ -458,7 +475,7 @@ async fn dial(
 /// vanished peer, and at 60 or above the ingress has already given up.
 ///
 /// The variable and the chart key are both built from `prefix`, the same way
-/// [`UpstreamTls::from_lookup`] builds its names, so the ten hops cannot
+/// [`UpstreamTls::from_lookup`] builds its names, so the eleven hops cannot
 /// drift apart. The error is rendered with its whole `source()` chain: the
 /// parse reason of a non-numeric value sits one layer below the head.
 pub fn request_timeout(

@@ -408,6 +408,84 @@ message LookupWriteResponse {
   }
 }
 
+// Search over the current version of every page in reach (ADR-1679). W9 builds
+// the server.
+//
+// REFUSALS wiki-db raises (ADR-1621):
+//   - A Scope whose owner_reads_own_record states no value is
+//     INVALID_ARGUMENT, as for every read in the file header.
+// `limit` is clamped, never refused. An `exclude_ids` or `require_tags` entry
+// that names no page matches nothing.
+//
+// A PRIVATE page of another user and a deleted page are never returned, and
+// neither is a PROJECT page of another user, when the PROJECT arm is off (file
+// header, read reach). wiki-db makes no tag call: `require_tags` holds
+// alias-expanded tag id sets (ADR-1796, ADR-1799).
+message SearchWikiPagesRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string query_text = 2;
+  // 0 -> 20; above 200 -> 200. A negative value is clamped like 0, to 20; it
+  // is not refused.
+  int32 limit = 3;
+  repeated string exclude_ids = 4;
+  // As ListWikiPagesRequest.require_tags: a page qualifies when its stored
+  // tags hold at least one id of every set.
+  repeated yadgar.tag.v1.TagIdSet require_tags = 5;
+}
+
+// One page's best-matching chunk of its current version (ADR-1679). At most
+// one hit per page.
+message WikiHit {
+  string id = 1;
+  // The best-matching chunk's text, at most 1,024 bytes, cut on a char
+  // boundary.
+  string snippet = 2;
+  // BM25 from pg_textsearch (ADR-1638). Higher is better.
+  double score = 3;
+  // The page's stored tag ids (ADR-1796), never names (ADR-1665: providers
+  // return tags on each hit).
+  repeated string tags = 4;
+  string title = 5;
+  // The chunk's section anchor. Empty before the first heading.
+  string anchor = 6;
+  // The enclosing headings, outer first.
+  repeated string heading_path = 7;
+  // The page version the chunk was cut from.
+  uint64 version = 8;
+}
+
+message SearchWikiPagesResponse {
+  // Best score first.
+  repeated WikiHit hits = 1;
+}
+
+// Reads one section of the current version of a page (ADR-1679).
+//
+// REFUSALS wiki-db raises (ADR-1621):
+//   - A Scope whose owner_reads_own_record states no value is
+//     INVALID_ARGUMENT.
+//   - An unknown, deleted or out-of-reach page (for example a PRIVATE page of
+//     another user, a TEAM or ORG page out of reach, or a PROJECT page of
+//     another user when the PROJECT arm is off), an unknown or empty id, or an
+//     anchor the page does not have, is NOT_FOUND with one message text. The
+//     caller cannot tell the cases apart.
+message GetWikiPageSectionRequest {
+  yadgar.common.v1.Scope scope = 1;
+  string id = 2;
+  // As WikiHit.anchor.
+  string anchor = 3;
+}
+
+message GetWikiPageSectionResponse {
+  string id = 1;
+  uint64 version = 2;
+  string anchor = 3;
+  repeated string heading_path = 4;
+  // From the section's heading to the next heading of the same or a higher
+  // level.
+  string content = 5;
+}
+
 // Coarse, domain-shaped, one call per business operation and per transaction
 // (D5). No generic query, no exposed begin/commit.
 service WikiDbService {
@@ -452,4 +530,9 @@ service WikiDbService {
   // KEYS ARE KEPT FOR THE REPLAY WINDOW, `retention.claimDays`, and then the
   // claim sweep erases them. A key the sweep has erased is a miss.
   rpc LookupWrite(LookupWriteRequest) returns (LookupWriteResponse);
+
+  // Best-matching chunk per page, by BM25 (ADR-1679, ADR-1680). A READ.
+  rpc SearchWikiPages(SearchWikiPagesRequest) returns (SearchWikiPagesResponse);
+  // One section of a page's current content (ADR-1679). A READ.
+  rpc GetWikiPageSection(GetWikiPageSectionRequest) returns (GetWikiPageSectionResponse);
 }

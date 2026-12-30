@@ -975,6 +975,255 @@
         },
         "name": "compose_agent_prelude",
         "title": "Compose a dispatch prelude"
+      },
+      {
+        "description": "Create a decision record (ADR) in the caller's project. The record is yours. status is proposed or accepted. supersedes names accepted records you own, by number or URN: an accepted record supersedes them at once, a proposed one when it is accepted. visibility is private or project; omit it for the project's default. The answer carries id, version, project_id, number and superseded_numbers.\nWhere a capture belongs: see the capture-routing block.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "alternatives_rejected": {
+              "description": "Options considered and not chosen",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "consequences": {
+              "description": "What follows from the decision",
+              "type": "string"
+            },
+            "context": {
+              "description": "What prompted the decision",
+              "type": "string"
+            },
+            "decided_on": {
+              "description": "Calendar date of the decision, YYYY-MM-DD",
+              "type": "string"
+            },
+            "decision": {
+              "description": "The rule decided",
+              "type": "string"
+            },
+            "idempotency_key": {
+              "description": "Makes a retry safe: the same key with the same arguments returns the first call's answer; the same key with different arguments is refused. Omit it and the gateway uses a fresh key per call",
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]+$",
+              "type": "string"
+            },
+            "legacy_supersedes": {
+              "description": "Ledger ADR ids this one replaces, e.g. ADR-0803",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "rationale": {
+              "description": "Why this rule",
+              "type": "string"
+            },
+            "revisit_trigger": {
+              "description": "What would reopen it",
+              "type": "string"
+            },
+            "status": {
+              "enum": ["proposed", "accepted"],
+              "type": "string"
+            },
+            "subsystem": {
+              "description": "Optional subsystem name, e.g. gateway",
+              "type": "string"
+            },
+            "supersedes": {
+              "description": "Records this one replaces: numbers, or URNs",
+              "items": {
+                "type": ["integer", "string"]
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "One-line title",
+              "maxLength": 256,
+              "type": "string"
+            },
+            "visibility": {
+              "description": "Who reads it: you alone, or every member of the project. Omit for the project's default",
+              "enum": ["private", "project"],
+              "type": "string"
+            }
+          },
+          "required": [
+            "title",
+            "status",
+            "decided_on",
+            "context",
+            "decision",
+            "rationale",
+            "consequences",
+            "revisit_trigger"
+          ],
+          "type": "object"
+        },
+        "name": "create_adr",
+        "title": "Create a decision record"
+      },
+      {
+        "description": "Read one decision record by its URN (id) or its number. A number answers only in the caller's project. The answer is the whole record: its fields, status, visibility, the URNs it supersedes and is superseded by, and fields_sha256, the hex SHA-256 of its fields.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "description": "URN, e.g. yadgar:adr:0192...; or give number",
+              "type": "string"
+            },
+            "number": {
+              "description": "The record's number; or give id",
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "name": "read_adr",
+        "title": "Read a decision record"
+      },
+      {
+        "description": "List the decision records you can read in the caller's project, as summary rows with no prose: id, version, number, title, status, decided_on, subsystem and the numbers each supersedes and is superseded by. With no statuses, the answer holds proposed and accepted records, the binding set. Page with page_size and the previous answer's next_page_token.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "page_size": {
+              "description": "Rows per page",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "page_token": {
+              "description": "The next_page_token a previous call answered",
+              "type": "string"
+            },
+            "statuses": {
+              "description": "Only records in one of these statuses; omit for proposed and accepted",
+              "items": {
+                "enum": ["proposed", "accepted", "superseded", "rejected"],
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "find_adrs",
+        "title": "Find decision records"
+      },
+      {
+        "description": "Change a proposed decision record you own. Send only the fields to change; the change applies to exactly those. Status moves through transition_adr, and visibility is fixed at create. Refused if the record's version is not expect_version: re-read, then retry with the version you see.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "alternatives_rejected": {
+              "description": "Options considered and not chosen",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "consequences": {
+              "description": "What follows from the decision",
+              "type": "string"
+            },
+            "context": {
+              "description": "What prompted the decision",
+              "type": "string"
+            },
+            "decided_on": {
+              "description": "Calendar date of the decision, YYYY-MM-DD",
+              "type": "string"
+            },
+            "decision": {
+              "description": "The rule decided",
+              "type": "string"
+            },
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:adr:0192...; or give number",
+              "type": "string"
+            },
+            "legacy_supersedes": {
+              "description": "Ledger ADR ids this one replaces, e.g. ADR-0803",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "number": {
+              "description": "The record's number; or give id",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "rationale": {
+              "description": "Why this rule",
+              "type": "string"
+            },
+            "revisit_trigger": {
+              "description": "What would reopen it",
+              "type": "string"
+            },
+            "subsystem": {
+              "description": "Optional subsystem name, e.g. gateway",
+              "type": "string"
+            },
+            "supersedes": {
+              "description": "Records this one replaces: numbers, or URNs",
+              "items": {
+                "type": ["integer", "string"]
+              },
+              "type": "array"
+            },
+            "title": {
+              "description": "One-line title",
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          "required": ["expect_version"],
+          "type": "object"
+        },
+        "name": "edit_adr",
+        "title": "Edit a decision record"
+      },
+      {
+        "description": "Move a proposed decision record you own to accepted or rejected. Accepting it supersedes the records it names. Refused if the record's version is not expect_version. The answer carries from, the status before the move, and superseded_numbers.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "expect_version": {
+              "description": "The version last read; refused if it moved",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "id": {
+              "description": "URN, e.g. yadgar:adr:0192...; or give number",
+              "type": "string"
+            },
+            "number": {
+              "description": "The record's number; or give id",
+              "minimum": 1,
+              "type": "integer"
+            },
+            "to": {
+              "enum": ["accepted", "rejected"],
+              "type": "string"
+            }
+          },
+          "required": ["expect_version", "to"],
+          "type": "object"
+        },
+        "name": "transition_adr",
+        "title": "Move a decision record's status"
       }
     ],
     "ttlMs": 300000

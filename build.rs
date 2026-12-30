@@ -119,25 +119,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "proto/yadgar/task/v1/task.proto",
                 "proto/yadgar/taskapi/v1/taskapi.proto",
                 "proto/yadgar/iam/v1/iam.proto",
-                // THE REGISTRY (ledger 881). ONE FILE HOLDS BOTH TIERS —
-                // `ProjectService`, which this gateway calls, and
-                // `ProjectDbService`, which is `project`'s own upstream — so
-                // compiling it mints a client for a service nothing here dials.
-                // That is unavoidable rather than accepted lightly: prost
-                // generates per FILE, and the two tiers share one file because
-                // the storage boundary took the package first, which
-                // `project.proto` explains in its own words. The unused client
-                // costs generated code in `OUT_DIR` and nothing in behaviour;
-                // splitting the contract to avoid it is the breaking change
-                // D16's gate refuses.
+                // THE REGISTRY (ledger 881). ONE FILE HOLDS BOTH TIERS — `ProjectService`, which this
+                // gateway calls, and `ProjectDbService`, which is `project`'s own upstream — so compiling
+                // it mints a client for a service nothing here dials. That is unavoidable rather than
+                // accepted lightly: prost generates per FILE, and the two tiers share one file because the
+                // storage boundary took the package first, which `project.proto` explains in its own
+                // words. The unused client costs generated code in `OUT_DIR` and nothing in behaviour;
+                // splitting the contract to avoid it is the breaking change D16's gate refuses.
                 "proto/yadgar/project/v1/project.proto",
-                // THE TAG MODULE (tag S8). `tag.proto` is compiled for the
-                // `Tag`, `TagStatus` and `ResolvedTag` messages `tagapi.proto`
-                // reuses; its `TagDbService` client goes unused for the reason
-                // given on `project.proto` above. `tagapi.proto` is the
-                // `TagService` the four `/admin/*-tag` routes call.
+                // THE TAG MODULE (tag S8). `tag.proto` is compiled for the `Tag`, `TagStatus` and
+                // `ResolvedTag` messages `tagapi.proto` reuses; its `TagDbService` client goes unused for
+                // the reason given on `project.proto` above. `tagapi.proto` is the `TagService` the four
+                // `/admin/*-tag` routes call.
                 "proto/yadgar/tag/v1/tag.proto",
                 "proto/yadgar/tagapi/v1/tagapi.proto",
+                // THE RECALL SCORE KINDS: `memory.proto` imports `recall.proto` from proto v13 (`ScoreKind`).
+                "proto/yadgar/recall/v1/recall.proto",
                 // THE MEMORY MODULE (memory M6). `memory.proto` is compiled for
                 // the `Memory` and `MemorySummary` messages `memoryapi.proto`
                 // reuses; its `MemoryDbService` client goes unused for the reason
@@ -174,6 +171,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // THE AUDIT MODULE (audit AU10), as block's: `AuditService` serves /admin/auth-events.
                 "proto/yadgar/audit/v1/audit.proto",
                 "proto/yadgar/auditapi/v1/auditapi.proto",
+                // THE ADR MODULE (adr S7), as block's: `AdrService` is what the five adr tools call.
+                "proto/yadgar/adr/v1/adr.proto",
+                "proto/yadgar/adrapi/v1/adrapi.proto",
             ],
             &includes[..],
         )?;

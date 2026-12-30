@@ -86,6 +86,7 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             std::time::Duration::from_secs(30),
         ),
         audit: None,
+        adr: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -1858,6 +1859,7 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             std::time::Duration::from_secs(30),
         ),
         audit: None,
+        adr: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -3306,6 +3308,10 @@ mod block_tools;
 /// Agent-prompt AP6: the seven agent-prompt tools (ADR-1684) against an
 /// `agent-prompt` stub, and what one deployment offers (ADR-1851).
 mod agent_prompt_tools;
+
+/// Adr S7: the five adr tools (ADR-1640) against an `adr` stub, and what one
+/// deployment offers (ADR-1851 step 1).
+mod adr_tools;
 
 /// Yaadgaar #793: the whole `tools/list` of a fully configured deployment,
 /// pinned byte for byte.
