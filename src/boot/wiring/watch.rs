@@ -29,18 +29,20 @@
 //! watches FIVE files rather than three and a rotation of either credential
 //! ends this process from the first release that carries this line. Both
 //! reads, made before [`super::wiring`] runs, are boot-fatal on an unreadable
-//! or empty file, so a pod that reached this point has read both. The `Option` is for the off-reference
-//! deployment running an open cache or an open broker (D80): there the
-//! credential names no file, and nothing is watched for it rather than a path
-//! that never existed.
+//! or empty file, so a pod that reached this point has read both. The
+//! `Option` is for the off-reference deployment running an open cache or an
+//! open broker (D80): there the credential names no file, and nothing is
+//! watched for it rather than a path that never existed.
 //!
 //! THE MOUNTED DOCUMENT JOINS THE SAME SET, last — an operator editing
 //! `shared.yaml` now restarts this pod exactly as editing a CA bundle would.
 //!
-//! ONE CALL, AND THE SAME ONE A TEST MAKES. This used to be two chained
-//! builder calls here, where nothing could reach them: no test spawned this
-//! binary then, so deleting either compiled and passed everything. The list
-//! lives in `rotate::watch_set` now and `tests/assembly.rs` calls it.
+//! ONE CALL, AND TWO TESTS MAKE IT. This used to be two chained builder
+//! calls here, where nothing could reach them: no test spawned this binary
+//! then, so deleting either compiled and passed everything. The list lives in
+//! `rotate::watch_set`, which `tests/assembly.rs` calls. The wiring of each
+//! `Transports` field into its slot is tested here, in `watch/tests.rs`
+//! (yaadgaar #1302): `tests/assembly.rs` cannot reach `inputs`, a bin item.
 
 use std::path::{Path, PathBuf};
 
@@ -81,3 +83,6 @@ pub fn inputs(
         gateway_config,
     )
 }
+
+#[cfg(test)]
+mod tests;

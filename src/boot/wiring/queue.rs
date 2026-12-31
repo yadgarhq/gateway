@@ -38,6 +38,20 @@ pub fn transport() -> Result<Option<Queue>, Boxed> {
     Ok(Some(Queue { tls, knobs }))
 }
 
+impl Queue {
+    /// A queue hop that carries only a transport, for the watch-set tests in
+    /// `super::watch`. The knobs are never read there.
+    #[cfg(test)]
+    pub fn with_tls(tls: Option<UpstreamTls>) -> Self {
+        let knobs = Knobs {
+            timeout: std::time::Duration::from_millis(50),
+            failures: 1,
+            open_for: std::time::Duration::from_secs(1),
+        };
+        Self { tls, knobs }
+    }
+}
+
 /// Dial `queue` when [`transport`] found one configured.
 pub async fn dial(queue: Option<&Queue>) -> Result<Option<Notices>, Boxed> {
     let Some(queue) = queue else {
