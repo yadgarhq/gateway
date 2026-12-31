@@ -102,7 +102,7 @@ use crate::pb::yadgar::common::v1::UnverifiedActor;
 /// what decides the shape of `deploy`'s alerting rule.
 pub const ACCEPTED: &str = "yadgar_gateway_bootstrap_accepted_total";
 
-/// The ten administrative verbs `/admin` serves.
+/// The eleven administrative verbs `/admin` serves.
 ///
 /// **A CLOSED ENUM RATHER THAN A STRING**, for `tools::SERVED`'s reason one
 /// module over: the set has to be stated once so that widening it is an edit to
@@ -139,6 +139,9 @@ pub enum Verb {
     RetireTag,
     /// `audit.ListAuthEvents` (audit AU10). Never the bootstrap token.
     ListAuthEvents,
+    /// `iam.LookupUser` (yaadgaar 270): a username to its `user_id`. Never the
+    /// bootstrap token.
+    LookupUser,
 }
 
 /// What one administrative request asks for, as far as the bootstrap rule
@@ -259,6 +262,9 @@ impl Verb {
             // NEVER (audit AU10, ADR-1698 AQ4): the authentication trail is
             // read by an attested administrator only.
             Verb::ListAuthEvents => false,
+            // NEVER (yaadgaar 270): a shared secret must not turn a name into
+            // an id, which is the first step of every per-user admin verb.
+            Verb::LookupUser => false,
         }
     }
 }

@@ -1,4 +1,4 @@
-//! The ten administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2),
+//! The eleven administrative endpoints (ADR-0492, D73, ADR-0945, ADR-0972 (2),
 //! tag S8, audit AU10).
 //!
 //! Split out of [`super`] for the file-size ceiling; the first,
@@ -22,6 +22,7 @@ use crate::upstream::CallError;
 pub(in crate::http) mod auth_events;
 pub(in crate::http) mod create_user;
 pub(in crate::http) mod credentials;
+pub(in crate::http) mod lookup_user;
 pub(in crate::http) mod revoke;
 pub(in crate::http) mod tags;
 
@@ -92,6 +93,13 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         .route(
             "/admin/auth-events",
             post(auth_events::admin_auth_events).fallback(method_not_allowed),
+        )
+        // yaadgaar 270: username to `user_id`, `iam`'s only caller of
+        // `LookupUser` here. Above the layer and out of `tools::SERVED`, like
+        // the ten above it.
+        .route(
+            "/admin/lookup-user",
+            post(lookup_user::admin_lookup_user).fallback(method_not_allowed),
         )
 }
 

@@ -3331,6 +3331,11 @@ mod telemetry_boundary;
 #[path = "admin/tests/auth_events.rs"]
 mod auth_events;
 
+/// `POST /admin/lookup-user` (yaadgaar 270) against an `iam` fake that
+/// records what reaches `LookupUser`.
+#[path = "admin/tests/lookup_user.rs"]
+mod lookup_user;
+
 /// Web W1: the session opt-in on `/auth/login` and `/auth/logout` (ADR-1716
 /// (1) and (5)), against an `iam` stub that answers `Login`.
 mod session;
