@@ -21,7 +21,7 @@ fn lookup<'a>(pairs: &'a [(&'static str, &'static str)]) -> impl Fn(&str) -> Opt
 /// REQUIRED, WITH NO COMPILED-IN DEFAULT (ADR-0845): absent `TLS_ENABLED`
 /// refuses the boot naming the variable and the chart key, for every
 /// upstream, rather than falling back to the cleartext path. This case drives
-/// `task` and `iam`; `project` goes through the same `from_lookup`.
+/// `task`, `iam` and `project`, each through the same `from_lookup`.
 #[test]
 fn absent_tls_enabled_refuses_boot() {
     assert!(matches!(
@@ -31,6 +31,10 @@ fn absent_tls_enabled_refuses_boot() {
     assert!(matches!(
         UpstreamTls::from_lookup(IAM, lookup(&[])),
         Err(TlsConfigError::MissingEnabled("IAM", chart_key)) if chart_key == "iam.tls.enabled"
+    ));
+    assert!(matches!(
+        UpstreamTls::from_lookup(PROJECT, lookup(&[])),
+        Err(TlsConfigError::MissingEnabled("PROJECT", chart_key)) if chart_key == "project.tls.enabled"
     ));
 }
 

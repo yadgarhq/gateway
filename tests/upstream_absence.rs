@@ -47,11 +47,18 @@ const ABSENT_TASK: &str = "gateway-absent-task-4b7e21.invalid";
 const ABSENT_TAG: &str = "gateway-absent-tag-4b7e21.invalid";
 const ABSENT_MEMORY: &str = "gateway-absent-memory-4b7e21.invalid";
 const ABSENT_BLOCK: &str = "gateway-absent-block-8c3d52.invalid";
+const ABSENT_PROJECT: &str = "gateway-absent-project-5d1a93.invalid";
 
 /// The one name that resolves without touching `/etc/hosts`. Nothing listens on
 /// the port; the gauge reports RESOLUTION, not reachability, so no server is
 /// needed.
 const PRESENT_IAM: &str = "localhost";
+
+/// A second resolvable name, DISTINCT from [`PRESENT_IAM`]: the gauge is keyed on
+/// the host, so dialling `project` at `localhost` too would write the very series
+/// the `iam` control owns, and a `0.0` there could not be attributed to `project`.
+/// An IP literal resolves with no lookup at all.
+const PRESENT_PROJECT: &str = "127.0.0.1";
 
 /// Read every `GAUGE` series out of ONE snapshot, and report how large that
 /// snapshot was.
@@ -130,6 +137,12 @@ async fn every_upstream_publishes_the_absence_gauge() {
     let absent_block: Channel = upstream::connect_block(ABSENT_BLOCK, 50052, None, TIMEOUT)
         .await
         .expect("an absent block must not fail the dial (block B6)");
+    let absent_project: Channel = upstream::connect_project(ABSENT_PROJECT, 50052, None, TIMEOUT)
+        .await
+        .expect("an absent project must not fail the dial (ADR-0532)");
+    let present_project: Channel = upstream::connect_project(PRESENT_PROJECT, 50052, None, TIMEOUT)
+        .await
+        .expect("an IP literal resolves");
 
     let (total, series) = gauges(&snapshotter);
     assert!(
@@ -177,6 +190,18 @@ async fn every_upstream_publishes_the_absence_gauge() {
          visible to DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
     );
     assert_eq!(
+        value(ABSENT_PROJECT),
+        Some(1.0),
+        "the project hop (yaadgaar 617) dials through the same crate, so an absent `project` is \
+         visible to DialUpstreamNeverResolved too. {GAUGE} series were {series:?}"
+    );
+    assert_eq!(
+        value(PRESENT_PROJECT),
+        Some(0.0),
+        "a `project` name that RESOLVES must report 0 on the same path, or the absent case above \
+         proves only that the series exists. {GAUGE} series were {series:?}"
+    );
+    assert_eq!(
         value(PRESENT_IAM),
         Some(0.0),
         "a name that RESOLVES must report 0, or `1` is just the only value this gauge ever holds \
@@ -192,5 +217,7 @@ async fn every_upstream_publishes_the_absence_gauge() {
         absent_tag,
         absent_memory,
         absent_block,
+        absent_project,
+        present_project,
     ));
 }
