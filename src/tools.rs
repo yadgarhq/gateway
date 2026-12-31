@@ -85,8 +85,9 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// **Adding a tool anywhere is adding it HERE.**
 ///
 /// **CO-CHANGE (ledger 1550): the client's rules ship in the binary and name
-/// these tools.** `yadgarhq/yadgar` `src/install/rules.rs` and
-/// `assets/rules.md` list the served tool names. Adding, removing or renaming a
+/// these tools.** `yadgarhq/yadgar` `assets/rules.md` names the served tools,
+/// and the test fixture `GATEWAY_TOOLS` in `src/install/rules/tests.rs` lists
+/// them (no `rules.rs` list exists). Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
 /// The six wiki tools (wiki W6, ADR-1671) and the five adr tools (adr S7,
