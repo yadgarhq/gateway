@@ -9,6 +9,7 @@
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -203,6 +204,8 @@ impl Broker {
         let (refusals, refused) = tokio::sync::watch::channel(false);
         let refusals = Arc::new(refusals);
         let sender = Arc::clone(&refusals);
+        let established = Arc::new(AtomicBool::new(false));
+        let seen_by_callback = Arc::clone(&established);
         let client = options
             // BOUNDED HERE, on both arms. See `CONNECT_TIMEOUT`: `start` awaits
             // this before the listener binds, so an unbounded dial is an
@@ -213,14 +216,19 @@ impl Broker {
             // this channel, and `async-nats` logs the event at `debug!`.
             .event_callback(move |event| {
                 let sender = Arc::clone(&sender);
-                async move { on_event(event, &sender) }
+                let established = Arc::clone(&seen_by_callback);
+                async move { on_event(event, &sender, &established) }
             })
             .connect(&self.url)
             .await?;
         // The `Arc` clone inside the callback is what keeps the sender alive for
         // the life of the connection; this handle has done its job.
         drop(refusals);
-        Ok(Connection { client, refused })
+        Ok(Connection {
+            client,
+            refused,
+            established,
+        })
     }
 }
 
@@ -240,6 +248,10 @@ pub(super) struct Connection {
     /// the edge the way a `Notify` can, because it carries a version rather than a
     /// wake-up.
     pub(super) refused: tokio::sync::watch::Receiver<bool>,
+    /// `true` from the moment [`super::drain`] publishes a `1` until [`super::run`]
+    /// takes it back. It is what lets `Connected` restore the gauge without
+    /// claiming a consumer that never earned one (see [`super::window`]).
+    pub(super) established: Arc<AtomicBool>,
 }
 
 impl Connection {
@@ -281,7 +293,11 @@ fn on_server_error(error: String, refused: &tokio::sync::watch::Sender<bool>) {
 /// [`async_nats::Event::ServerError`]: a subscribe permission violation arrives
 /// there, leaves the connection open, and is otherwise indistinguishable from a
 /// healthy consumer that nobody is publishing to.
-pub(super) fn on_event(event: async_nats::Event, refused: &tokio::sync::watch::Sender<bool>) {
+pub(super) fn on_event(
+    event: async_nats::Event,
+    refused: &tokio::sync::watch::Sender<bool>,
+    established: &AtomicBool,
+) {
     match event {
         // THE ONLY ARM THAT CHANGES ANYTHING. Every other event is reported and
         // then forgotten, which is why they are answered somewhere else.
@@ -291,33 +307,9 @@ pub(super) fn on_event(event: async_nats::Event, refused: &tokio::sync::watch::S
         }
         // THE WINDOW THIS MODULE EXISTS TO CLOSE, opened and closed by a pair.
         e @ (async_nats::Event::Disconnected | async_nats::Event::Connected) => {
-            report_connection(e)
+            super::window::on_connection(e, established, refused)
         }
         other => report(other),
-    }
-}
-
-/// The pair that marks the window in which nothing is consumed.
-///
-/// Its own function because the two arms are ONE fact read together: the
-/// `Disconnected` opens the window and the `Connected` ends it.
-fn report_connection(event: async_nats::Event) {
-    match event {
-        // LOUD, because the window it opens is the one this module exists to
-        // close. `async-nats` reconnects and restores subscriptions underneath
-        // this, so the matching `Connected` below is the end of the window.
-        async_nats::Event::Disconnected => tracing::warn!(
-            "disconnected from the broker; no invalidation is being consumed until it reconnects"
-        ),
-        // CONNECTED IS NOT CONSUMING, and this arm used to say it was. `Connected`
-        // fires from `try_connect_to_server` BEFORE a single `SUB` is written, on
-        // the first dial and on every internal reconnect — so on a forbidden
-        // replica it printed the success line microseconds ahead of the ERROR
-        // contradicting it, and reprinted it for ever. The consuming claim belongs
-        // only to `drain`, which is downstream of both the subscribe and the
-        // window that can disprove it.
-        async_nats::Event::Connected => tracing::info!("connected to the broker"),
-        _ => {}
     }
 }
 

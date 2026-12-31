@@ -135,6 +135,7 @@ use tokio::sync::oneshot;
 mod broker;
 mod consume;
 mod transport;
+mod window;
 
 use broker::{first_connection, redial, Connection, CONNECT_TIMEOUT, URL};
 pub use broker::{Broker, BrokerCredentials};
@@ -348,6 +349,9 @@ async fn run<F>(
         // so an arm added later cannot leave the gauge reading `1` for a consumer
         // that is gone. The redial that follows sets it back to `1` from `drain`
         // when, and only when, it earns it.
+        connected
+            .established
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         metrics::gauge!(CONSUMING).set(0.0);
         // WHATEVER HAPPENED, `start` GETS AN ANSWER. `drain` sends its own on the
         // path that reaches a subscription; this catches the one that does not, so
