@@ -109,8 +109,9 @@ impl Limiter {
             // Whether THIS task's connect populated `conn`, rather than a
             // request that won the race — only the former is this task's news.
             let mut dialled = false;
-            let error = match self
-                .conn
+            let held = self.conn.current();
+            let error = match held
+                .cell
                 .get_or_try_init(|| {
                     dialled = true;
                     self.client.get_connection_manager_with_config(config)
