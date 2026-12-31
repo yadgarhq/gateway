@@ -5,6 +5,7 @@
 //! refusal paths is a guarantee and which a courtesy — is in [`super`]'s module
 //! comment, and is not repeated here.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -168,6 +169,7 @@ where
     // `start` published `0` before the dial and `run` republishes it the moment
     // this function returns.
     if !forbidden {
+        connection.established.store(true, Ordering::SeqCst);
         metrics::gauge!(CONSUMING).set(1.0);
     }
     // `start` is waiting on the FIRST pass only; every later one is a redial, and
