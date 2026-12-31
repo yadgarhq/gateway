@@ -11,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
-use tokio::sync::OnceCell;
 use yadgar_telemetry::pb::yadgar::telemetry::v1::Kind;
 
 use super::config::{kind_str, Bucket, Limits, Overrides};
@@ -21,7 +20,10 @@ use super::transport;
 use super::{address_component, user_component, Decision, Degrade, PREFIX};
 use crate::upstream::UpstreamTls;
 
+mod slot;
 mod warm;
+
+use slot::Slot;
 
 /// The cache's fixed TLS listener (B-V2, ADR-0852). NOT `rateLimit.addr`'s
 /// port — that address stays the plaintext one so B-V3's contract needs no
@@ -98,7 +100,10 @@ pub struct Limiter {
     /// request, exactly as before, if it does not. Since ledger 1438 `warm`
     /// keeps retrying until it wins or something else populates this field,
     /// so a Valkey absent at boot no longer waits for a request to connect it.
-    conn: OnceCell<ConnectionManager>,
+    ///
+    /// A [`Slot`] since yaadgaar 1121: a swappable holder of that cell, so a
+    /// half-open connection can be dropped and dialled afresh.
+    conn: Slot,
     limits: Limits,
     timeout: Duration,
     script: redis::Script,
@@ -181,7 +186,7 @@ impl Limiter {
         };
         Ok(Self {
             client,
-            conn: OnceCell::new(),
+            conn: Slot::default(),
             limits,
             timeout,
             script: redis::Script::new(SCRIPT),
@@ -348,8 +353,9 @@ impl Limiter {
     }
 
     async fn spend(&self, key: &str, bucket: Bucket) -> Result<Decision, Degrade> {
-        let mut conn = self
-            .conn
+        let held = self.conn.current();
+        let mut conn = held
+            .cell
             .get_or_try_init(|| {
                 self.client
                     .get_connection_manager_with_config(self.connect_config())
@@ -374,7 +380,9 @@ impl Limiter {
         // `Bucket::key_ttl_seconds` and `KEY_TTL_SECONDS`.
         let ttl = bucket.key_ttl_seconds();
 
-        match self.invoke(&mut conn, key, bucket, ttl).await {
+        let first = self.invoke(&mut conn, key, bucket, ttl).await;
+        self.conn.note(&held, &first);
+        match first {
             Ok(decision) => {
                 self.connected.store(true, Ordering::Relaxed);
                 Ok(decision)
@@ -400,7 +408,9 @@ impl Limiter {
             // retry exists for.
             Err(Degrade::Unreachable) => {
                 self.connected.store(false, Ordering::Relaxed);
-                let decision = self.invoke(&mut conn, key, bucket, ttl).await?;
+                let second = self.invoke(&mut conn, key, bucket, ttl).await;
+                self.conn.note(&held, &second);
+                let decision = second?;
                 self.connected.store(true, Ordering::Relaxed);
                 Ok(decision)
             }
