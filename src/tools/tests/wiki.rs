@@ -132,8 +132,9 @@ impl WikiService for Stub {
             },
         )
     }
-    // Queue QU12: `create_wiki_page`. Echoes the key, as wiki does, answers
-    // job `J` and the stub's `warnings`.
+    // Queue QU12: `create_wiki_page`. Answers a key that differs from the key
+    // sent (`resp-<key>`), job `J` and the stub's `warnings`, so a tool that
+    // reads the answer's key instead of the sent key fails its test.
     async fn submit_wiki_page(
         &self,
         request: tonic::Request<SubmitWikiPageRequest>,
@@ -144,7 +145,7 @@ impl WikiService for Stub {
         self.answer(
             "SubmitWikiPage",
             SubmitWikiPageResponse {
-                idempotency_key: key,
+                idempotency_key: format!("resp-{key}"),
                 job_id: "J".into(),
                 warnings: self.warnings.clone(),
             },
