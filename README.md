@@ -548,7 +548,7 @@ secret and is refused. See `## Risk` on the pull request that added this, and
 No rate limit and no audit record, exactly as `/auth/login` — and this endpoint
 does Argon2id work for anyone who can reach the port.
 
-### `POST /admin/create-user`, `POST /admin/issue-enrolment`, `POST /admin/revoke-credentials`, `POST /admin/list-credentials`, `POST /admin/revoke-credential`, the four `/admin/*-tag` routes, and `POST /admin/auth-events`
+### `POST /admin/create-user`, `POST /admin/issue-enrolment`, `POST /admin/revoke-credentials`, `POST /admin/list-credentials`, `POST /admin/revoke-credential`, the four `/admin/*-tag` routes, `POST /admin/auth-events`, and `POST /admin/lookup-user`
 
 ADR-0492's administrative surface (D73, ledger 638). **These are never MCP
 tools**: no name of theirs is in `tools::SERVED`, so `tools/call` cannot dispatch
@@ -561,6 +561,7 @@ to one and `tools/list` cannot advertise one.
 | `/admin/revoke-credentials` | `user_id` (the only accepted key)                                                 | `{"user_id": ..., "revoked": <rows changed>, "voided_enrolments": <enrolments voided>}`  |
 | `/admin/list-credentials`   | `user_id`, optional `page_token` (the only accepted keys)                         | `{"credentials": [{"id", "label", "created_at", "expires_at"?}], "next_page_token"}`     |
 | `/admin/revoke-credential`  | `user_id`, `credential_id` (the only accepted keys)                               | `{"user_id": ..., "credential_id": ...}`                                                 |
+| `/admin/lookup-user`        | `external_id` (the only accepted key)                                             | `{"user_id": ...}`; `404` `{"error":"no such user"}` when no live user has the name      |
 
 The `user_id` `/admin/create-user` returns is the one the other routes take.
 

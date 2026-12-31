@@ -100,6 +100,8 @@ const ADMIN_ALIAS_TAG: &str = "admin/alias-tag";
 const ADMIN_RETIRE_TAG: &str = "admin/retire-tag";
 // Audit AU10: the authentication-trail read, its own throttle key.
 const ADMIN_AUTH_EVENTS: &str = "admin/auth-events";
+// yaadgaar 270: the name-to-id lookup, its own throttle key.
+const ADMIN_LOOKUP_USER: &str = "admin/lookup-user";
 
 /// Where a caller presents D73's bootstrap token.
 ///

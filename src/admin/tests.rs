@@ -139,6 +139,7 @@ fn a_pre_minted_id_admits_no_other_verb() {
         Verb::RevokeCredentials,
         Verb::ListCredentials,
         Verb::RevokeCredential,
+        Verb::LookupUser,
     ] {
         assert!(
             !verb.accepts_bootstrap(Ask {
