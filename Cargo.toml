@@ -76,7 +76,7 @@ prost-types = "0.14"
 # upstream.
 #
 # Pinned by a published tag per ADR-0526, like every other in-org crate.
-yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v0.5.3" }
+yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v0.5.6" }
 # HOW THIS PROCESS DIALS, for EVERY upstream. Client-side balancing over task's
 # headless Service (D23), and — since the `iam` hop stopped building an
 # `Endpoint` of its own — the single implementation of ADR-0514's rule that the
@@ -95,11 +95,11 @@ yadgar-lifecycle = { git = "https://github.com/yadgarhq/lifecycle.git", tag = "v
 # records the full 40-character revision it resolved to. The pin stays exact and
 # auditable, and the git dependency finally states a version it had no way to
 # state before.
-yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.2" }
+yadgar-dial = { git = "https://github.com/yadgarhq/dial.git", tag = "v0.3.5" }
 
 # The shared instrumentation seam (D67). Pinned by release tag like every other
 # in-org crate — a branch is a moving target, a published tag is not.
-yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.2", features = [
+yadgar-telemetry = { git = "https://github.com/yadgarhq/telemetry.git", tag = "v0.3.6", features = [
   "grpc",
 ] }
 
@@ -128,7 +128,7 @@ redis = { version = "1.6", default-features = false, features = [
 # which is why `rustls-pki-types` is no longer a direct dependency here. It
 # builds on the same `redis` line and features as above, so the tree holds one
 # `redis`. Pinned by release tag like every other in-org crate (ADR-0526).
-yadgar-cache = { git = "https://github.com/yadgarhq/cache.git", tag = "v0.1.4" }
+yadgar-cache = { git = "https://github.com/yadgarhq/cache.git", tag = "v0.1.6" }
 
 # The metrics facade, DIRECTLY rather than through yadgar-telemetry. The three
 # D67 signals go through that seam and still do; the rate limiter's degradation
