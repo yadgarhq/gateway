@@ -16,8 +16,12 @@
 //! (D71, D80), so `gateway-tls` is never read by this process. What IS read once
 //! and never again are the CA bundles `task`, `iam`, `project` and Valkey are
 //! verified against, and the client certificate and key this gateway presents
-//! to those peers (ADR-0516). NATS's bundle and client pair are the exception:
-//! `async-nats` re-reads them on every dial. There is no serving leaf beside
+//! to those peers (ADR-0516). NATS's bundle and client pair are read in a
+//! different way: `async-nats` re-reads them on every dial, inside the library,
+//! so the `boot-reads-watched` gate cannot see them. They are in [`watch_set`]
+//! all the same: `impl Material for Broker` below puts them there when
+//! `NATS_TLS_ENABLED` is `"1"`, so a change to one ends this process like a
+//! change to any other bundle (B-N3, ADR-0852). There is no serving leaf beside
 //! them.
 //!
 //! **AND TWO FILES THAT ARE NOT CERTIFICATES AT ALL.** The password this gateway
