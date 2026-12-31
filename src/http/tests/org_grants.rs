@@ -430,3 +430,45 @@ async fn list_projects_counts_nothing_on_the_project_series() {
         .collect();
     assert!(moved.is_empty(), "{moved:?}");
 }
+
+/// Two rows one caller reaches under one name are a 409 `PROJECT_AMBIGUOUS`
+/// through the real router, not only a `Denied` the unit tests read
+/// (yaadgaar 1090, item 4): `project_answer`'s `Reason::Ambiguous` arm decides
+/// the status, and nothing else here reads it.
+#[tokio::test]
+async fn two_reachable_rows_under_one_name_answer_409_project_ambiguous() {
+    use crate::pb::yadgar::project::v1::ProjectKind;
+    let org = wire("acme/x", "", ProjectStatus::Active, &[]);
+    let mine = RegisteredPath {
+        id: "yadgar:project:acme/x-mine".to_string(),
+        kind: ProjectKind::Private as i32,
+        owner_user_id: id("alice"),
+        ..wire("acme/x", "", ProjectStatus::Active, &[])
+    };
+    let answer = ResolveCredentialResponse {
+        user_id: id("alice"),
+        valid_for_seconds: 300,
+        ..Default::default()
+    };
+    let (mut state, _) = state_resolving_to(answer, std::time::Duration::from_secs(60)).await;
+    std::sync::Arc::get_mut(&mut state)
+        .expect("the state is not shared yet")
+        .projects = std::sync::Arc::new(
+        Validator::new(
+            Registry::loaded_from(vec![org, mine]),
+            crate::upstream::Upstream::new(
+                tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+                std::time::Duration::from_secs(30),
+            ),
+        )
+        .with_org_grants(OrgGrants::Counting),
+    );
+    let (status, body) = call(state, "find_tasks", json!({}), Some("acme/x")).await;
+    assert_eq!(
+        status,
+        StatusCode::CONFLICT,
+        "{}",
+        String::from_utf8_lossy(&body)
+    );
+    assert_eq!(reason(&body), Some(json!("PROJECT_AMBIGUOUS")));
+}
