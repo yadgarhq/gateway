@@ -231,7 +231,8 @@ no estate sets it: no client can have read the old answer. `tools::SERVED` and
 `is_write` are unchanged. The chart is unchanged. `PROTO_VERSION` moves from
 v11.0.0 to v11.2.0, which carries `WikiService.SubmitWikiPage` (v11.1.0) and
 two comment-only or optional-field changes in vendored files this crate does not
-compile into a new type (`Scope` doc comment, `CallRecord.subject`).
+compile into a new type (`Scope` doc comment, `CallRecord.subject` and
+`CallRecord.subject_level`).
 
 **What changes (client-visible, D11):** `create_wiki_page` calls wiki's
 `SubmitWikiPage` with the attested `Scope` and the key (the caller's, or a fresh
@@ -254,8 +255,15 @@ read `QUEUE_HOST`.
 **Order matters.** Do not point a gateway carrying this release at a wiki
 before wiki's own queue hop is wired (`wiki.queue.*` and
 `wiki.sealKey.secretName`, queue P7). Until then wiki answers every
-`SubmitWikiPage` with `UNAVAILABLE`, so every `create_wiki_page` fails. The
-notice attach (QU8) needs `gateway.queue.host`; without it a refused queued
+`SubmitWikiPage` with `UNAVAILABLE`, so every valid `create_wiki_page` fails.
+A request with a bad argument still gets `INVALID_ARGUMENT`, or `SECRET_*` for a
+secret, first: wiki checks those before the queue hop.
+
+`SubmitWikiPage` admits the gateway's caller leaf (`gateway-caller`) only. The
+wiki hop therefore needs the gateway client leaf (`gateway-client-tls`) and
+`clientAuth` on, as on every other TLS hop. Without them wiki refuses the call.
+
+The notice attach (QU8) needs `gateway.queue.host`; without it a refused queued
 write reaches nobody.
 
 ## The `block` upstream and the five block tools (block B6, yaadgaar #812)
