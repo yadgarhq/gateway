@@ -143,7 +143,7 @@ pub async fn wiring(
     // chose — and refusing it here means it is refused on a cleartext
     // deployment too, which is where it would otherwise sit unnoticed until the
     // cut-over.
-    let schedule = config.schedule().map_err(|e| e.to_string())?;
+    let schedule = config.schedule().map_err(|e| refusal(&e))?;
 
     let dialled = upstreams::upstreams(&tls).await?;
 
