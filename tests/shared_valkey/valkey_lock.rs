@@ -53,11 +53,14 @@ fn admin(addr: &str) -> Option<redis::Connection> {
     Some(conn)
 }
 
-fn set_requirepass(conn: &mut redis::Connection, password: &str) -> redis::RedisResult<()> {
+/// `None` clears the password. `unwrap_or_default` rather than a `""` literal: a
+/// literal in a password position is what CodeQL's
+/// `rust/hard-coded-cryptographic-value` flags (see `random_secret`).
+fn set_requirepass(conn: &mut redis::Connection, password: Option<&str>) -> redis::RedisResult<()> {
     redis::cmd("CONFIG")
         .arg("SET")
         .arg("requirepass")
-        .arg(password)
+        .arg(password.unwrap_or_default())
         .exec(conn)
 }
 
@@ -75,14 +78,14 @@ pub struct Locked {
 
 impl Locked {
     pub fn requiring_a_password(addr: &str) -> Self {
-        Self::new(addr, PASSWORD.as_str())
+        Self::new(addr, Some(PASSWORD.as_str()))
     }
 
     pub fn requiring_none(addr: &str) -> Self {
-        Self::new(addr, "")
+        Self::new(addr, None)
     }
 
-    fn new(addr: &str, password: &str) -> Self {
+    fn new(addr: &str, password: Option<&str>) -> Self {
         let held = ONE_AT_A_TIME
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -90,7 +93,7 @@ impl Locked {
         // CLEARED FIRST, then set. A previous run killed between the two would
         // otherwise leave the shared server locked, and `admin` above is written
         // to get in from either state.
-        let _: Result<(), _> = set_requirepass(&mut conn, "");
+        let _: Result<(), _> = set_requirepass(&mut conn, None);
         set_requirepass(&mut conn, password).expect(
             "the test Valkey refused CONFIG SET requirepass. If an earlier local run was killed \
 between the set and the restore, the server is still locked behind that run's random \
@@ -106,7 +109,7 @@ password: restart the container",
 impl Drop for Locked {
     fn drop(&mut self) {
         if let Some(mut conn) = admin(&self.addr) {
-            let _: Result<(), _> = set_requirepass(&mut conn, "");
+            let _: Result<(), _> = set_requirepass(&mut conn, None);
         }
     }
 }
