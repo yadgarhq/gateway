@@ -1249,6 +1249,9 @@ mod poll_failure;
 /// A load that started earlier never replaces one that started later.
 mod install_order;
 
+/// `install` publishes the registry gauges (yaadgaar 1090).
+mod gauges;
+
 /// One ORG wire row with a status and aliases, for the poll tests.
 fn row(path: &str, status: ProjectStatus, aliases: &[&str]) -> RegisteredPath {
     RegisteredPath {
