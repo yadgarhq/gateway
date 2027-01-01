@@ -97,11 +97,15 @@ pub(super) enum Read {
     Many(BatchReadWikiPagesRequest),
 }
 
-/// `read_wiki_page`: `id` calls `ReadWikiPage` (with `version` when sent),
-/// `ids` calls `BatchReadWikiPages`. Both, neither, `version` with `ids`, an
-/// empty `ids` or more than [`BATCH_MAX`] is refused here.
+/// `read_wiki_page`: `id` calls `ReadWikiPage` (with `version` when sent, or
+/// with `anchor` for one section of the current version, ADR-1679), `ids`
+/// calls `BatchReadWikiPages`. Both, neither, `version` with `ids`, an empty
+/// `ids` or more than [`BATCH_MAX`] is refused here. So is `anchor` with
+/// `version` (0 included: the argument is present) or with `ids`, and an
+/// empty `anchor`: on the wire an empty anchor reads the whole page, so it
+/// cannot name the section before the first heading (wiki W13).
 pub(super) fn read(scope: Scope, args: &Value) -> Result<Read, ToolError> {
-    let fields = only(args, &["id", "version", "ids"])?;
+    let fields = only(args, &["id", "version", "ids", "anchor"])?;
     let version = present(fields, "version")
         .map(|v| {
             v.as_u64().ok_or_else(|| {
@@ -109,13 +113,28 @@ pub(super) fn read(scope: Scope, args: &Value) -> Result<Read, ToolError> {
             })
         })
         .transpose()?;
+    let anchor = optional_string(fields, "anchor")?;
+    if anchor.as_deref() == Some("") {
+        return Err(ToolError::Invalid(
+            "`anchor` must not be empty; leave it out to read the whole page".into(),
+        ));
+    }
+    if anchor.is_some() && present(fields, "ids").is_some() {
+        return Err(ToolError::Invalid(
+            "`anchor` reads a section of one page; send it with `id`, not with `ids`".into(),
+        ));
+    }
+    if anchor.is_some() && version.is_some() {
+        return Err(ToolError::Invalid(
+            "`anchor` reads a section of the current version; send it without `version`".into(),
+        ));
+    }
     match (present(fields, "id"), present(fields, "ids")) {
         (Some(id), None) => Ok(Read::One(ReadWikiPageRequest {
             scope: Some(scope),
             id: string(id, "id")?,
             version: version.unwrap_or_default(),
-            // proto v13's section read (ADR-1679) is not offered: the whole page.
-            anchor: String::new(),
+            anchor: anchor.unwrap_or_default(),
         })),
         (None, Some(_)) if version.is_some() => Err(ToolError::Invalid(
             "`version` reads one page; send it with `id`, not with `ids`".into(),

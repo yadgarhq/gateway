@@ -18,7 +18,7 @@ use super::{a_live_credential, post, send, state_resolving_to};
 use crate::http::{AppState, Knobs, Notices};
 use crate::mcp::{headers, meta_keys, PROTOCOL_VERSION};
 use crate::pb::yadgar::common::v1::Meta;
-use crate::pb::yadgar::wiki::v1::WikiPage;
+use crate::pb::yadgar::wiki::v1::{GetWikiPageSectionResponse, WikiPage};
 use crate::pb::yadgar::wikiapi::v1::wiki_service_server::{WikiService, WikiServiceServer};
 use crate::pb::yadgar::wikiapi::v1::*;
 
@@ -39,6 +39,8 @@ const TAG_SENTINEL: &str = "tag-text-sentinel-8a2c-never-logged";
 #[derive(Default)]
 struct Echo {
     calls: Mutex<u32>,
+    /// The `anchor` of every `ReadWikiPage` that reached it (wiki W13).
+    anchors: Mutex<Vec<String>>,
 }
 
 fn written() -> Meta {
@@ -71,9 +73,24 @@ impl WikiService for Arc<Echo> {
     }
     async fn read_wiki_page(
         &self,
-        _: tonic::Request<ReadWikiPageRequest>,
+        request: tonic::Request<ReadWikiPageRequest>,
     ) -> Result<tonic::Response<ReadWikiPageResponse>, tonic::Status> {
         *self.calls.lock().unwrap() += 1;
+        let request = request.into_inner();
+        self.anchors.lock().unwrap().push(request.anchor.clone());
+        if !request.anchor.is_empty() {
+            // As wiki W10 answers a section read: `section` alone (wiki#40).
+            return Ok(tonic::Response::new(ReadWikiPageResponse {
+                section: Some(GetWikiPageSectionResponse {
+                    id: request.id,
+                    version: 1,
+                    anchor: request.anchor,
+                    heading_path: vec!["Borrow".into()],
+                    content: CONTENT_SENTINEL.into(),
+                }),
+                ..Default::default()
+            }));
+        }
         Ok(tonic::Response::new(ReadWikiPageResponse {
             page: Some(WikiPage {
                 meta: Some(written()),
@@ -297,6 +314,29 @@ async fn with_a_wiki_and_no_queue_create_wiki_page_is_unknown_and_reads_still_wo
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["result"]["isError"] != true, "{body}");
     assert_eq!(*echo.calls.lock().unwrap(), 1, "the read reached wiki");
+}
+
+/// Wiki W13, criterion 1, through the real router: a search hit's `anchor`
+/// reaches `ReadWikiPage`, and the answer is that section.
+#[tokio::test]
+async fn read_wiki_page_with_an_anchor_answers_the_section() {
+    let (wiki, echo) = echo().await;
+    let (state, _) = gateway(Some(wiki), true).await;
+    let (status, body) = call(
+        state,
+        "read_wiki_page",
+        json!({ "id": "yadgar:wiki:echo", "anchor": "b" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body["result"]["isError"] != true, "{body}");
+    assert_eq!(*echo.anchors.lock().unwrap(), ["b"]);
+    let answer = &body["result"]["structuredContent"];
+    assert_eq!(answer["id"], "yadgar:wiki:echo", "{body}");
+    assert_eq!(answer["version"], 1, "{body}");
+    assert_eq!(answer["anchor"], "b", "{body}");
+    assert_eq!(answer["heading_path"], json!(["Borrow"]), "{body}");
+    assert_eq!(answer["content"], CONTENT_SENTINEL, "{body}");
 }
 
 /// A `MakeWriter` that keeps every formatted log line for the test to read.
