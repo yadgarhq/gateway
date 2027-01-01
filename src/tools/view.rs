@@ -1,6 +1,35 @@
 //! A task as a CLIENT sees it: [`TaskView`], and the status spelling it uses.
 
+use serde_json::Value;
+
 use crate::pb::yadgar::task::v1::TaskStatus;
+
+/// The caller's name for a project id: its name in the read set, or the id
+/// itself when the read set does not hold it (ADR-1781: the store keeps the
+/// id, and the caller sends the name in `x-yadgar-project`).
+pub(super) fn name_of(id: &str, reach: &[(String, String)]) -> String {
+    match reach.iter().find(|(known, _)| known == id) {
+        Some((_, name)) => name.clone(),
+        None => id.to_string(),
+    }
+}
+
+/// A task answer with its project named (yaadgaar #687, option A): the
+/// caller's name for `own`, the task's own project, or for `scope` when `own`
+/// is empty. A write passes `""`: it targets the scope's project exactly
+/// (task-db#203), and `task` may answer it with an empty `Meta`.
+pub(super) fn naming(
+    mut content: Value,
+    own: &str,
+    scope: &str,
+    reach: &[(String, String)],
+) -> Value {
+    let id = if own.is_empty() { scope } else { own };
+    if let Some(object) = content.as_object_mut() {
+        object.insert("project_id".into(), name_of(id, reach).into());
+    }
+    content
+}
 
 /// A status as a client reads it: the enum's name, lowercased, prefix stripped.
 pub(super) fn status_name(status: i32) -> String {

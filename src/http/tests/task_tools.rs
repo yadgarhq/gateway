@@ -35,6 +35,8 @@ use crate::pb::yadgar::taskapi::v1::{
 /// the gateway can only have read from `task`.
 const RETURNED_ID: &str = "yadgar:task:returned-by-the-fake-c41d";
 const RETURNED_VERSION: u64 = 9_173;
+/// The name each call claims; a write's answer names it (yaadgaar #687).
+const PROJECT: &str = "acme/sentinel-project";
 
 /// The version the fake refuses as stale, as `task-db`'s compare-and-set does.
 /// Its message carries no reason token, as the store's refusal does not.
@@ -379,7 +381,7 @@ async fn edit_task_reaches_task_with_the_callers_fields_and_the_attested_user() 
 
     assert_eq!(
         body["result"]["structuredContent"],
-        json!({ "id": RETURNED_ID, "version": RETURNED_VERSION })
+        json!({ "id": RETURNED_ID, "version": RETURNED_VERSION, "project_id": PROJECT })
     );
 }
 
@@ -445,7 +447,12 @@ async fn transition_task_reaches_task_with_the_target_and_the_attested_user() {
 
     assert_eq!(
         body["result"]["structuredContent"],
-        json!({ "id": RETURNED_ID, "version": RETURNED_VERSION, "from": "in_progress" })
+        json!({
+            "id": RETURNED_ID,
+            "version": RETURNED_VERSION,
+            "from": "in_progress",
+            "project_id": PROJECT,
+        })
     );
 }
 
@@ -638,7 +645,12 @@ async fn create_task_reaches_task_with_the_callers_key_and_legacy_ref() {
     );
     assert_eq!(
         body["result"]["structuredContent"],
-        json!({ "id": RETURNED_ID, "number": 4_242, "version": RETURNED_VERSION })
+        json!({
+            "id": RETURNED_ID,
+            "number": 4_242,
+            "version": RETURNED_VERSION,
+            "project_id": PROJECT,
+        })
     );
 }
 
