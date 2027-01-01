@@ -109,8 +109,8 @@ fn chain(claimed: &str) -> Vec<&str> {
 
 /// Decide one claim against the loaded set, for one caller.
 ///
-/// **THE CANDIDATE SET IS PER CALLER (ADR-1781).** Every org row, every
-/// UNSPECIFIED row, and the rows `user_id` owns. Another user's rows are never
+/// **THE CANDIDATE SET IS PER CALLER (ADR-1781).** Every org row and the
+/// rows `user_id` owns. An UNSPECIFIED row and another user's rows are never
 /// candidates, so their names are neither matched nor disclosed.
 ///
 /// **THE ORDER IS THE TAXONOMY'S: grammar, then resolution.**

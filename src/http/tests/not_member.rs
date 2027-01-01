@@ -1,7 +1,8 @@
 //! Owned rows through the real router (ADR-1781): the owner is served, and
 //! every other caller is told the name is not registered FOR THEM
 //! (`PROJECT_UNREGISTERED_PERSONAL`), never `PROJECT_NOT_MEMBER`. An UNSPECIFIED
-//! row admits nobody (403).
+//! row is nobody's candidate, its owner's included: the name is unregistered
+//! (yaadgaar 1482).
 //!
 //! **WHY THIS IS NOT LEFT TO `crate::project::tests`.** Those tests hand
 //! `Validator::check` its user directly, so they stay green for an `attest`
@@ -153,16 +154,17 @@ async fn the_owner_of_an_archived_row_gets_the_archived_answer() {
     assert_eq!(reason(&body), None);
 }
 
-/// An UNSPECIFIED row admits nobody, its owner included: 403 on every tool.
+/// An UNSPECIFIED row is nobody's candidate, its owner's included: every caller
+/// is told the name is unregistered for them, on every tool (yaadgaar 1482).
 #[tokio::test]
-async fn an_unspecified_row_admits_no_caller() {
+async fn an_unspecified_row_is_no_callers_candidate() {
     for user in ["alice", "bob"] {
         for tool in TOOLS {
             let (status, body) = call(user, "alice/odd", tool).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{user} {tool}");
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{user} {tool}");
             assert_eq!(
                 reason(&body),
-                Some(json!("PROJECT_NOT_MEMBER")),
+                Some(json!("PROJECT_UNREGISTERED_PERSONAL")),
                 "{user} {tool}"
             );
         }
