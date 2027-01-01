@@ -1,15 +1,16 @@
 """PROSE THAT COUNTS THE GATEWAY'S PEERS MUST NOT SAY "TWO" OR "BOTH" (yaadgaar #596).
 
-The gateway dials ELEVEN gRPC upstreams (`task`, `iam`, `project`, `tag`,
-`memory`, `block`, `agent-prompt` and the optional `wiki`, `queue`, `audit` and
-`adr`) and verifies THIRTEEN peers (those eleven, NATS and Valkey):
-`deployment.yaml` mounts one CA bundle per peer, and the client leaf is
-presented when any of the thirteen has TLS on. Tag S8 added `tag`, memory M6
-added `memory`, wiki W6 added `wiki`, queue QU8 added `queue`, block B6 added
-`block`, agent-prompt AP6 added `agent-prompt`, audit AU10 added `audit` and
-adr S7 added `adr`, so a count of THREE, FOUR, FIVE, SIX, SEVEN, EIGHT, NINE or
-TEN upstreams, or FIVE, SIX, SEVEN, EIGHT, NINE, TEN, ELEVEN or TWELVE peers, is
-stale too and is refused the same way. The prose
+The gateway dials TWELVE gRPC upstreams (`task`, `iam`, `project`, `tag`,
+`memory`, `block`, `agent-prompt` and the optional `wiki`, `queue`, `audit`,
+`adr` and `recall`) and verifies FOURTEEN peers (those twelve, NATS and
+Valkey): `deployment.yaml` mounts one CA bundle per peer, and the client leaf
+is presented when any of the fourteen has TLS on. Tag S8 added `tag`, memory
+M6 added `memory`, wiki W6 added `wiki`, queue QU8 added `queue`, block B6
+added `block`, agent-prompt AP6 added `agent-prompt`, audit AU10 added
+`audit`, adr S7 added `adr` and recall R5 added `recall`, so a count of THREE,
+FOUR, FIVE, SIX, SEVEN, EIGHT, NINE, TEN or ELEVEN upstreams, or FIVE, SIX,
+SEVEN, EIGHT, NINE, TEN, ELEVEN, TWELVE or THIRTEEN peers, is stale too and is
+refused the same way. The prose
 was written when there were two gRPC upstreams. "Both upstreams" and "the CA
 bundles `iam` and `task` are verified against" survived the later peers because
 nothing reads a comment. The `deployment.yaml` and `values.yaml` comments RENDER
@@ -45,6 +46,7 @@ FILES = [
     "src/boot/wiring/agent_prompt.rs",
     "src/boot/wiring/audit.rs",
     "src/boot/wiring/queue.rs",
+    "src/boot/wiring/recall.rs",
     "src/http.rs",
     "src/http/gate.rs",
     "src/http/tests.rs",
@@ -65,7 +67,7 @@ FILES = [
     "tests/upstream_absence.rs",
 ]
 
-# A count of gRPC upstreams that is not eleven. One optional word may sit between,
+# A count of gRPC upstreams that is not twelve. One optional word may sit between,
 # so "two gRPC upstreams" matches. "both" also covers hops and dials, and "two"
 # also covers dials, but "two hops" does not: README.md says "the two hops
 # above" for task and iam, which is
@@ -73,7 +75,7 @@ FILES = [
 # stale since tag S8, so "three" covers hops too; "four" upstreams, dials or
 # gRPC hops is stale since memory M6, "five" since wiki W6, "six" since queue
 # QU8, "seven" since block B6, "eight" since agent-prompt AP6, "nine" since
-# audit AU10 and "ten" since adr S7. "the four `/admin/*-tag` routes", "the four
+# audit AU10, "ten" since adr S7 and "eleven" since recall R5. "the four `/admin/*-tag` routes", "the four
 # curation verbs", "the five memory tools" and "the five block tools" stay
 # legal: they count routes and tools, not upstreams.
 #
@@ -83,19 +85,19 @@ FILES = [
 # "the four curation verbs" stays legal: it counts the tag verbs alone.
 COUNT = re.compile(
     r"\b(?:both\s+(?:\w+\s+)?(?:upstreams?|hops|dials)"
-    r"|(?:two|three|four|five|six|seven|eight|nine|ten)\s+(?:\w+\s+)?(?:upstreams?|dials)"
+    r"|(?:two|three|four|five|six|seven|eight|nine|ten|eleven)\s+(?:\w+\s+)?(?:upstreams?|dials)"
     r"|three\s+(?:\w+\s+)?hops"
-    r"|(?:four|five|six|seven|eight|nine|ten)\s+(?:gRPC\s+)?hops"
+    r"|(?:four|five|six|seven|eight|nine|ten|eleven)\s+(?:gRPC\s+)?hops"
     r"|(?:four|five|six|seven|eight|nine)\s+(?:\w+\s+)?administrative"
     r"|(?:four|five|six|seven|eight|nine)\s+`?(?:POST\s+)?/admin/\*`?\s+verbs"
-    r"|(?:two|five|six|seven|eight|nine|ten|eleven|twelve)\s+CA\s+bundles"
-    r"|(?:five|six|seven|eight|nine|ten|eleven|twelve)\s+peers"
+    r"|(?:two|five|six|seven|eight|nine|ten|eleven|twelve|thirteen)\s+CA\s+bundles"
+    r"|(?:five|six|seven|eight|nine|ten|eleven|twelve|thirteen)\s+peers"
     r"|presen(?:ts|ted)\s+(?:\w+\s+)?to\s+both)\b",
     re.IGNORECASE,
 )
-# History is allowed: "once served two upstreams, now thirteen peers" says what WAS true.
+# History is allowed: "once served two upstreams, now fourteen peers" says what WAS true.
 HISTORY = re.compile(r"\b(?:once|used to|until|formerly|originally)\b[^.]{0,40}$", re.IGNORECASE)
-# The CA bundles verify thirteen peers, not the first two.
+# The CA bundles verify fourteen peers, not the first two.
 CA_PAIR = re.compile(
     r"CA bundles[^.]{0,40}\biam`? and `?task\b|CA bundles[^.]{0,40}\btask`? and `?iam\b",
     re.IGNORECASE,
@@ -135,8 +137,9 @@ def count_hits(text: str) -> list[str]:
         ("the ten CA bundles it presents to every peer", True),
         ("the eleven CA bundles it presents to every peer", True),
         ("the twelve CA bundles it presents to every peer", True),
-        ("the thirteen CA bundles it presents to every peer", False),
-        ("this once served two upstreams, now thirteen peers", False),
+        ("the thirteen CA bundles it presents to every peer", True),
+        ("the fourteen CA bundles it presents to every peer", False),
+        ("this once served two upstreams, now fourteen peers", False),
         ("all four upstreams and every dial", True),
         ("the four dials are lazy", True),
         ("the SAME parser the four gRPC hops use", True),
@@ -147,21 +150,25 @@ def count_hits(text: str) -> list[str]:
         ("all eight upstreams and every dial", True),
         ("all nine upstreams and every dial", True),
         ("all ten upstreams and every dial", True),
-        ("all eleven upstreams and every dial", False),
+        ("all eleven upstreams and every dial", True),
+        ("all twelve upstreams and every dial", False),
         ("the SAME parser the five gRPC hops use", True),
         ("the SAME parser the six gRPC hops use", True),
         ("the SAME parser the seven gRPC hops use", True),
         ("the SAME parser the eight gRPC hops use", True),
         ("the SAME parser the nine gRPC hops use", True),
         ("the SAME parser the ten gRPC hops use", True),
-        ("the SAME parser the eleven gRPC hops use", False),
+        ("the SAME parser the eleven gRPC hops use", True),
+        ("the SAME parser the twelve gRPC hops use", False),
         ("it verifies seven peers", True),
         ("it verifies eight peers", True),
         ("it verifies nine peers", True),
         ("it verifies ten peers", True),
         ("it verifies eleven peers", True),
         ("it verifies twelve peers", True),
-        ("it verifies thirteen peers", False),
+        ("it verifies thirteen peers", True),
+        ("it verifies fourteen peers", False),
+        ("the recall tool", False),
         ("the five adr tools", False),
         ("the seven agent-prompt tools", False),
         ("the five memory tools", False),
@@ -192,32 +199,32 @@ def test_count_matcher(text: str, flagged: bool) -> None:
 @pytest.mark.parametrize("name", FILES)
 def test_no_two_upstream_count(name: str) -> None:
     hits = count_hits(prose(name))
-    assert not hits, f"{name} miscounts the upstreams: {hits}. There are eleven gRPC upstreams and ten administrative verbs."
+    assert not hits, f"{name} miscounts the upstreams: {hits}. There are twelve gRPC upstreams and ten administrative verbs."
 
 
 @pytest.mark.parametrize("name", ["README.md", "src/rotate.rs"])
 def test_ca_bundles_are_not_only_iam_and_task(name: str) -> None:
     hits = [m.group(0) for m in CA_PAIR.finditer(prose(name))]
-    assert not hits, f"{name} says the CA bundles verify only iam and task: {hits}. They verify thirteen peers."
+    assert not hits, f"{name} says the CA bundles verify only iam and task: {hits}. They verify fourteen peers."
 
 
-def test_readme_names_the_thirteen_peers_whose_bundles_are_verified() -> None:
-    """`CA_PAIR` misses a list that drops `project`, `tag`, `memory`, `wiki`, `queue`, `block`, `agent-prompt`, `audit`, `adr`, NATS or Valkey. Assert the set."""
+def test_readme_names_the_fourteen_peers_whose_bundles_are_verified() -> None:
+    """`CA_PAIR` misses a list that drops `project`, `tag`, `memory`, `wiki`, `queue`, `block`, `agent-prompt`, `audit`, `adr`, `recall`, NATS or Valkey. Assert the set."""
     (listed,) = re.findall(r"CA bundles it verifies (.+?) against", prose("README.md"))
     peers = {p.strip("` ").lower() for p in re.split(r",| and ", listed) if p.strip("` ")}
     assert peers == {
         "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agent-prompt", "audit", "adr",
-        "nats", "valkey",
+        "recall", "nats", "valkey",
     }, listed
 
 
-def test_deployment_mounts_thirteen_ca_bundles() -> None:
-    """The count the prose now states: one CA volume per peer, thirteen peers."""
+def test_deployment_mounts_fourteen_ca_bundles() -> None:
+    """The count the prose now states: one CA volume per peer, fourteen peers."""
     text = (REPO / "chart/templates/deployment.yaml").read_text()
     mounts = set(re.findall(r"^\s+- name: ([\w-]+)-ca\n\s+mountPath: /var/run/config/\1-ca\n", text, re.M))
     assert mounts == {
         "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agent-prompt", "audit", "adr",
-        "nats", "valkey",
+        "recall", "nats", "valkey",
     }
 
 

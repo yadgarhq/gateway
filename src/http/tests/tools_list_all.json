@@ -1224,6 +1224,39 @@
         },
         "name": "transition_adr",
         "title": "Move a decision record's status"
+      },
+      {
+        "description": "Search everything you can read in the retrieval providers (memories, and wiki pages where the wiki is registered) with one query, ranked. Give exactly one of query and handle. A query answers a compact form: handle, and results, each n, content (a snippet) and tags. recall(handle=...) answers the full form behind that handle while it lives (one hour unless the deployment set less): each result's content, tags, score, provider and urn. The full form holds what the providers returned (content, tags, scores and URNs) and no other record field; a record's other fields are read by its URN with its own read tool. An answer may carry degraded (providers that failed), reranked: false (the order is each provider's own) and no_handle (too_large or cache_unavailable: no handle was kept, and cache_unavailable answers the full form at once). A handle that is expired, evicted or not yours is refused: run the query again.",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "handle": {
+              "description": "A handle a query answered: answers its full form. Not with query",
+              "type": "string"
+            },
+            "limit": {
+              "description": "Most results; omit for recall's default. With query only",
+              "maximum": 50,
+              "minimum": 1,
+              "type": "integer"
+            },
+            "query": {
+              "description": "What to search for. Not with handle",
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "tags": {
+              "description": "Only records carrying these tag names. With query only",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "type": "object"
+        },
+        "name": "recall",
+        "title": "Recall memories and wiki pages"
       }
     ],
     "ttlMs": 300000

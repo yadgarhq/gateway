@@ -294,6 +294,46 @@ fn adr_ships_no_default_host_or_port() {
     }
 }
 
+/// Recall R5, ADR-1851 step 1 (the deploy-safety override of the plan's
+/// "`recall.port` is `50052`"): `recall` ships NO default host and NO default
+/// port, as `adr`, so a values file with no `recall.host` renders nothing for
+/// it. The operator states `recall.port: 50052`, the module port, with the
+/// host (MIGRATION_NOTES.md); `chart/ci/values.yaml` states it so, and
+/// `render-checks.yaml` range-checks it beside `adr.port`.
+#[test]
+fn recall_ships_no_default_host_or_port() {
+    assert!(
+        !upstreams().contains_key("recall"),
+        "recall has a default port; ADR-1851 step 1 forbids it"
+    );
+    let children = children_of("recall");
+    assert!(
+        children
+            .iter()
+            .any(|l| l.starts_with("  requestTimeoutSeconds:")),
+        "the parser found the block: {children:?}"
+    );
+    for key in ["  host:", "  port:"] {
+        assert!(
+            !children.iter().any(|l| l.starts_with(key)),
+            "recall states {key}: {children:?}"
+        );
+    }
+    let ci = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/ci/values.yaml"),
+    )
+    .expect("chart/ci/values.yaml must be readable");
+    let stated: Vec<&str> = ci
+        .lines()
+        .skip_while(|l| *l != "recall:")
+        .skip(1)
+        .take_while(|l| l.starts_with(' '))
+        .filter_map(|l| l.strip_prefix("  port:"))
+        .map(str::trim)
+        .collect();
+    assert_eq!(stated, ["50052"], "the module port, as the other modules'");
+}
+
 /// The direct children of one top-level block of `chart/values.yaml`.
 fn children_of(block: &str) -> Vec<String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");

@@ -197,6 +197,14 @@ pub const AUDIT: &str = "AUDIT";
 /// (`boot/wiring/adr.rs`). Reached only from the five adr tools.
 pub const ADR: &str = "ADR";
 
+/// The recall module's orchestrator (recall R5). See [`TASK`].
+///
+/// A TWELFTH upstream and a twelfth prefix, cut over to TLS on its own like
+/// the other eleven. **OPTIONAL, AS [`ADR`] IS** (ADR-1851 step 1): its
+/// variables are read only when `RECALL_HOST` and `RECALL_PORT` are set
+/// (`boot/wiring/recall.rs`). Reached only from the `recall` tool.
+pub const RECALL: &str = "RECALL";
+
 /// The chart block a prefix's variables are rendered from: the prefix in
 /// lower camel case, so `TASK` is `task` and `AGENT_PROMPT` is `agentPrompt`.
 /// A refusal names this key, and it has to be one a values file can hold.

@@ -110,6 +110,12 @@ EXTRAS = (
     "adr.port",
     "adr.tls.enabled",
     "adr.tls.caSecret",
+    # Recall R5 (ADR-1851 step 1): optional, no default host or port; the
+    # template reads each only when `recall.host` is set.
+    "recall.host",
+    "recall.port",
+    "recall.tls.enabled",
+    "recall.tls.caSecret",
 )
 
 # Declared leaves that predate this closure, excluded from the EXTRAS
@@ -660,6 +666,10 @@ TYPED_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "audit.tls.enabled": {"type": "boolean"},
     "adr.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
     "adr.tls.enabled": {"type": "boolean"},
+    "recall.requestTimeoutSeconds": {"type": "integer", "minimum": 14, "maximum": 18},
+    "recall.handleTtlSeconds": {"type": "integer", "minimum": 60, "maximum": 3600},
+    "recall.handleMaxBytes": {"type": "integer", "minimum": 1, "maximum": 131072},
+    "recall.tls.enabled": {"type": "boolean"},
     "block.tls.enabled": {"type": "boolean"},
     "credentialCache.ttlSeconds": {"type": "integer"},
     "nats.tls.enabled": {"type": "boolean"},
@@ -700,6 +710,9 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     "audit": {"required": ["requestTimeoutSeconds"]},
     # Adr S7: the switch is NOT required yet (ADR-1851 step 1).
     "adr": {"required": ["requestTimeoutSeconds"]},
+    # Recall R5: the switch is NOT required yet (ADR-1851 step 1); the two
+    # handle knobs ship values and are required, as the timeout is.
+    "recall": {"required": ["requestTimeoutSeconds", "handleTtlSeconds", "handleMaxBytes"]},
     "credentialCache": {"required": ["ttlSeconds"]},
     "nats.tls": {"type": "object", "required": ["enabled"]},  # ADR-1138
     "valkey": {"type": "object"},  # ADR-1138

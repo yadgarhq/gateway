@@ -17,11 +17,17 @@ use std::time::Duration;
 use tonic::transport::Channel;
 
 pub use tls::{
-    TlsConfigError, UpstreamTls, ADR, AGENT_PROMPT, AUDIT, BLOCK, IAM, MEMORY, PROJECT, QUEUE, TAG,
-    TASK, WIKI,
+    TlsConfigError, UpstreamTls, ADR, AGENT_PROMPT, AUDIT, BLOCK, IAM, MEMORY, PROJECT, QUEUE,
+    RECALL, TAG, TASK, WIKI,
 };
 
+mod optional;
 mod tls;
+
+pub use optional::{
+    connect_adr, connect_audit, connect_queue, connect_recall, connect_wiki, AdrUpstream,
+    AuditUpstream, QueueUpstream, RecallUpstream, WikiUpstream,
+};
 
 /// One upstream channel and the bound on one RPC over it.
 ///
@@ -36,8 +42,8 @@ mod tls;
 /// `call` and not by `dial`. A separate field on the state would let the
 /// ceiling and the dialled value drift.
 ///
-/// ONE type for all eleven upstreams, named eleven ways below, because the
-/// eleven carry the same pair for the same reason.
+/// ONE type for all twelve upstreams, named twelve ways below, because the
+/// twelve carry the same pair for the same reason.
 ///
 /// No `From<Channel>` and no default: the value comes from the chart (ADR-0569).
 #[derive(Clone)]
@@ -142,32 +148,12 @@ pub type TagUpstream = Upstream;
 /// The `memory` upstream (memory M6).
 pub type MemoryUpstream = Upstream;
 
-/// The `wiki` upstream (wiki W6). Optional: `None` where it is held means the
-/// deployment configured no wiki, and the six wiki tools are not offered.
-pub type WikiUpstream = Upstream;
-
-/// The `queue` upstream (queue QU8). Optional, as `wiki` is: `None` where it
-/// is held means the deployment configured no queue. Its one RPC is
-/// `DeliverNotices`, bounded by the notice timeout rather than the upstream
-/// default.
-pub type QueueUpstream = Upstream;
-
 /// The `block` upstream (block B6).
 pub type BlockUpstream = Upstream;
 
 /// The `agent-prompt` upstream (agent-prompt AP6). Required since ADR-1851
 /// step 3, as `block` is.
 pub type AgentPromptUpstream = Upstream;
-
-/// The `audit` upstream (audit AU10). Optional, as `wiki` is: `None` where it
-/// is held means the deployment configured no audit, and
-/// `POST /admin/auth-events` answers 503 without a dial.
-pub type AuditUpstream = Upstream;
-
-/// The `adr` upstream (adr S7). Optional, as `audit` is: `None` where it is
-/// held means the deployment configured no adr, and the five adr tools are not
-/// offered.
-pub type AdrUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -362,36 +348,6 @@ pub async fn connect_memory(
     dial(host, port, tls, timeout).await
 }
 
-/// Connect to `wiki`, the wiki module's logic tier (wiki W6).
-///
-/// **LAZY, FOR `project`'s REASON**: an absent `wiki` must cost the six wiki
-/// tools a tool error, never a gateway that does not boot. Called only when
-/// the deployment configured a wiki at all (ADR-1851); what fails the boot
-/// then is what fails it for the other five.
-pub async fn connect_wiki(
-    host: &str,
-    port: u16,
-    tls: Option<&UpstreamTls>,
-    timeout: Duration,
-) -> Result<Channel, yadgar_dial::BalanceError> {
-    dial(host, port, tls, timeout).await
-}
-
-/// Connect to `queue`, the queue module's logic tier (queue QU8).
-///
-/// **LAZY, FOR `project`'s REASON**: an absent `queue` must cost each call its
-/// notice fetch (fail open), never a gateway that does not boot. Called only
-/// when the deployment configured a queue (ADR-1851). `timeout` is the notice
-/// timeout, so the channel never waits past it.
-pub async fn connect_queue(
-    host: &str,
-    port: u16,
-    tls: Option<&UpstreamTls>,
-    timeout: Duration,
-) -> Result<Channel, yadgar_dial::BalanceError> {
-    dial(host, port, tls, timeout).await
-}
-
 /// Connect to `block`, the block module's logic tier (block B6).
 ///
 /// **LAZY, FOR `project`'s REASON**: an absent `block` must cost the five block
@@ -423,34 +379,7 @@ pub async fn connect_agent_prompt(
     dial(host, port, tls, timeout).await
 }
 
-/// Connect to `audit`, the audit module's logic tier (audit AU10).
-///
-/// **LAZY, FOR `project`'s REASON**: an absent `audit` must cost
-/// `POST /admin/auth-events` a 503, never a gateway that does not boot.
-/// Called only when the deployment configured an audit at all (ADR-1851);
-/// what fails the boot then is what fails it for the others.
-pub async fn connect_audit(
-    host: &str,
-    port: u16,
-    tls: Option<&UpstreamTls>,
-    timeout: Duration,
-) -> Result<Channel, yadgar_dial::BalanceError> {
-    dial(host, port, tls, timeout).await
-}
-
-/// Connect to `adr`, the adr module's logic tier (adr S7). Lazy, and called
-/// only when the deployment configured an adr, as [`connect_audit`] is: an
-/// absent `adr` costs the five adr tools a tool error, never the boot.
-pub async fn connect_adr(
-    host: &str,
-    port: u16,
-    tls: Option<&UpstreamTls>,
-    timeout: Duration,
-) -> Result<Channel, yadgar_dial::BalanceError> {
-    dial(host, port, tls, timeout).await
-}
-
-/// The one dial all eleven `connect_*` share: `tls` picks the transport and
+/// The one dial all twelve `connect_*` share: `tls` picks the transport and
 /// `timeout` is the per-request bound [`request_timeout`] read.
 async fn dial(
     host: &str,
@@ -475,7 +404,7 @@ async fn dial(
 /// vanished peer, and at 60 or above the ingress has already given up.
 ///
 /// The variable and the chart key are both built from `prefix`, the same way
-/// [`UpstreamTls::from_lookup`] builds its names, so the eleven hops cannot
+/// [`UpstreamTls::from_lookup`] builds its names, so the twelve hops cannot
 /// drift apart. The error is rendered with its whole `source()` chain: the
 /// parse reason of a non-numeric value sits one layer below the head.
 pub fn request_timeout(

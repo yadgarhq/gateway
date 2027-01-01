@@ -86,6 +86,20 @@
 {{- if and $adrOn (not $adrTlsStated) }}{{ fail "adr.tls.enabled must be set to true or false whenever adr.host is set; it renders ADR_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- $adrTls := and $adrOn $adr.tls.enabled -}}
 {{/*
+  RECALL R5, THE OPTIONAL TWELFTH HOP (ADR-1851 step 1, ADR-0845), shaped as
+  `adr` is. Every `recall.*` key is optional and `recall.host` and
+  `recall.port` have no default, so a values file with no `recall.host`
+  renders nothing about `recall`: no RECALL_* variable and no CA mount, and
+  the `recall` tool is then not offered. Once `recall.host` is set,
+  `recall.tls.enabled` must be a bool and `recall.port` is required.
+*/}}
+{{- $recall := .Values.recall | default dict -}}
+{{- $recallOn := and (kindIs "map" $recall) $recall.host -}}
+{{- $recallTlsStated := and (kindIs "map" $recall) (kindIs "map" $recall.tls) (hasKey $recall.tls "enabled") -}}
+{{- if and $recallTlsStated (not (kindIs "bool" $recall.tls.enabled)) }}{{ fail "recall.tls.enabled must be true or false; it renders RECALL_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if and $recallOn (not $recallTlsStated) }}{{ fail "recall.tls.enabled must be set to true or false whenever recall.host is set; it renders RECALL_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- $recallTls := and $recallOn $recall.tls.enabled -}}
+{{/*
   B-N3, THE K-8 CONTRACT FOR THE BROKER HOP (ADR-0852, ADR-0845). The expand
   (B-N3E) declared `nats.tls.enabled` optional and refused `true`; the parent
   fixture (B-P2) now states it. So it is REQUIRED here with the same map /
@@ -114,7 +128,7 @@
   behind it, or a volume no mount names — either half missing is the mistake to
   watch for.
 
-  ONE LEAF, ELEVEN UPSTREAMS, so the per-upstream environment blocks still guard
+  ONE LEAF, TWELVE UPSTREAMS, so the per-upstream environment blocks still guard
   on their own `tls.enabled` beside this: a deployment can cut `task` over
   before `iam`. What this value decides is whether the identity exists to be
   presented.
@@ -142,7 +156,7 @@
   over TLS while every other hop is cleartext — renders `VALKEY_TLS_CLIENT_*`
   naming a mount that does not exist.
 */}}
-{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls $auditTls $adrTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
+{{- $presentsIdentity := and $clientCert (or .Values.task.tls.enabled .Values.iam.tls.enabled .Values.project.tls.enabled .Values.tag.tls.enabled .Values.memory.tls.enabled $wikiTls $queueTls .Values.block.tls.enabled $agentPromptTls $auditTls $adrTls $recallTls .Values.nats.tls.enabled .Values.valkey.tls.enabled) -}}
 {{/*
   WHETHER D73'S BOOTSTRAP TOKEN IS MOUNTED AT ALL (ADR-0492, ledger 638).
 
@@ -479,7 +493,7 @@ spec:
             # WHO THIS GATEWAY SAYS IT IS ON THAT HOP — mutual TLS (ADR-0516).
             #
             # The same two paths the `task` block above names, and deliberately:
-            # one leaf, one mount, eleven upstreams.
+            # one leaf, one mount, twelve upstreams.
             #
             # RENDERED PER UPSTREAM, so a deployment can cut one hop over before
             # the other: this pair appears only when THAT upstream's TLS is on
@@ -528,7 +542,7 @@ spec:
             - name: PROJECT_TLS_CA_FILE
               value: /var/run/config/project-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eleven upstreams — see the `iam` block above.
+            # One leaf, one mount, twelve upstreams — see the `iam` block above.
             - name: PROJECT_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: PROJECT_TLS_CLIENT_KEY_FILE
@@ -562,7 +576,7 @@ spec:
             - name: TAG_TLS_CA_FILE
               value: /var/run/config/tag-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eleven upstreams — see the `iam` block above.
+            # One leaf, one mount, twelve upstreams — see the `iam` block above.
             - name: TAG_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: TAG_TLS_CLIENT_KEY_FILE
@@ -596,7 +610,7 @@ spec:
             - name: MEMORY_TLS_CA_FILE
               value: /var/run/config/memory-ca/ca.pem
             {{- if $clientCert }}
-            # One leaf, one mount, eleven upstreams — see the `iam` block above.
+            # One leaf, one mount, twelve upstreams — see the `iam` block above.
             - name: MEMORY_TLS_CLIENT_CERT_FILE
               value: /var/run/secrets/client-cert/client.crt
             - name: MEMORY_TLS_CLIENT_KEY_FILE
@@ -800,6 +814,46 @@ spec:
             {{- if $adr.tls.domain }}
             - name: ADR_TLS_DOMAIN
               value: {{ $adr.tls.domain | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if $recallOn }}
+            # THE RECALL MODULE'S ORCHESTRATOR (recall R5), the twelfth hop and
+            # an optional one (ADR-1851): where the `recall` tool is sent, and
+            # nothing else. Rendered only when `recall.host` is set; without it
+            # the gateway reads no RECALL_* variable and the tool is not
+            # offered. The dial is lazy (ADR-0532), so an absent `recall` costs
+            # the tool a tool error.
+            - name: RECALL_HOST
+              value: {{ $recall.host | quote }}
+            - name: RECALL_PORT
+              value: {{ required "recall.port names the port of the recall service and has no default; set it (50052, the module port) whenever recall.host is set" .Values.recall.port | int64 | quote }}
+            - name: RECALL_REQUEST_TIMEOUT_SECONDS
+              value: {{ required "recall.requestTimeoutSeconds is the per-request bound on the recall hop; see the chart's values.yaml" .Values.recall.requestTimeoutSeconds | quote }}
+            # THE D77 HANDLE CACHE (ADR-1667), in the shared Valkey this pod
+            # already dials for the rate limiter: how long a handle lives, and
+            # the largest answer one holds. The handle write shares the recall
+            # hop's deadline, so it has no timeout of its own.
+            - name: RECALL_HANDLE_TTL_SECONDS
+              value: {{ required "recall.handleTtlSeconds is how long one recall handle lives; see the chart's values.yaml" .Values.recall.handleTtlSeconds | quote }}
+            - name: RECALL_HANDLE_MAX_BYTES
+              value: {{ required "recall.handleMaxBytes caps one recall handle (ADR-1667); see the chart's values.yaml" .Values.recall.handleMaxBytes | int64 | quote }}
+            - name: RECALL_TLS_ENABLED
+              value: {{ ternary "1" "0" $recall.tls.enabled | quote }}
+            {{- if $recallTls }}
+            # A PATH, never an issuer-specific resource (D80).
+            - name: RECALL_TLS_CA_FILE
+              value: /var/run/config/recall-ca/ca.pem
+            {{- if $clientCert }}
+            # One leaf, one mount, every upstream — see the `iam` block above.
+            - name: RECALL_TLS_CLIENT_CERT_FILE
+              value: /var/run/secrets/client-cert/client.crt
+            - name: RECALL_TLS_CLIENT_KEY_FILE
+              value: /var/run/secrets/client-cert/client.key
+            {{- end }}
+            {{- if $recall.tls.domain }}
+            - name: RECALL_TLS_DOMAIN
+              value: {{ $recall.tls.domain | quote }}
             {{- end }}
             {{- end }}
             {{- end }}
@@ -1342,6 +1396,12 @@ spec:
               mountPath: /var/run/config/adr-ca
               readOnly: true
             {{- end }}
+            {{- if $recallTls }}
+            # SEPARATE AGAIN, for project's reason (recall R5).
+            - name: recall-ca
+              mountPath: /var/run/config/recall-ca
+              readOnly: true
+            {{- end }}
             {{- if .Values.nats.tls.enabled }}
             # SEPARATE FROM EVERY UPSTREAM's, for the reason those are separate
             # from each other: one bundle trusting several authorities would
@@ -1367,7 +1427,7 @@ spec:
             # weakens it. The rotation watcher only works because this is a
             # directory.
             #
-            # ONE MOUNT FOR ALL ELEVEN UPSTREAMS. Every prefix's variables above
+            # ONE MOUNT FOR ALL TWELVE UPSTREAMS. Every prefix's variables above
             # name these same two files.
             - name: client-cert
               mountPath: /var/run/secrets/client-cert
@@ -1637,6 +1697,16 @@ spec:
             optional: true
             items:
               - key: {{ required "adr.tls.caSecretKey names the key inside adr.tls.caSecret that holds the CA bundle and must be set whenever adr.tls.enabled is; see the chart's values.yaml" .Values.adr.tls.caSecretKey | quote }}
+                path: ca.pem
+        {{- end }}
+        {{- if $recallTls }}
+        - name: recall-ca
+          secret:
+            # NO CHART DEFAULT (ADR-0705 R-a), as for adr.
+            secretName: {{ required "recall.tls.caSecret holds the CA bundle recall is verified against, has no default, and must be set whenever recall.tls.enabled is; see the chart's values.yaml" .Values.recall.tls.caSecret }}
+            optional: true
+            items:
+              - key: {{ required "recall.tls.caSecretKey names the key inside recall.tls.caSecret that holds the CA bundle and must be set whenever recall.tls.enabled is; see the chart's values.yaml" .Values.recall.tls.caSecretKey | quote }}
                 path: ca.pem
         {{- end }}
         {{- if $bootstrapTokenSecret }}

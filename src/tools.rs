@@ -19,10 +19,12 @@ mod create;
 mod dispatch;
 mod fields;
 mod find;
+pub mod handle;
 mod list;
 mod memory;
 mod offer;
 pub(crate) mod reason;
+mod recall;
 mod tags;
 mod task;
 mod view;
@@ -39,6 +41,7 @@ use dispatch::definition;
 pub use dispatch::{call, Hops};
 pub use memory::{queued_catalogue, Hop as MemoryHop};
 pub use offer::{offered, offered_definitions, Optional};
+pub use recall::{Recall, RECALL};
 pub use task::{CREATE_TASK, EDIT_TASK, FIND_TASKS, READ_TASK, TRANSITION_TASK};
 pub use view::TaskView;
 use view::{name_of, named, naming, status_name};
@@ -90,11 +93,11 @@ pub const REMOVE_MEMORY: &str = "remove_memory";
 /// them (no `rules.rs` list exists). Adding, removing or renaming a
 /// member here changes what those rules must say — change them in the same
 /// release, or a rename recreates ledger 1543.
-/// The six wiki tools (wiki W6, ADR-1671) and the five adr tools (adr S7,
-/// ADR-1640) are members whether or not the deployment configured their
-/// module: membership is what the code serves, and [`offered`] is what one
+/// The six wiki tools (wiki W6, ADR-1671), the five adr tools (adr S7,
+/// ADR-1640) and `recall` (recall R5, D77) are members whether or not the
+/// deployment configured their module: membership is what the code serves, and [`offered`] is what one
 /// deployment advertises (ADR-1851).
-pub const SERVED: [&str; 34] = [
+pub const SERVED: [&str; 35] = [
     CREATE_TASK,
     READ_TASK,
     FIND_TASKS,
@@ -129,6 +132,7 @@ pub const SERVED: [&str; 34] = [
     FIND_ADRS,
     EDIT_ADR,
     TRANSITION_ADR,
+    RECALL,
 ];
 
 /// Whether `name` is a tool this gateway serves.
@@ -181,6 +185,7 @@ pub fn is_write(name: &str) -> bool {
             | COMPOSE_AGENT_PRELUDE
             | READ_ADR
             | FIND_ADRS
+            | RECALL
     )
 }
 
@@ -212,6 +217,9 @@ pub fn module_for(name: &str) -> Option<&'static str> {
         CREATE_BLOCK | READ_BLOCKS | FIND_BLOCKS | EDIT_BLOCK | REMOVE_BLOCK => Some("block"),
         name if agent_prompt::TOOLS.contains(&name) => Some("agent-prompt"),
         name if adr::TOOLS.contains(&name) => Some("adr"),
+        // Its own D74 bucket, `recall.read`: a query and an expansion each
+        // spend one token (D77: "Expansion is rate limited").
+        RECALL => Some("recall"),
         _ => None,
     }
 }

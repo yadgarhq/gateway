@@ -240,6 +240,7 @@ async fn run_on(adr: Option<&AdrUpstream>, name: &str, args: Value) -> Result<Ou
             block: &block,
             agent_prompt: &agent_prompt,
             adr,
+            recall: None,
         },
         scope(),
         name,
@@ -304,9 +305,9 @@ fn with(mut base: Value, extra: Value) -> Value {
 #[test]
 fn served_ends_with_the_five_adr_tools_each_once() {
     // After the twenty-nine task, project, memory, wiki, block and
-    // agent-prompt names the base serves.
-    assert_eq!(tools::SERVED.len(), 29 + 5);
-    assert_eq!(&tools::SERVED[29..], &TOOLS);
+    // agent-prompt names the base serves, and before `recall` (recall R5).
+    assert_eq!(tools::SERVED.len(), 29 + 5 + 1);
+    assert_eq!(&tools::SERVED[29..34], &TOOLS);
     for name in TOOLS {
         assert_eq!(
             tools::SERVED.iter().filter(|n| **n == name).count(),

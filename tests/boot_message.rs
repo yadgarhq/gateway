@@ -615,6 +615,112 @@ fn an_adr_that_nothing_answers_does_not_stop_the_boot() {
     gateway.terminate();
 }
 
+/// The six variables of a configured recall (recall R5): every one valid,
+/// port 1 where nothing listens.
+fn with_recall() -> Vec<(&'static str, &'static str)> {
+    let mut vars = cleartext_env();
+    vars.extend([
+        ("RECALL_HOST", "127.0.0.1"),
+        ("RECALL_PORT", "1"),
+        ("RECALL_REQUEST_TIMEOUT_SECONDS", "16"),
+        ("RECALL_HANDLE_TTL_SECONDS", "3600"),
+        ("RECALL_HANDLE_MAX_BYTES", "131072"),
+        ("RECALL_TLS_ENABLED", "0"),
+    ]);
+    vars
+}
+
+/// Recall R5, ADR-1851 step 1: with no `RECALL_*` variable at all the gateway
+/// boots, says it has no recall, and dials none. No estate sets `RECALL_HOST`
+/// yet, so this is the live gateway's next boot. The `recall` tool is then not
+/// offered (`src/http/tests/recall_tool.rs`).
+#[test]
+fn a_gateway_with_no_recall_variable_boots_without_one() {
+    let vars = cleartext_env();
+    assert!(vars.iter().all(|(k, _)| !k.starts_with("RECALL_")));
+    let mut gateway = Booted::start(&vars);
+    gateway.wait_for_line("the no-recall line", BOOT_DEADLINE, |l| {
+        l.contains("no recall configured")
+    });
+    gateway.wait_until_listening();
+    assert!(
+        !gateway
+            .seen()
+            .iter()
+            .any(|l| l.contains("recall channel ready")),
+        "no recall is dialled"
+    );
+    gateway.terminate();
+}
+
+/// Recall R5: once `RECALL_HOST` or `RECALL_PORT` is set, each of the six is
+/// required, and the boot fails naming the one missing (§ R5's "unset ...
+/// boot fails naming the variable", under ADR-1851 step 1). Each case drops
+/// ONE variable from a full set.
+#[test]
+fn a_half_configured_recall_refuses_boot_naming_the_missing_variable() {
+    for var in [
+        "RECALL_HOST",
+        "RECALL_PORT",
+        "RECALL_REQUEST_TIMEOUT_SECONDS",
+        "RECALL_HANDLE_TTL_SECONDS",
+        "RECALL_HANDLE_MAX_BYTES",
+        "RECALL_TLS_ENABLED",
+    ] {
+        let mut vars = with_recall();
+        vars.retain(|(k, _)| *k != var);
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(line.contains(var), "the refusal must name {var}: {line}");
+    }
+}
+
+/// Recall R5: a handle knob outside its range refuses the boot naming the
+/// variable and its chart key (D77: one hour, configurable down; ADR-1667:
+/// 131,072 bytes at most).
+#[test]
+fn a_recall_handle_knob_out_of_range_refuses_boot_naming_it() {
+    for (var, value, key) in [
+        ("RECALL_HANDLE_TTL_SECONDS", "59", "recall.handleTtlSeconds"),
+        (
+            "RECALL_HANDLE_TTL_SECONDS",
+            "3601",
+            "recall.handleTtlSeconds",
+        ),
+        ("RECALL_HANDLE_MAX_BYTES", "0", "recall.handleMaxBytes"),
+        ("RECALL_HANDLE_MAX_BYTES", "131073", "recall.handleMaxBytes"),
+    ] {
+        let mut vars = with_recall();
+        vars.retain(|(k, _)| *k != var);
+        vars.push((var, value));
+        let (status, stderr) = run_to_exit(&vars);
+        let line = refusal_line(status, &stderr);
+        assert!(
+            line.contains(var) && line.contains(key),
+            "the refusal must name {var} and {key}: {line}"
+        );
+    }
+}
+
+/// Recall R5: `RECALL_HOST` and `RECALL_PORT` name an address where nothing
+/// listens, and the boot still reaches the listener (lazy dial, ADR-0532).
+/// The `TRANSPORT_FAILED` tool error that follows is pinned in
+/// `src/tools/tests/recall.rs`; the task tools are untouched by the hop
+/// (`module_for` routes them to `task`).
+#[test]
+fn a_recall_that_nothing_answers_does_not_stop_the_boot() {
+    let mut gateway = Booted::start(&with_recall());
+    let line = gateway.wait_for_line("the recall channel line", BOOT_DEADLINE, |l| {
+        l.contains("recall channel ready")
+    });
+    assert!(
+        line.contains("\"request_timeout_secs\":16"),
+        "the boot line carries the bound it dialled with: {line}"
+    );
+    gateway.wait_until_listening();
+    gateway.terminate();
+}
+
 /// The six variables of a configured queue (queue QU8): every one valid,
 /// port 1 where nothing listens.
 fn with_queue() -> Vec<(&'static str, &'static str)> {

@@ -139,3 +139,17 @@ yadgar/auditapi/v1
 # `adr`'s own upstream, as `BlockDbService` is `block`'s; build.rs compiles
 # the file for the messages only.
 yadgar/adrapi/v1
+
+# The recall module's orchestrator (recall R5). This gateway is a CLIENT of
+# `RecallService`, and only of `Recall`, called from the `recall` tool (D77).
+# Listed for the reason the paths above are: an import closure brings only the
+# messages a proto references, never a service. The file is already here,
+# brought by `memory.proto`'s import (memory M17) and compiled for `ScoreKind`;
+# this line makes the client half a stated dependency rather than a side effect
+# of another module's closure. The closure brings nothing new:
+# `yadgar/common/v1` and `yadgar/tag/v1` are already vendored.
+#
+# NOTHING HERE REACHES `RetrievalProviderService`, which shares this file. That
+# is the providers' hop from `recall`, not this one's; build.rs compiles the
+# file and no code here builds that client.
+yadgar/recall/v1

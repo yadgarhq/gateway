@@ -441,6 +441,7 @@ async fn gateway_with(
         ),
         audit: None,
         adr: None,
+        recall: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),

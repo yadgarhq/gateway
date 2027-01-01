@@ -148,8 +148,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         agent_prompt,
         audit,
         adr,
+        recall,
         projects,
     } = boot::wiring(&broker, &valkey_password, limiter.tls()).await?;
+    let recall = recall.map(|r| recall_hop(r.upstream, r.handle_ttl, r.handle_max_bytes, &limiter));
 
     // THE FIRST POINT AT WHICH BOTH VALUES EXIST: the attestation source from
     // phase 1 and the org-grant knob `boot::wiring` read. Team grants enforced
@@ -180,6 +182,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         agent_prompt,
         audit,
         adr,
+        recall,
         credentials,
         limiter,
         allowed_origins,
@@ -243,4 +246,20 @@ fn start_broadcast(
         async move { projects.reload(&yadgar_gateway::request_id()).await }
     });
     yadgar_gateway::registry_broadcast::start(broker, reloader)
+}
+
+/// The `recall` tool's hop (recall R5): the dialled upstream, and the D77
+/// handle cache in the shared Valkey, reached through the limiter's client
+/// (ADR-1667: the shared cache, no second `VALKEY_*` contract).
+fn recall_hop(
+    upstream: yadgar_gateway::upstream::RecallUpstream,
+    ttl: std::time::Duration,
+    max_bytes: usize,
+    limiter: &yadgar_gateway::limit::Limiter,
+) -> yadgar_gateway::tools::Recall {
+    use yadgar_gateway::tools::handle::{Handles, Valkey};
+    yadgar_gateway::tools::Recall {
+        upstream,
+        handles: Handles::new(Arc::new(Valkey::new(limiter.client())), ttl, max_bytes),
+    }
 }

@@ -209,6 +209,42 @@
       "required": ["requestTimeoutSeconds"],
       "additionalProperties": false
     },
+    "recall": {
+      "properties": {
+        "host": {},
+        "port": {},
+        "requestTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 14,
+          "maximum": 18
+        },
+        "handleTtlSeconds": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 3600
+        },
+        "handleMaxBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 131072
+        },
+        "tls": {
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "caSecret": {},
+            "caSecretKey": {},
+            "domain": {}
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "requestTimeoutSeconds",
+        "handleTtlSeconds",
+        "handleMaxBytes"
+      ],
+      "additionalProperties": false
+    },
     "audit": {
       "properties": {
         "host": {},

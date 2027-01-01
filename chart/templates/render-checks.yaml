@@ -183,6 +183,11 @@ nil here and is refused too.
 {{- if and (kindIs "map" $adr) $adr.host (hasKey $adr "port") (not (kindIs "invalid" $adr.port)) }}
 {{- $checks = append $checks (dict "key" "adr.port" "value" $adr.port "min" 1 "max" 65535) }}
 {{- end }}
+{{- /* `recall.port` (recall R5): checked as `adr.port` is, only when `recall.host` is set (ADR-1851). */}}
+{{- $recall := .Values.recall | default dict }}
+{{- if and (kindIs "map" $recall) $recall.host (hasKey $recall "port") (not (kindIs "invalid" $recall.port)) }}
+{{- $checks = append $checks (dict "key" "recall.port" "value" $recall.port "min" 1 "max" 65535) }}
+{{- end }}
 {{- if .Values.autoscaling.enabled }}
 {{- $checks = append $checks (dict "key" "autoscaling.minReplicas" "value" .Values.autoscaling.minReplicas "max" 2147483647) }}
 {{- $checks = append $checks (dict "key" "autoscaling.maxReplicas" "value" .Values.autoscaling.maxReplicas "max" 2147483647) }}

@@ -398,6 +398,7 @@ fn hops(state: &AppState) -> tools::Hops<'_> {
         block: &state.block,
         agent_prompt: &state.agent_prompt,
         adr: state.adr.as_ref(),
+        recall: state.recall.as_ref(),
     }
 }
 
@@ -408,6 +409,7 @@ fn optional(state: &AppState) -> tools::Optional {
         wiki: state.wiki.is_some(),
         queue: state.queue.is_some(),
         adr: state.adr.is_some(),
+        recall: state.recall.is_some(),
     }
 }
 

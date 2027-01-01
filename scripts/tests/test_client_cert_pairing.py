@@ -34,9 +34,10 @@ from test_render_checks import CHART, objects, render
 # `queue` since queue QU8, on `wiki`'s argument. `block` since block B6.
 # `agentPrompt` since agent-prompt AP6, on `wiki`'s argument. `audit` since
 # audit AU10, on the same argument. `adr` since adr S7, on the same argument.
+# `recall` since recall R5, on the same argument.
 EXPECTED_UPSTREAMS = {
     "task", "iam", "project", "tag", "memory", "wiki", "queue", "block", "agentPrompt", "audit", "adr",
-    "nats", "valkey",
+    "recall", "nats", "valkey",
 }
 SECRET = "gateway-client-tls-m-agahi"
 IDENTITY = (
@@ -150,6 +151,7 @@ def test_no_upstream_on_mounts_no_private_key() -> None:
         "--set", "agentPrompt.tls.enabled=false",
         "--set", "audit.tls.enabled=false",
         "--set", "adr.tls.enabled=false",
+        "--set", "recall.tls.enabled=false",
         "--set", "nats.tls.enabled=false",
         "--set", "valkey.tls.enabled=false",
     )

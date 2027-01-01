@@ -197,6 +197,12 @@ tokio = { version = "1", features = [
 http = "1"
 thiserror = "2"
 uuid = { version = "1", features = ["v7"] }
+# THE OS CSPRNG, for the `recall` tool's handles (recall R5, D77: "at least
+# 64 bits" of randomness; `tools::handle::mint` takes 65). Already in this tree
+# at 0.4 under `uuid`, so the build gains no crate. A UUIDv7 is not a handle:
+# its leading bits are a clock and its random tail is not guaranteed to be
+# fresh per call.
+getrandom = "0.4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 

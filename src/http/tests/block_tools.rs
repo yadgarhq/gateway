@@ -230,6 +230,7 @@ async fn run(block: &BlockUpstream, name: &str, args: Value) -> Result<Output, T
             block,
             agent_prompt: &closed(),
             adr: None,
+            recall: None,
         },
         scope(),
         name,

@@ -224,6 +224,11 @@ pub struct AppState {
     /// through `tools::call`. `None` when the deployment set no `ADR_HOST`
     /// (ADR-1851): the five tools are then not offered at all.
     pub adr: Option<crate::upstream::AdrUpstream>,
+    /// The `recall` orchestrator and the D77 handle cache (recall R5). Reached
+    /// ONLY by the `recall` tool, through `tools::call`. `None` when the
+    /// deployment set no `RECALL_HOST` (ADR-1851): the tool is then not
+    /// offered at all.
+    pub recall: Option<crate::tools::Recall>,
     /// What `iam` last said about each token this replica has seen (D72,
     /// ADR-0491). Held here for the same reason the limiter is: it is process
     /// state, and one built per request would cache nothing.
