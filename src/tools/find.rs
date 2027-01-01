@@ -72,10 +72,7 @@ impl IndexRow {
             .meta
             .map(|m| m.project_id)
             .filter(|p| p != scope_project)
-            .map(|id| match reach.iter().find(|(known, _)| *known == id) {
-                Some((_, name)) => name.clone(),
-                None => id,
-            });
+            .map(|id| super::name_of(&id, reach));
         serde_json::to_value(Self {
             number: task.number,
             project_id,
@@ -190,8 +187,9 @@ pub(super) fn request(scope: Scope, args: &Value) -> Result<(FindTasksRequest, F
 /// the same rows a full page did, and D67 measures what a call fetched.
 ///
 /// `scope_project` is the project id the listing was scoped to, and `reach` the
-/// read set with names. Only the index shape reads them, to name the project of
-/// a row from elsewhere in the subtree.
+/// read set with names. The answer names the scope's project once, in every
+/// shape (yaadgaar #687, option A), and the index shape also names the project
+/// of a row from elsewhere in the subtree.
 pub(super) fn output(
     resp: FindTasksResponse,
     fields: Fields,
@@ -206,6 +204,7 @@ pub(super) fn output(
     };
     Output {
         content: json!({
+            "project_id": super::name_of(scope_project, reach),
             "tasks": resp.tasks.into_iter().map(view).collect::<Vec<_>>(),
             "next_page_token": resp.next_page_token,
         }),

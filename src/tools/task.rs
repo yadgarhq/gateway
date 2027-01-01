@@ -11,7 +11,7 @@
 
 use serde_json::{json, Value};
 
-use super::{bounded, change, child, create, find, Output, TaskView, ToolError};
+use super::{bounded, change, child, create, find, naming, Output, TaskView, ToolError};
 use crate::pb::yadgar::common::v1::Scope;
 use crate::pb::yadgar::taskapi::v1::{
     read_task_request::Key, task_service_client::TaskServiceClient, ReadTaskRequest,
@@ -37,12 +37,14 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
         CREATE_TASK => (
             "Create a task",
             "Create a task in the caller's project. \
-             The id, number and version are assigned by the module.",
+             The id, number and version are assigned by the module. The \
+             answer also carries project_id, the name of the project written to.",
             create::schema(),
         ),
         READ_TASK => (
             "Read a task",
-            "Read one task by its id or by its per-project number.",
+            "Read one task by its id or by its per-project number. The answer \
+             carries project_id, the name of the project the task is in.",
             json!({
                 "type": "object",
                 "properties": {
@@ -63,7 +65,8 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
              transition_task resolve a number in the caller's exact project \
              only. So an index row from another project carries its \
              `project_id`: to edit or move that task, use its id (from \
-             `fields: \"summary\"`), or work from that project.",
+             `fields: \"summary\"`), or work from that project. The answer \
+             carries project_id, the name of the project listed.",
             find::schema(),
         ),
         EDIT_TASK => (
@@ -82,14 +85,16 @@ pub(super) fn definition(name: &str) -> (&'static str, &'static str, Value) {
              starts with a reason token and a colon: VERSION_MISMATCH (re-read, \
              then retry with the version you see), PATCH_COUNT_MISMATCH, \
              PATCH_RESULT_TOO_LARGE, BODY_SHA256_MISMATCH or \
-             PATCH_NEW_SHA256_MISMATCH. Any other refusal carries no token.",
+             PATCH_NEW_SHA256_MISMATCH. Any other refusal carries no token. \
+             The answer carries project_id, the name of the project written to.",
             change::edit_schema(),
         ),
         TRANSITION_TASK => (
             "Transition a task",
             "Move a task to another status. Name the task by id or by number, \
              not both. The module decides which moves are legal. Refused if the \
-             task's version is not expect_version.",
+             task's version is not expect_version. The answer carries \
+             project_id, the name of the project written to.",
             json!({
                 "type": "object",
                 "properties": {
@@ -134,6 +139,9 @@ pub(super) async fn call(
     let deadline = yadgar_dial::Deadline::after(task.timeout());
     // The request id and tool `bounded` logs, read before `scope` moves.
     let who = (scope.request_id.clone(), name);
+    // The project id the call was scoped to, read before `scope` moves: every
+    // answer names it, or the task's own (yaadgaar #687, option A).
+    let scoped = scope.project_id.clone();
     let mut client = TaskServiceClient::new(crate::upstream::request_id::carrying(
         task.channel(),
         &scope.request_id,
@@ -146,8 +154,9 @@ pub(super) async fn call(
                 .await?
                 .into_inner();
             let meta = resp.meta.unwrap_or_default();
+            let content = json!({ "id": meta.id, "number": resp.number, "version": meta.version });
             Ok(Output {
-                content: json!({ "id": meta.id, "number": resp.number, "version": meta.version }),
+                content: naming(content, "", &scoped, reach),
                 // One task created is one row written.
                 rows: 1,
             })
@@ -177,28 +186,34 @@ pub(super) async fn call(
             let resp = bounded(task, deadline, &who, request, |r| client.read_task(r))
                 .await?
                 .into_inner();
+            let own = resp.task.as_ref().and_then(|t| t.meta.as_ref());
+            let own = own.map(|m| m.project_id.clone()).unwrap_or_default();
+            let content = serde_json::to_value(TaskView::full(resp.task)).unwrap_or(Value::Null);
             Ok(Output {
-                content: serde_json::to_value(TaskView::full(resp.task)).unwrap_or(Value::Null),
+                content: naming(content, &own, &scoped, reach),
                 rows: 1,
             })
         }
 
         FIND_TASKS => {
-            let scope_project = scope.project_id.clone();
             let (request, fields) = find::request(scope, args)?;
             let resp = bounded(task, deadline, &who, request, |r| client.find_tasks(r))
                 .await?
                 .into_inner();
-            Ok(find::output(resp, fields, &scope_project, reach))
+            Ok(find::output(resp, fields, &scoped, reach))
         }
 
         EDIT_TASK | TRANSITION_TASK => {
             child::refuse_child_row(&mut client, task, deadline, &scope, args, reach).await?;
-            if name == EDIT_TASK {
-                change::edit(&mut client, task, deadline, scope, args).await
+            let out = if name == EDIT_TASK {
+                change::edit(&mut client, task, deadline, scope, args).await?
             } else {
-                change::transition(&mut client, task, deadline, scope, args).await
-            }
+                change::transition(&mut client, task, deadline, scope, args).await?
+            };
+            Ok(Output {
+                content: naming(out.content, "", &scoped, reach),
+                ..out
+            })
         }
 
         other => Err(ToolError::Unknown(other.to_string())),

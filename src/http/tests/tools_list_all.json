@@ -9,7 +9,7 @@
     "resultType": "complete",
     "tools": [
       {
-        "description": "Create a task in the caller's project. The id, number and version are assigned by the module.",
+        "description": "Create a task in the caller's project. The id, number and version are assigned by the module. The answer also carries project_id, the name of the project written to.",
         "inputSchema": {
           "properties": {
             "body": {
@@ -49,7 +49,7 @@
         "title": "Create a task"
       },
       {
-        "description": "Read one task by its id or by its per-project number.",
+        "description": "Read one task by its id or by its per-project number. The answer carries project_id, the name of the project the task is in.",
         "inputSchema": {
           "properties": {
             "id": {
@@ -67,7 +67,7 @@
         "title": "Read a task"
       },
       {
-        "description": "List tasks visible to the caller, oldest first (by id, a UUIDv7 timestamp; task-db runs 2 replicas, so ids are ordered to the millisecond across replicas, not strictly by number). Filter by status with `statuses`; ask for `fields: \"summary\"` to leave out bodies, tags and links, or `fields: \"index\"` for number, status and title only. A listing reaches the caller's project and the projects below it, but edit_task and transition_task resolve a number in the caller's exact project only. So an index row from another project carries its `project_id`: to edit or move that task, use its id (from `fields: \"summary\"`), or work from that project.",
+        "description": "List tasks visible to the caller, oldest first (by id, a UUIDv7 timestamp; task-db runs 2 replicas, so ids are ordered to the millisecond across replicas, not strictly by number). Filter by status with `statuses`; ask for `fields: \"summary\"` to leave out bodies, tags and links, or `fields: \"index\"` for number, status and title only. A listing reaches the caller's project and the projects below it, but edit_task and transition_task resolve a number in the caller's exact project only. So an index row from another project carries its `project_id`: to edit or move that task, use its id (from `fields: \"summary\"`), or work from that project. The answer carries project_id, the name of the project listed.",
         "inputSchema": {
           "properties": {
             "fields": {
@@ -100,7 +100,7 @@
         "title": "Find tasks"
       },
       {
-        "description": "Change a task's title, body, or both. Name the task by id or by number, not both. Only the fields sent are written; send at least one. Status is changed with transition_task, never here. Refused if the task's version is not expect_version, or if the body does not match expect_body_sha256. To change part of a body, send `patch` instead of `body`: a literal (not regex) replace of every occurrence of `old` by `new`, refused unless `old` occurs exactly expect_count times (counted non-overlapping, left to right). With a patch, expect_body_sha256 is the hash of the pre-edit body as read, and patch.expect_new_sha256 is the hash of `new`. `old` and `new` are at most 65536 bytes each. A refusal a program can act on starts with a reason token and a colon: VERSION_MISMATCH (re-read, then retry with the version you see), PATCH_COUNT_MISMATCH, PATCH_RESULT_TOO_LARGE, BODY_SHA256_MISMATCH or PATCH_NEW_SHA256_MISMATCH. Any other refusal carries no token.",
+        "description": "Change a task's title, body, or both. Name the task by id or by number, not both. Only the fields sent are written; send at least one. Status is changed with transition_task, never here. Refused if the task's version is not expect_version, or if the body does not match expect_body_sha256. To change part of a body, send `patch` instead of `body`: a literal (not regex) replace of every occurrence of `old` by `new`, refused unless `old` occurs exactly expect_count times (counted non-overlapping, left to right). With a patch, expect_body_sha256 is the hash of the pre-edit body as read, and patch.expect_new_sha256 is the hash of `new`. `old` and `new` are at most 65536 bytes each. A refusal a program can act on starts with a reason token and a colon: VERSION_MISMATCH (re-read, then retry with the version you see), PATCH_COUNT_MISMATCH, PATCH_RESULT_TOO_LARGE, BODY_SHA256_MISMATCH or PATCH_NEW_SHA256_MISMATCH. Any other refusal carries no token. The answer carries project_id, the name of the project written to.",
         "inputSchema": {
           "properties": {
             "body": {
@@ -166,7 +166,7 @@
         "title": "Edit a task"
       },
       {
-        "description": "Move a task to another status. Name the task by id or by number, not both. The module decides which moves are legal. Refused if the task's version is not expect_version.",
+        "description": "Move a task to another status. Name the task by id or by number, not both. The module decides which moves are legal. Refused if the task's version is not expect_version. The answer carries project_id, the name of the project written to.",
         "inputSchema": {
           "properties": {
             "expect_version": {

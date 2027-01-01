@@ -3273,6 +3273,9 @@ mod whoami;
 /// the read set, and the child-row write refusal.
 mod names_to_ids;
 
+/// Yaadgaar #687 (option A): every task answer names its project.
+mod scope_project;
+
 /// `POST /project/{create,rename,archive,unarchive}` through the router
 /// (projects PX6): the trusted-headers refusal, the relayed refusals, the
 /// reload and the broadcast.

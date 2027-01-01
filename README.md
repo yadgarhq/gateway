@@ -47,7 +47,14 @@ Consequences here:
 ### The task tools
 
 `tools/list` is the authority for every argument; `src/tools.rs` `definition`
-holds the schemas. Three behaviours a caller cannot read off a schema:
+holds the schemas. Four behaviours a caller cannot read off a schema:
+
+- **Every task answer names its project** (yaadgaar #687, option A), as the
+  caller's name, never the id. `read_task` carries `project_id`, the project
+  the task is in; `find_tasks` carries it once per answer, the project listed,
+  in every `fields` shape; `create_task`, `edit_task` and `transition_task`
+  carry the project written to. A client confirms the project a call was
+  scoped to from the answer, not from its own copy of the client's rule.
 
 - **`find_tasks` returns oldest first** (by id, a UUIDv7 timestamp; task-db
   runs 2 replicas, so ids are ordered to the millisecond across replicas, not
