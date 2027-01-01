@@ -35,9 +35,10 @@ pub(super) const CREATE: &str = concat!(
      assigned when the job is applied. A write the module refuses later comes back on a \
      later answer as a notice that names the idempotency_key. If the notice's reason is \
      GAVE_UP, or the answer to this call was lost, send the same arguments again under \
-     the same idempotency_key. For any other reason nothing was stored and the key is \
-     free: fix the content and create the page again under a new key, or update the page \
-     that target_urn names. Without `visibility`, a page in an organisation \
+     the same idempotency_key. For any other reason nothing was stored: fix the content \
+     and create the page again under a new key. A DIFFERENT_REQUEST refusal means a \
+     different payload holds the key until its claim expires, so use a new key for the \
+     new request. If the notice or answer names a target_urn, read the target by it. Without `visibility`, a page in an organisation \
      project is PROJECT: the project's teams can read it unless you set visibility to \
      private. In any other project it is PRIVATE. TEAM needs `team_id`. ",
     scanned!(),
