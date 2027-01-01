@@ -53,6 +53,9 @@ mod valkey;
 
 pub use config::{kind_str, Bucket, ConfigError, Limits, Overrides};
 pub use transport::valkey_tls;
+/// The stall-replacing connection holder, shared with the `recall` tool's
+/// handle cache (yaadgaar 1532), so both count to the one [`slot`]'s limit.
+pub(crate) use valkey::slot;
 pub use valkey::Limiter;
 
 /// The metric this module emits, over and above D67's three.

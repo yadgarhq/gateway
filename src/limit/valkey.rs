@@ -20,7 +20,7 @@ use super::transport;
 use super::{address_component, user_component, Decision, Degrade, PREFIX};
 use crate::upstream::UpstreamTls;
 
-mod slot;
+pub(crate) mod slot;
 mod warm;
 
 use slot::Slot;

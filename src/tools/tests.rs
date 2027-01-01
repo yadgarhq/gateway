@@ -1475,6 +1475,10 @@ mod wiki;
 /// Recall R5: the `recall` tool against a `recall` stub and a handle store.
 mod recall;
 
+/// Yaadgaar #1532: the handle cache replaces a connection that stopped
+/// replying, against an in-process listener that speaks just enough RESP.
+mod handle_stall;
+
 /// Yaadgaar #1300: the agent-prompt EDIT and REMOVE descriptions promise only
 /// what the module sends. agent-prompt main sends no `SEEDED_READ_ONLY:` (seeds
 /// SD-AP3, #950, owns that token): a seeded prompt's refusal is plain there.
