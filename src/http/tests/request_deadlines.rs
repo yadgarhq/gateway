@@ -178,3 +178,32 @@ fn the_client_outlasts_the_longest_adr_tool_path() {
         schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
     );
 }
+
+/// Recall R5: the `recall` tool's path is the adr tool's with the `recall` hop
+/// in place of `adr`'s, bounded the same way (ADR-0925), below the client's
+/// 30 s. **THE HANDLE WRITE ADDS NO TERM** (ADR-1667): it runs under the same
+/// `Deadline` as the `Recall` RPC (`tools::recall`), so the `recall` maximum is
+/// summed once.
+#[test]
+fn the_client_outlasts_the_longest_recall_tool_path() {
+    let recall_max = Duration::from_secs(schema_value(
+        "/properties/recall/properties/requestTimeoutSeconds/maximum",
+    ));
+    let path = RESOLVE_DEADLINE + DIAL_CONNECT_AND_HANDSHAKE + recall_max + MARGIN;
+    assert!(
+        path < CLIENT_REQUEST_TIMEOUT,
+        "RESOLVE_DEADLINE {RESOLVE_DEADLINE:?} + dial connect+handshake \
+         {DIAL_CONNECT_AND_HANDSHAKE:?} + recall.requestTimeoutSeconds maximum {recall_max:?} \
+         + margin {MARGIN:?} = {path:?} must stay below the client's \
+         {CLIENT_REQUEST_TIMEOUT:?} (ledger 1284, ADR-0928)"
+    );
+    assert_eq!(
+        schema_value("/properties/recall/properties/requestTimeoutSeconds/maximum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/maximum"),
+        "the recall hop is bounded as the task hop is (recall R5)"
+    );
+    assert_eq!(
+        schema_value("/properties/recall/properties/requestTimeoutSeconds/minimum"),
+        schema_value("/properties/task/properties/requestTimeoutSeconds/minimum"),
+    );
+}

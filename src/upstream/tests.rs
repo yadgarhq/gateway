@@ -216,12 +216,12 @@ fn the_bundle_and_the_domain_both_arrive() {
     assert_eq!(tls.domain(), Some(SENTINEL_DOMAIN));
 }
 
-/// ELEVEN UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
+/// TWELVE UPSTREAMS IN ONE PROCESS, cut over one at a time. `task` encrypted
 /// while `iam` is not is a state this deployment will actually pass
 /// through, so the prefixes have to keep them apart. This case drives two of
-/// the eleven prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block`,
-/// `agent-prompt`, `audit` and `adr` each have a prefix of their own on the
-/// same rule.
+/// the twelve prefixes; `project`, `tag`, `memory`, `wiki`, `queue`, `block`,
+/// `agent-prompt`, `audit`, `adr` and `recall` each have a prefix of their own
+/// on the same rule.
 #[test]
 fn one_upstream_can_be_encrypted_while_the_other_is_not() {
     let vars = [
@@ -550,6 +550,11 @@ fn an_unset_request_timeout_refuses_naming_the_variable_and_chart_key() {
             "ADR_REQUEST_TIMEOUT_SECONDS",
             "adr.requestTimeoutSeconds",
         ),
+        (
+            RECALL,
+            "RECALL_REQUEST_TIMEOUT_SECONDS",
+            "recall.requestTimeoutSeconds",
+        ),
     ] {
         let refusal = request_timeout(prefix, lookup(&[])).expect_err("unset must refuse");
         assert!(
@@ -712,6 +717,42 @@ fn the_adr_switch_and_timeout_name_the_adr_chart_keys() {
     assert!(refusal.contains("adr.requestTimeoutSeconds"), "{refusal}");
     assert_eq!(
         request_timeout(ADR, lookup(&[("ADR_REQUEST_TIMEOUT_SECONDS", "16")])),
+        Ok(std::time::Duration::from_secs(16))
+    );
+}
+
+/// Recall R5: `RECALL_TLS_ENABLED` is required once the hop is configured,
+/// with no default, and its refusal names the variable and
+/// `recall.tls.enabled`; the bound refuses 13 and 60 (dial's 14..=59; the
+/// chart schema narrows it to 14..=18) naming `recall.requestTimeoutSeconds`,
+/// and takes 16.
+#[test]
+fn the_recall_switch_and_timeout_name_the_recall_chart_keys() {
+    let missing = UpstreamTls::from_lookup(RECALL, lookup(&[]))
+        .expect_err("absent RECALL_TLS_ENABLED must refuse")
+        .to_string();
+    assert!(missing.contains("RECALL_TLS_ENABLED"), "names the variable");
+    assert!(
+        missing.contains("recall.tls.enabled"),
+        "names the chart key"
+    );
+    assert_eq!(
+        UpstreamTls::from_lookup(RECALL, lookup(&[("RECALL_TLS_ENABLED", "0")])).unwrap(),
+        None
+    );
+    for out_of_range in ["13", "60"] {
+        let refusal = request_timeout(
+            RECALL,
+            lookup(&[("RECALL_REQUEST_TIMEOUT_SECONDS", out_of_range)]),
+        )
+        .expect_err("outside 14..=59");
+        assert!(
+            refusal.contains("recall.requestTimeoutSeconds"),
+            "{refusal}"
+        );
+    }
+    assert_eq!(
+        request_timeout(RECALL, lookup(&[("RECALL_REQUEST_TIMEOUT_SECONDS", "16")])),
         Ok(std::time::Duration::from_secs(16))
     );
 }

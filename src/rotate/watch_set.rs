@@ -121,6 +121,7 @@ pub fn watch_set(
     agent_prompt: Option<&UpstreamTls>,
     audit: Option<&UpstreamTls>,
     adr: Option<&UpstreamTls>,
+    recall: Option<&UpstreamTls>,
     broker: Option<&Broker>,
     valkey: Option<&UpstreamTls>,
     cache_password: Option<&Path>,
@@ -163,6 +164,9 @@ pub fn watch_set(
             // `adr` (adr S7), for `audit`'s reason: `None` where no adr
             // is configured (ADR-1851).
             &adr,
+            // `recall` (recall R5), for `adr`'s reason: `None` where no recall
+            // is configured (ADR-1851).
+            &recall,
             &broker,
             // THE CACHE HOP'S OWN TRANSPORT (B-V3, ADR-0852), SEPARATE FROM
             // `broker` for the reason given above it: `redis` bakes its bytes

@@ -423,3 +423,45 @@ pub const PROJECT_VALIDATION_ANNOUNCEMENT: &str =
      PROJECT_UNREGISTERED_ORG, a call while the registry has not loaded \
      PROJECT_REGISTRY_UNAVAILABLE, and a write to an archived project PROJECT_ARCHIVED; a \
      read covers the resolved project and the projects under its name the caller may read";
+
+/// The two knobs of the `recall` tool's handle cache (recall R5, D77,
+/// ADR-1667): `RECALL_HANDLE_TTL_SECONDS` (`recall.handleTtlSeconds`, 60 to
+/// 3600) and `RECALL_HANDLE_MAX_BYTES` (`recall.handleMaxBytes`, 1 to
+/// 131,072). Read only when a recall is configured (`wiring::recall`).
+///
+/// **NO FALLBACK ON EITHER** (ADR-0569): the chart renders both beside
+/// `RECALL_HOST`, and unset or out of range refuses the boot naming the
+/// variable and its chart key. The ceiling of the cap is ADR-1667's 131,072
+/// bytes: the knob lowers it and never raises it, because a larger entry
+/// evicts other tenants of the shared cache.
+pub fn recall_handles() -> Result<(Duration, usize), Boxed> {
+    let ttl = whole_in(
+        "RECALL_HANDLE_TTL_SECONDS",
+        "recall.handleTtlSeconds",
+        60..=3600,
+    )?;
+    let max_bytes = whole_in(
+        "RECALL_HANDLE_MAX_BYTES",
+        "recall.handleMaxBytes",
+        1..=131_072,
+    )?;
+    Ok((Duration::from_secs(ttl), max_bytes as usize))
+}
+
+/// One whole number from the environment, inside `range`, naming the
+/// variable and its chart key when it is not.
+fn whole_in(key: &str, chart: &str, range: std::ops::RangeInclusive<u64>) -> Result<u64, Boxed> {
+    let value = env_required(key)?;
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| range.contains(n))
+        .ok_or_else(|| {
+            format!(
+                "{key} ({chart}) is {value:?}; it must be a whole number from {} to {}",
+                range.start(),
+                range.end()
+            )
+            .into()
+        })
+}

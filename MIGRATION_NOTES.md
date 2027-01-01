@@ -9,6 +9,78 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The optional recall upstream and the `recall` tool (recall R5, yaadgaar #774)
+
+**Not breaking.** A values file that does not state `recall.host` renders
+exactly as before plus one inert default block (`recall.requestTimeoutSeconds`,
+`recall.handleTtlSeconds`, `recall.handleMaxBytes`, `recall.tls.caSecretKey`,
+`recall.tls.domain`). No `RECALL_*` variable and no `recall-ca` mount are
+rendered. The binary then reads no `RECALL_*` variable, dials no recall, and
+`tools/list` does not name `recall`; a call of it is the unknown-tool error. No
+estate sets `recall.host` today (checked 2027-01-01: `yadgarhq/argocd`
+`applications/yadgar.yaml` and `yadgarhq/chart` `chart/values.yaml` name no
+`gateway.recall`).
+
+This is step 1 of ADR-1851, as for `adr`: every new `recall.*` key is
+optional, and `recall.host` and `recall.port` have no chart default, so the
+parent chart's dial gate (`pre_pin_parent`) stays green at this pin. A
+Kubernetes service-link `RECALL_PORT=tcp://…` with no `RECALL_HOST`, which every
+gateway pod gets once a Service named `recall` exists in its namespace, counts
+as unset.
+
+To offer the tool, state all of these together:
+
+```yaml
+gateway:
+  recall:
+    host: recall # the recall Service (ADR-0705 R-c), no default
+    port: 50052 # the module port, no default
+    tls:
+      enabled: false # required once host is set (ADR-0845)
+      # caSecret: recall-tls  # required when enabled is true (R-a)
+```
+
+- The template refuses `recall.host` without `recall.tls.enabled` or without
+  `recall.port`, and `enabled: true` without `recall.tls.caSecret`. Each
+  refusal names the key.
+- The binary refuses a boot where only one of `RECALL_HOST` and `RECALL_PORT`
+  is set. With both set, `RECALL_REQUEST_TIMEOUT_SECONDS` (14..=18, chart
+  default 16), `RECALL_HANDLE_TTL_SECONDS` (60..=3600, default 3600),
+  `RECALL_HANDLE_MAX_BYTES` (1..=131072, default 131072) and
+  `RECALL_TLS_ENABLED` are required, and their refusals name the `recall.*`
+  chart key.
+- **The handle cache is the shared Valkey** the rate limiter already dials
+  (ADR-1667): no new `VALKEY_*` value, no new Secret. Each handle holds at most
+  `recall.handleMaxBytes` bytes for `recall.handleTtlSeconds`. The worst-case
+  footprint beside the 512 MB `allkeys-lru` instance is in docs
+  `plans/adr-0705-knob-classification.md` (recall addendum).
+- `recall`'s own ingress must admit the gateway on 50052 (recall P5,
+  yaadgaar #755). This chart's `networkpolicy.yaml` is unchanged: the gateway's
+  policy declares no egress.
+- **`recall` serves real results only when every hop behind it is deployed**:
+  `memory` (and `wiki` once registered), `rank`, `embed` and `tag`, with their
+  ingress admitting `recall` (P5). Until then the tool answers `recall`'s
+  `UNAVAILABLE`.
+- **Keep `enabled: false` until `platform` mints `recall-tls`** and the recall
+  chart serves TLS. A rendered `recall-ca` mount with no Secret stops the boot.
+- The dial is lazy (ADR-0532): an absent `recall` costs the tool a tool error
+  and nothing else.
+- `PROTO_VERSION` stays v13.1.0: `yadgar/recall/v1` was already vendored
+  through `memory.proto`'s import and carries every field R5 reads
+  (`Hit.tags`, `RecallResponse.tag_rows`, `degraded_providers`, `reranked`).
+  `PROTO_PATHS` now names it, so the client is a stated dependency.
+- **The yadgar client must name `recall` before the estate turns the hop on**
+  (recall R6, yaadgaar #768): its rules name the served tools.
+
+The next steps, in order (ADR-1851, K-8), are yaadgaar follow-up work:
+
+1. The parent fixture states `gateway.recall` and claims `RECALL_HOST` and
+   `RECALL_PORT` in `scripts/tests/test_dial_agreement.py`; `yadgarhq/argocd`
+   `applications/yadgar.yaml` states the same block, with `enabled: false`.
+2. A later gateway release makes the keys required (`recall.tls.enabled` in
+   the schema, `recall.host` and `recall.port` in the template), as `block`'s
+   are.
+
 ## The optional adr upstream and the five adr tools (adr S7, yaadgaar #747)
 
 **Not breaking.** A values file that does not state `adr.host` renders exactly

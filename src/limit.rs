@@ -178,7 +178,7 @@ pub(super) fn address_component(addr: IpAddr) -> String {
     user_component(&addr.to_string())
 }
 
-pub(super) fn user_component(user_id: &str) -> String {
+pub(crate) fn user_component(user_id: &str) -> String {
     use std::fmt::Write as _;
     let digest = Sha256::digest(user_id.as_bytes());
     let mut out = String::with_capacity(32);

@@ -337,6 +337,7 @@ async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, Too
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
             adr: None,
+            recall: None,
         },
         scope(),
         name,
@@ -399,6 +400,7 @@ fn the_wiki_tools_are_offered_only_where_a_wiki_is_configured() {
         wiki,
         queue: true,
         adr: true,
+        recall: true,
     };
     let names = |wiki| -> Vec<String> {
         offered_definitions(with(wiki))
@@ -443,6 +445,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
                     block: &closed_block(),
                     agent_prompt: &closed_agent_prompt(),
                     adr: None,
+                    recall: None,
                 },
                 scope(),
                 name,
@@ -1130,6 +1133,7 @@ fn create_wiki_page_is_offered_only_where_a_queue_is_configured() {
         wiki: true,
         queue,
         adr: true,
+        recall: true,
     };
     assert!(offered("create_wiki_page", with(true)));
     assert!(!offered("create_wiki_page", with(false)));
@@ -1177,6 +1181,7 @@ async fn a_create_wiki_page_with_no_queue_is_unknown_and_reaches_no_wiki() {
                     block: &closed_block(),
                     agent_prompt: &closed_agent_prompt(),
                     adr: None,
+                    recall: None,
                 },
                 scope(),
                 name,

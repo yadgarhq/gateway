@@ -87,6 +87,7 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
         ),
         audit: None,
         adr: None,
+        recall: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -1860,6 +1861,7 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
         ),
         audit: None,
         adr: None,
+        recall: None,
         queue: None,
         block: crate::upstream::Upstream::new(
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
@@ -3316,6 +3318,10 @@ mod agent_prompt_tools;
 /// Adr S7: the five adr tools (ADR-1640) against an `adr` stub, and what one
 /// deployment offers (ADR-1851 step 1).
 mod adr_tools;
+
+/// Recall R5: the `recall` tool through the router: its rate limit, its offer,
+/// and no handle in a log line or a metric (D77).
+mod recall_tool;
 
 /// Yaadgaar #793: the whole `tools/list` of a fully configured deployment,
 /// pinned byte for byte.

@@ -22,8 +22,9 @@ use std::time::Duration;
 /// block tools follow them (block B6, ADR-1692), in the same verb order. The
 /// seven agent-prompt tools (agent-prompt AP6, ADR-1684) follow, then the five
 /// adr tools (adr S7, ADR-1640), members whether or not a deployment
-/// configures an adr (ADR-1851).
-const EXPECTED: [&str; 34] = [
+/// configures an adr (ADR-1851), and last `recall` (recall R5, D77), a member
+/// whether or not a deployment configures a recall.
+const EXPECTED: [&str; 35] = [
     "create_task",
     "read_task",
     "find_tasks",
@@ -58,6 +59,7 @@ const EXPECTED: [&str; 34] = [
     "find_adrs",
     "edit_adr",
     "transition_adr",
+    "recall",
 ];
 
 /// A `memory` upstream that never dials: a task tool must not reach it, and a
@@ -167,6 +169,7 @@ async fn call_refuses_a_name_outside_the_served_set() {
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
             adr: None,
+            recall: None,
         },
         Scope::default(),
         "admin_create_user",
@@ -373,6 +376,7 @@ async fn refusal(name: &str, args: Value) -> ToolError {
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
             adr: None,
+            recall: None,
         },
         Scope::default(),
         name,
@@ -1207,6 +1211,7 @@ async fn every_task_rpc_states_its_deadline_and_answers_its_timeout() {
                 block: &closed_block(),
                 agent_prompt: &closed_agent_prompt(),
                 adr: None,
+                recall: None,
             },
             Scope::default(),
             name,
@@ -1349,6 +1354,7 @@ async fn an_unreachable_task_is_reported_without_its_address() {
             block: &closed_block(),
             agent_prompt: &closed_agent_prompt(),
             adr: None,
+            recall: None,
         },
         Scope::default(),
         "find_tasks",
@@ -1431,6 +1437,7 @@ async fn the_transport_failure_warn_carries_the_request_id_and_the_tool() {
                 block: &closed_block(),
                 agent_prompt: &closed_agent_prompt(),
                 adr: None,
+                recall: None,
             },
             scope,
             tool,
@@ -1464,6 +1471,9 @@ mod memory;
 
 /// Wiki W6: the six wiki tools against a `wiki` stub.
 mod wiki;
+
+/// Recall R5: the `recall` tool against a `recall` stub and a handle store.
+mod recall;
 
 /// Yaadgaar #1300: the agent-prompt EDIT and REMOVE descriptions promise only
 /// what the module sends. agent-prompt main sends no `SEEDED_READ_ONLY:` (seeds

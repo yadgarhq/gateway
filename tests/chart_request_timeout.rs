@@ -311,6 +311,70 @@ fn adr_tls_enabled_is_an_optional_boolean() {
         .is_some_and(|r| r.iter().any(|k| k == "enabled")));
 }
 
+/// Recall R5: `recall.requestTimeoutSeconds` is an integer, 14..=18, exactly
+/// `task`'s bounds (ADR-0925), and the chart ships 16. It and the two handle
+/// knobs are the block's schema `required` keys: each has a default, so the
+/// parent chart renders at every pin (ADR-1851 applies to keys with no
+/// default), as `adr`'s timeout does.
+#[test]
+fn recall_takes_the_task_range_and_ships_16() {
+    let schema = schema();
+    let (recall, task) = (knob(&schema, "recall"), knob(&schema, "task"));
+    assert_eq!(recall["type"], "integer");
+    assert_eq!(recall["minimum"].as_u64(), Some(14));
+    assert_eq!(recall["maximum"].as_u64(), Some(18));
+    assert_eq!(recall["minimum"], task["minimum"]);
+    assert_eq!(recall["maximum"], task["maximum"]);
+    let required = schema["properties"]["recall"]["required"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(
+        required,
+        [
+            "requestTimeoutSeconds",
+            "handleTtlSeconds",
+            "handleMaxBytes"
+        ]
+    );
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("chart/values.yaml");
+    let values = std::fs::read_to_string(&path).expect("chart/values.yaml must be readable");
+    let block: Vec<&str> = values
+        .lines()
+        .skip_while(|l| *l != "recall:")
+        .skip(1)
+        .take_while(|l| l.is_empty() || l.starts_with(' ') || l.starts_with('#'))
+        .collect();
+    let value = |key: &str| -> Vec<&str> {
+        block
+            .iter()
+            .filter_map(|l| l.strip_prefix(key))
+            .map(|v| v.trim())
+            .collect()
+    };
+    assert_eq!(value("  requestTimeoutSeconds:"), ["16"]);
+    // D77: "One hour by default, configurable down"; ADR-1667: 131,072 bytes.
+    assert_eq!(value("  handleTtlSeconds:"), ["3600"]);
+    assert_eq!(value("  handleMaxBytes:"), ["131072"]);
+    let handle = |key: &str| &schema["properties"]["recall"]["properties"][key];
+    assert_eq!(handle("handleTtlSeconds")["minimum"].as_u64(), Some(60));
+    assert_eq!(handle("handleTtlSeconds")["maximum"].as_u64(), Some(3600));
+    assert_eq!(handle("handleMaxBytes")["maximum"].as_u64(), Some(131_072));
+}
+
+/// Recall R5, ADR-1851 step 1 (the deploy-safety override of the plan's
+/// "`recall.tls.enabled` is a `required` boolean"): a boolean that is NOT
+/// required yet. The template requires it only once `recall.host` is set.
+#[test]
+fn recall_tls_enabled_is_an_optional_boolean() {
+    let schema = schema();
+    let tls = &schema["properties"]["recall"]["properties"]["tls"];
+    assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
+    assert!(!tls["required"]
+        .as_array()
+        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+}
+
 /// Block B6: `block.requestTimeoutSeconds` is a `required` integer, 14..=18,
 /// exactly `task`'s bounds, and the chart ships 16, `task`'s value.
 #[test]

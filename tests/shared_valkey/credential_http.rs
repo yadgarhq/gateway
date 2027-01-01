@@ -58,6 +58,7 @@ pub fn live_credential_state(addr: &str, password: Option<&str>) -> Arc<AppState
         agent_prompt: yadgar_gateway::upstream::Upstream::new(dead(), secs(30)),
         audit: None,
         adr: None,
+        recall: None,
         queue: None,
         block: yadgar_gateway::upstream::Upstream::new(dead(), secs(30)),
         credentials: Credentials::new(secs(30)),

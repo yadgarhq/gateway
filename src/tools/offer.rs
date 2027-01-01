@@ -3,8 +3,8 @@
 //!
 //! Its own file since agent-prompt AP6 made a second module optional, for the
 //! 500-line ceiling on `tools.rs`. `agent-prompt` has been required since
-//! ADR-1851 step 3, so `wiki`, `queue` and `adr` (adr S7) are the optional
-//! ones left. The rule
+//! ADR-1851 step 3, so `wiki`, `queue`, `adr` (adr S7) and `recall` (recall
+//! R5) are the optional ones left. The rule
 //! is unchanged: a module that can be
 //! absent (ADR-1851) has its tools left out of `tools/list`, and a call of one
 //! is the unknown-tool error, so a client never sees a tool that cannot work
@@ -26,6 +26,8 @@ pub struct Optional {
     pub queue: bool,
     /// `ADR_HOST` is set (adr S7).
     pub adr: bool,
+    /// `RECALL_HOST` is set (recall R5).
+    pub recall: bool,
 }
 
 impl Optional {
@@ -34,6 +36,7 @@ impl Optional {
         wiki: true,
         queue: true,
         adr: true,
+        recall: true,
     };
 }
 
@@ -49,6 +52,7 @@ pub fn offered(name: &str, optional: Optional) -> bool {
             }
             Some("wiki") => optional.wiki,
             Some("adr") => optional.adr,
+            Some("recall") => optional.recall,
             _ => true,
         }
 }

@@ -196,6 +196,16 @@ impl Limiter {
         })
     }
 
+    /// The cache's `redis::Client`: its address, password and TLS, as this
+    /// limiter resolved them. The `recall` tool's handle cache (recall R5,
+    /// ADR-1667) dials the same shared cache through it, on a connection of
+    /// its own (`tools::handle::Valkey`), so it reads no second copy of the
+    /// `VALKEY_*` contract and never shares this limiter's short response
+    /// timeout or stall count.
+    pub fn client(&self) -> redis::Client {
+        self.client.clone()
+    }
+
     pub fn limits(&self) -> &Limits {
         &self.limits
     }

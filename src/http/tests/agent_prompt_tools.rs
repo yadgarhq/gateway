@@ -284,6 +284,7 @@ async fn run(upstream: &AgentPromptUpstream, name: &str, args: Value) -> Result<
             block: &block,
             agent_prompt: upstream,
             adr: None,
+            recall: None,
         },
         scope(),
         name,

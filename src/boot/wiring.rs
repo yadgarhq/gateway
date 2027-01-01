@@ -27,6 +27,7 @@ mod audit;
 mod block;
 mod optional;
 mod queue;
+mod recall;
 mod upstreams;
 mod watch;
 mod wiki;
@@ -69,6 +70,10 @@ pub struct Wiring {
     /// The adr module's logic tier (adr S7), called only from the five adr
     /// tools. `None` when the deployment set no `ADR_HOST` (ADR-1851).
     pub adr: Option<AdrUpstream>,
+    /// The recall module's orchestrator (recall R5), called only from the
+    /// `recall` tool, with the handle cache's two knobs. `None` when the
+    /// deployment set no `RECALL_HOST` (ADR-1851).
+    pub recall: Option<recall::Dialled>,
     /// The registry, the validation mode, and the channel a refusal is composed
     /// over (ledger 881).
     ///
@@ -81,8 +86,8 @@ pub struct Wiring {
 }
 
 /// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the dials:
-/// seven always, and `wiki`, `queue`, `audit` and `adr` when the deployment
-/// configured them (ADR-1851).
+/// seven always, and `wiki`, `queue`, `audit`, `adr` and `recall` when the
+/// deployment configured them (ADR-1851).
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather
@@ -164,6 +169,7 @@ pub async fn wiring(
         agent_prompt: dialled.agent_prompt,
         audit: dialled.audit,
         adr: dialled.adr,
+        recall: dialled.recall,
         projects,
     })
 }

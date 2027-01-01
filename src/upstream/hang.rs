@@ -85,6 +85,7 @@ hanging!(Wiki, "yadgar.wikiapi.v1.WikiService");
 hanging!(Block, "yadgar.blockapi.v1.BlockService");
 hanging!(AgentPrompt, "yadgar.agentpromptapi.v1.AgentPromptService");
 hanging!(Adr, "yadgar.adrapi.v1.AdrService");
+hanging!(Recall, "yadgar.recall.v1.RecallService");
 
 /// Serve `service` on an ephemeral loopback port and return a channel to it.
 ///

@@ -1,8 +1,8 @@
 //! The whole `tools/list` answer of a FULLY CONFIGURED deployment, pinned
 //! byte for byte (yaadgaar #793).
 //!
-//! Every optional module is configured here: `wiki`, the notice `queue` and
-//! `adr` (ADR-1851); `agent-prompt` is always configured. So every member of `SERVED` is listed, and
+//! Every optional module is configured here: `wiki`, the notice `queue`,
+//! `adr` and `recall` (ADR-1851); `agent-prompt` is always configured. So every member of `SERVED` is listed, and
 //! `create_memory` carries its queued text (queue QU8). A change to any name,
 //! title, description, schema or the order of the list turns this red.
 //!
@@ -39,6 +39,16 @@ fn fully_configured() -> Arc<AppState> {
     let timeout = std::time::Duration::from_secs(16);
     s.wiki = Some(crate::upstream::WikiUpstream::new(nowhere(), timeout));
     s.adr = Some(crate::upstream::AdrUpstream::new(nowhere(), timeout));
+    s.recall = Some(crate::tools::Recall {
+        upstream: crate::upstream::RecallUpstream::new(nowhere(), timeout),
+        handles: crate::tools::handle::Handles::new(
+            Arc::new(crate::tools::handle::Valkey::new(
+                redis::Client::open("redis://127.0.0.1:1").expect("a client; no I/O"),
+            )),
+            std::time::Duration::from_secs(3600),
+            131_072,
+        ),
+    });
     s.queue = Some(Notices::new(
         crate::upstream::QueueUpstream::new(nowhere(), timeout),
         Knobs {

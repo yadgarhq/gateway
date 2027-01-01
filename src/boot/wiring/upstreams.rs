@@ -1,7 +1,8 @@
-//! The eleven gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
+//! The twelve gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
 //! `block` in [`super::block`] (block B6) and `agent-prompt` in
 //! [`super::agent_prompt`], and the optional `wiki` (`super::wiki`), `queue`
-//! (`super::queue`), `audit` (`super::audit`) and `adr` (`super::adr`), all
+//! (`super::queue`), `audit` (`super::audit`), `adr` (`super::adr`) and
+//! `recall` (`super::recall`), all
 //! collected in [`Dialled`].
 //!
 //! Its own module since tag S8 added the fourth, which took
@@ -20,7 +21,7 @@ use yadgar_gateway::upstream::{
 use super::super::{env_required, refusal};
 use super::Boxed;
 
-/// What transport each of the eleven hops uses, as this deployment configured it.
+/// What transport each of the twelve hops uses, as this deployment configured it.
 ///
 /// **OPT-IN, OFF UNLESS A DEPLOYMENT ASKS FOR IT, AND READ PER UPSTREAM so the
 /// six can be cut over one at a time.** Nothing configured means the cleartext
@@ -49,6 +50,8 @@ pub struct Transports {
     pub audit: Option<super::audit::Audit>,
     /// `None` when no adr is configured (ADR-1851); see `super::adr`.
     pub adr: Option<super::adr::Adr>,
+    /// `None` when no recall is configured (ADR-1851); see `super::recall`.
+    pub recall: Option<super::recall::Recall>,
 }
 
 pub fn transports() -> Result<Transports, Boxed> {
@@ -65,6 +68,7 @@ pub fn transports() -> Result<Transports, Boxed> {
         agent_prompt: super::agent_prompt::transport()?,
         audit: super::audit::transport()?,
         adr: super::adr::transport()?,
+        recall: super::recall::transport()?,
     })
 }
 
@@ -82,6 +86,7 @@ pub struct Dialled {
     pub agent_prompt: AgentPromptUpstream,
     pub audit: Option<AuditUpstream>,
     pub adr: Option<AdrUpstream>,
+    pub recall: Option<super::recall::Dialled>,
 }
 
 /// One hop's three variables: `<PREFIX>_HOST`, `<PREFIX>_PORT` and
@@ -213,6 +218,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let agent_prompt = super::agent_prompt::dial(&tls.agent_prompt).await?;
     let audit = super::audit::dial(tls.audit.as_ref(), address).await?;
     let adr = super::adr::dial(tls.adr.as_ref(), address).await?;
+    let recall = super::recall::dial(tls.recall.as_ref(), address).await?;
 
     Ok(Dialled {
         task,
@@ -226,6 +232,7 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
         agent_prompt,
         audit,
         adr,
+        recall,
     })
 }
 

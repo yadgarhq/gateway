@@ -12,10 +12,10 @@
 use serde_json::{json, Value};
 
 use super::{
-    adr, agent_prompt, block, is_served, list, memory, module_for, named, task, wiki, MemoryHop,
-    Output, ToolError, CREATE_BLOCK, CREATE_MEMORY, CREATE_TASK, EDIT_BLOCK, EDIT_MEMORY,
-    EDIT_TASK, FIND_BLOCKS, FIND_MEMORIES, FIND_TASKS, LIST_PROJECTS, READ_BLOCKS, READ_MEMORY,
-    READ_TASK, REMOVE_BLOCK, REMOVE_MEMORY, TRANSITION_TASK,
+    adr, agent_prompt, block, is_served, list, memory, module_for, named, recall, task, wiki,
+    MemoryHop, Output, ToolError, CREATE_BLOCK, CREATE_MEMORY, CREATE_TASK, EDIT_BLOCK,
+    EDIT_MEMORY, EDIT_TASK, FIND_BLOCKS, FIND_MEMORIES, FIND_TASKS, LIST_PROJECTS, READ_BLOCKS,
+    READ_MEMORY, READ_TASK, REMOVE_BLOCK, REMOVE_MEMORY, TRANSITION_TASK,
 };
 use crate::pb::yadgar::common::v1::Scope;
 use crate::upstream::{
@@ -44,6 +44,7 @@ pub(super) fn definition(name: &str) -> Value {
         }
         name if agent_prompt::TOOLS.contains(&name) => agent_prompt::definition(name),
         name if adr::TOOLS.contains(&name) => adr::definition(name),
+        recall::RECALL => recall::definition(),
         // Unreachable for a member of `SERVED`, and deliberately not a panic.
         _ => ("", "", Value::Null),
     };
@@ -70,6 +71,8 @@ pub struct Hops<'a> {
     pub block: &'a BlockUpstream,
     pub agent_prompt: &'a AgentPromptUpstream,
     pub adr: Option<&'a AdrUpstream>,
+    /// `None` where the deployment configured no recall (ADR-1851).
+    pub recall: Option<&'a recall::Recall>,
 }
 
 /// Call one tool.
@@ -130,6 +133,12 @@ pub async fn call(
             adr::call(adr, scope, name, args)
                 .await
                 .map(|out| named(out, reach))
+        }
+        Some("recall") => {
+            let recall = hops
+                .recall
+                .ok_or_else(|| ToolError::Unknown(name.to_string()))?;
+            recall::call(recall, scope, args).await
         }
         // `list_projects` is served by the gateway itself (`http::listing`)
         // and never reaches here; any other name is not a tool.

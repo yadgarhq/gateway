@@ -89,6 +89,14 @@ fn an_injected_adr_port_alone_leaves_the_adr_off() {
     boots_with_hop_off("ADR", "50052", "adr");
 }
 
+/// Recall R5: a Service named `recall` puts `RECALL_PORT=tcp://…` and no
+/// `RECALL_HOST` into every new gateway pod. That must leave the hop off, never
+/// refuse the boot.
+#[test]
+fn an_injected_recall_port_alone_leaves_the_recall_off() {
+    boots_with_hop_off("RECALL", "50052", "recall");
+}
+
 /// A plain-number `<HOP>_PORT` is the operator's form: alone, it is a half
 /// configuration and the boot fails naming `<HOP>_HOST`.
 #[test]
