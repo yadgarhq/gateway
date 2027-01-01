@@ -40,8 +40,10 @@ pub(super) const CREATE_QUEUED: &str = concat!(
      module refuses later comes back on a later answer as a notice that names the \
      idempotency_key. If the notice's reason is GAVE_UP, or the answer to this call was \
      lost, send the same arguments again under the same idempotency_key. For any other \
-     reason nothing was stored and the key is free: fix the content and create the memory \
-     again under a new key, or update the memory that target_urn names. Tags are names. ",
+     reason nothing was stored: fix the content and create the memory again under a new \
+     key. A DIFFERENT_REQUEST refusal means a different payload holds the key until its \
+     claim expires, so use a new key for the new request. If the notice or answer names \
+     a target_urn, read the target by it. Tags are names. ",
     proposed_tags!(),
     " Without `visibility`, a memory in an organisation project is PROJECT and any other \
      is PRIVATE; TEAM needs `team_id`. content, anchor_reason and tags are scanned for \
