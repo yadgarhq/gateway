@@ -12,10 +12,10 @@
 use serde_json::{json, Value};
 
 use super::{
-    adr, agent_prompt, block, is_served, list, memory, module_for, task, wiki, MemoryHop, Output,
-    ToolError, CREATE_BLOCK, CREATE_MEMORY, CREATE_TASK, EDIT_BLOCK, EDIT_MEMORY, EDIT_TASK,
-    FIND_BLOCKS, FIND_MEMORIES, FIND_TASKS, LIST_PROJECTS, READ_BLOCKS, READ_MEMORY, READ_TASK,
-    REMOVE_BLOCK, REMOVE_MEMORY, TRANSITION_TASK,
+    adr, agent_prompt, block, is_served, list, memory, module_for, named, task, wiki, MemoryHop,
+    Output, ToolError, CREATE_BLOCK, CREATE_MEMORY, CREATE_TASK, EDIT_BLOCK, EDIT_MEMORY,
+    EDIT_TASK, FIND_BLOCKS, FIND_MEMORIES, FIND_TASKS, LIST_PROJECTS, READ_BLOCKS, READ_MEMORY,
+    READ_TASK, REMOVE_BLOCK, REMOVE_MEMORY, TRANSITION_TASK,
 };
 use crate::pb::yadgar::common::v1::Scope;
 use crate::upstream::{
@@ -108,20 +108,28 @@ pub async fn call(
     }
     match module_for(name) {
         Some("task") => task::call(hops.task, scope, name, args, reach).await,
-        Some("memory") => memory::call(hops.memory, scope, name, args).await,
+        Some("memory") => memory::call(hops.memory, scope, name, args)
+            .await
+            .map(|out| named(out, reach)),
         Some("wiki") => {
             let wiki = hops
                 .wiki
                 .ok_or_else(|| ToolError::Unknown(name.to_string()))?;
-            wiki::call(wiki, hops.memory.queued, scope, name, args).await
+            wiki::call(wiki, hops.memory.queued, scope, name, args)
+                .await
+                .map(|out| named(out, reach))
         }
-        Some("block") => block::call(hops.block, scope, name, args).await,
+        Some("block") => block::call(hops.block, scope, name, args)
+            .await
+            .map(|out| named(out, reach)),
         Some("agent-prompt") => agent_prompt::call(hops.agent_prompt, scope, name, args).await,
         Some("adr") => {
             let adr = hops
                 .adr
                 .ok_or_else(|| ToolError::Unknown(name.to_string()))?;
-            adr::call(adr, scope, name, args).await
+            adr::call(adr, scope, name, args)
+                .await
+                .map(|out| named(out, reach))
         }
         // `list_projects` is served by the gateway itself (`http::listing`)
         // and never reaches here; any other name is not a tool.

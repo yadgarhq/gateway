@@ -106,7 +106,8 @@ behaviours a caller cannot read off a schema:
   refuses later reaches the caller as a notice on a later answer (see "Notices"
   below). The key rules are `create_wiki_page`'s, below (ADR-1860). With no
   `QUEUE_HOST` it is synchronous (MO4 (a)): it answers with
-  `id`, `version`, `project_id` and each tag as resolved, with its `status`. A
+  `id`, `version`, `project_id` (the caller's name for the project, never
+  the id; #1503) and each tag as resolved, with its `status`. A
   tag name new to the vocabulary is `proposed`; on a PRIVATE or TEAM memory,
   administrators see that name and never the memory (ADR-1639 MQ4).
 - **`edit_memory`'s update mask is the set of fields the call names.** A
@@ -120,7 +121,7 @@ behaviours a caller cannot read off a schema:
   read tag names, the ids are shown and `warnings` says so (MO18).
 - **`find_memories` rows carry `id`, `version`, `tags`, `is_anchor` and
   `updated_at`, never `content`**, and the answer carries the `project_id` it
-  lists (#687, option A).
+  lists (#687, option A), as the caller's name for it (#1503).
 
 Every tool refuses an argument its schema does not name. A refusal with a
 reason token passes through byte for byte, including memory's

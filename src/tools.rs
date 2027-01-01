@@ -41,7 +41,7 @@ pub use memory::{queued_catalogue, Hop as MemoryHop};
 pub use offer::{offered, offered_definitions, Optional};
 pub use task::{CREATE_TASK, EDIT_TASK, FIND_TASKS, READ_TASK, TRANSITION_TASK};
 pub use view::TaskView;
-use view::{name_of, naming, status_name};
+use view::{name_of, named, naming, status_name};
 pub use wiki::{
     CREATE_WIKI_PAGE, EDIT_WIKI_PAGE, FIND_WIKI_PAGES, FIND_WIKI_PAGE_VERSIONS, READ_WIKI_PAGE,
     REMOVE_WIKI_PAGE,
