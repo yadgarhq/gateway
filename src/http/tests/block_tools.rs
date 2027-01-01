@@ -24,6 +24,13 @@ const BLOCK_TOOLS: [&str; 5] = [
     "remove_block",
 ];
 const PROJECT: &str = "yadgar:project:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6";
+/// The caller's name for [`PROJECT`] (ADR-1781): what every answer must carry.
+const NAME: &str = "acme/web";
+
+/// The read set the gateway hands `tools::call`: the resolved project first.
+fn reach() -> Vec<(String, String)> {
+    vec![(PROJECT.to_string(), NAME.to_string())]
+}
 const BLOCK_ID: &str = "yadgar:block:0192f3c1-8a4e-7c2d-9b11-000000000001";
 const BUDGET: &str = "BLOCK_BUDGET: 10 blocks, 4096 of 16384 bytes";
 const SEEDED: &str = "SEEDED_READ_ONLY: governed";
@@ -227,7 +234,7 @@ async fn run(block: &BlockUpstream, name: &str, args: Value) -> Result<Output, T
         scope(),
         name,
         &args,
-        &[],
+        &reach(),
     )
     .await
 }
@@ -331,7 +338,7 @@ async fn create_block_sends_the_attested_scope_and_the_callers_key() {
     .await);
     assert_eq!(
         out.content,
-        json!({ "id": BLOCK_ID, "version": 3, "project_id": PROJECT })
+        json!({ "id": BLOCK_ID, "version": 3, "project_id": NAME })
     );
     assert_eq!(out.rows, 1);
     let creates = seen.creates.lock().unwrap();
@@ -431,7 +438,7 @@ async fn edit_block_sends_the_mask_of_the_fields_named() {
     .await);
     assert_eq!(
         out.content,
-        json!({ "id": BLOCK_ID, "version": 3, "project_id": PROJECT })
+        json!({ "id": BLOCK_ID, "version": 3, "project_id": NAME })
     );
     ok(run(
         &block,

@@ -15,6 +15,8 @@
 //! criterion states it): the answer carries the attested scope's
 //! `project_id`. A created, edited or read memory also carries the
 //! `project_id` its `Meta` holds; `remove_memory`'s answer carries none.
+//! Both hold the project's ID here; `tools::call` names every one of them as
+//! the caller does (#1503, ADR-1781) before the answer leaves.
 
 use serde_json::{json, Map, Value};
 

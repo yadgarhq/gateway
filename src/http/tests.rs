@@ -3271,6 +3271,7 @@ mod whoami;
 
 /// Names to ids through the router (projects PX6): the id `task` receives,
 /// the read set, and the child-row write refusal.
+mod answers_name_project;
 mod names_to_ids;
 
 /// Yaadgaar #687 (option A): every task answer names its project.

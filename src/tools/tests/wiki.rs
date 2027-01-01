@@ -26,6 +26,13 @@ const WIKI_TOOLS: [&str; 6] = [
     "remove_wiki_page",
 ];
 const PROJECT: &str = "yadgar:project:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6";
+/// The caller's name for [`PROJECT`] (ADR-1781): what every answer must carry.
+const NAME: &str = "acme/web";
+
+/// The read set the gateway hands `tools::call`: the resolved project first.
+fn reach() -> Vec<(String, String)> {
+    vec![(PROJECT.to_string(), NAME.to_string())]
+}
 const PAGE_ID: &str = "yadgar:wiki:0192f3c1-8a4e-7c2d-9b11-000000000001";
 const OTHER_ID: &str = "yadgar:wiki:0192f3c1-8a4e-7c2d-9b11-000000000002";
 const OPS_ID: &str = "yadgar:tag:0192f3c1-8a4e-7c2d-9b11-00000000000d";
@@ -334,7 +341,7 @@ async fn run(wiki: &WikiUpstream, name: &str, args: Value) -> Result<Output, Too
         scope(),
         name,
         &args,
-        &[],
+        &reach(),
     )
     .await
 }
@@ -440,7 +447,7 @@ async fn a_wiki_tool_with_no_wiki_is_unknown() {
                 scope(),
                 name,
                 &json!({ "id": PAGE_ID }),
-                &[],
+                &reach(),
             )
             .await,
         );
@@ -766,7 +773,7 @@ async fn find_wiki_pages_sends_the_name_and_rows_carry_no_content() {
     }
     assert!(row.get("content").is_none(), "{row}");
     assert_eq!(row["tags"], json!(["ops"]));
-    assert_eq!(out.content["project_id"], PROJECT);
+    assert_eq!(out.content["project_id"], NAME);
     assert_eq!(out.content["next_page_token"], "n");
 }
 
@@ -1174,7 +1181,7 @@ async fn a_create_wiki_page_with_no_queue_is_unknown_and_reaches_no_wiki() {
                 scope(),
                 name,
                 &args,
-                &[],
+                &reach(),
             )
             .await
         }

@@ -31,6 +31,31 @@ pub(super) fn naming(
     content
 }
 
+/// An answer of the memory, wiki, block or adr tools with every `project_id`
+/// it carries named as the caller names it (yaadgaar #1503, ADR-1781): a module
+/// stamps the project id on a record, and the id never leaves the gateway. A
+/// project outside the read set keeps its id, as in [`name_of`].
+pub(super) fn named(mut output: super::Output, reach: &[(String, String)]) -> super::Output {
+    fn walk(value: &mut Value, reach: &[(String, String)]) {
+        match value {
+            Value::Object(object) => {
+                for (key, inner) in object.iter_mut() {
+                    match (key.as_str(), &*inner) {
+                        ("project_id", Value::String(id)) => {
+                            *inner = name_of(id, reach).into();
+                        }
+                        _ => walk(inner, reach),
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(|item| walk(item, reach)),
+            _ => {}
+        }
+    }
+    walk(&mut output.content, reach);
+    output
+}
+
 /// A status as a client reads it: the enum's name, lowercased, prefix stripped.
 pub(super) fn status_name(status: i32) -> String {
     TaskStatus::try_from(status)

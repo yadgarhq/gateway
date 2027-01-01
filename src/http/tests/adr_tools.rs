@@ -36,6 +36,13 @@ const READS: [&str; 2] = ["read_adr", "find_adrs"];
 const WRITES: [&str; 3] = ["create_adr", "edit_adr", "transition_adr"];
 const CAPTURE_LINE: &str = "Where a capture belongs: see the capture-routing block.";
 const PROJECT: &str = "yadgar:project:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6";
+/// The caller's name for [`PROJECT`] (ADR-1781): what every answer must carry.
+const NAME: &str = "acme/web";
+
+/// The read set the gateway hands `tools::call`: the resolved project first.
+fn reach() -> Vec<(String, String)> {
+    vec![(PROJECT.to_string(), NAME.to_string())]
+}
 const ID: &str = "yadgar:adr:0192f3c1-8a4e-7c2d-9b11-000000000001";
 const PRECONDITION: &str = "version mismatch, or no such record in reach";
 
@@ -237,7 +244,7 @@ async fn run_on(adr: Option<&AdrUpstream>, name: &str, args: Value) -> Result<Ou
         scope(),
         name,
         &args,
-        &[],
+        &reach(),
     )
     .await
 }
@@ -485,7 +492,7 @@ async fn create_sends_the_attested_scope_the_fields_and_the_callers_key() {
         json!({
             "id": ID,
             "version": 1,
-            "project_id": PROJECT,
+            "project_id": NAME,
             "number": 1900,
             "superseded_numbers": [803],
         })
@@ -627,7 +634,7 @@ async fn read_by_id_or_number_answers_the_whole_record() {
     let c = &out.content;
     assert_eq!(c["id"], ID);
     assert_eq!(c["version"], 2);
-    assert_eq!(c["project_id"], PROJECT);
+    assert_eq!(c["project_id"], NAME);
     assert_eq!(c["number"], 1900);
     assert_eq!(c["status"], "accepted");
     assert_eq!(c["visibility"], "project");
@@ -727,7 +734,7 @@ async fn edit_sends_the_mask_of_the_fields_named_and_a_fresh_key() {
     .await);
     assert_eq!(
         out.content,
-        json!({ "id": ID, "version": 3, "project_id": PROJECT })
+        json!({ "id": ID, "version": 3, "project_id": NAME })
     );
     ok(run(
         &upstream,
@@ -794,7 +801,7 @@ async fn transition_sends_the_target_status_and_answers_the_move() {
         json!({
             "id": ID,
             "version": 3,
-            "project_id": PROJECT,
+            "project_id": NAME,
             "from": "proposed",
             "superseded_numbers": [803],
         })

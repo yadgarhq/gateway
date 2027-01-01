@@ -23,6 +23,13 @@ const MEMORY_TOOLS: [&str; 5] = [
     "remove_memory",
 ];
 const PROJECT: &str = "yadgar:project:0192f3c1-8a4e-7c2d-9b11-5f0e7a3d84c6";
+/// The caller's name for [`PROJECT`] (ADR-1781): what every answer must carry.
+const NAME: &str = "acme/web";
+
+/// The read set the gateway hands `tools::call`: the resolved project first.
+fn reach() -> Vec<(String, String)> {
+    vec![(PROJECT.to_string(), NAME.to_string())]
+}
 const MEMORY_ID: &str = "yadgar:memory:0192f3c1-8a4e-7c2d-9b11-000000000001";
 const OTHER_ID: &str = "yadgar:memory:0192f3c1-8a4e-7c2d-9b11-000000000002";
 const DECISION_ID: &str = "yadgar:tag:0192f3c1-8a4e-7c2d-9b11-00000000000d";
@@ -305,7 +312,7 @@ async fn run(memory: &MemoryUpstream, name: &str, args: Value) -> Result<Output,
         scope(),
         name,
         &args,
-        &[],
+        &reach(),
     )
     .await
 }
@@ -329,7 +336,7 @@ async fn run_queued(memory: &MemoryUpstream, name: &str, args: Value) -> Result<
         scope(),
         name,
         &args,
-        &[],
+        &reach(),
     )
     .await
 }
@@ -518,7 +525,7 @@ async fn create_memory_calls_create_with_the_attested_scope_and_answers_tag_stat
     assert_eq!(sent.idempotency.map(|i| i.key).as_deref(), Some("k"));
     assert_eq!(out.content["id"], MEMORY_ID);
     assert_eq!(out.content["version"], 3);
-    assert_eq!(out.content["project_id"], PROJECT);
+    assert_eq!(out.content["project_id"], NAME);
     assert_eq!(out.content["tags"][0]["canonical"], "decision");
     assert_eq!(out.content["tags"][0]["status"], "proposed");
     assert_eq!(out.rows, 1);
@@ -665,6 +672,10 @@ async fn read_memory_with_ids_calls_batch_and_with_id_calls_read() {
         ["BatchReadMemories", "ReadMemory"]
     );
     assert_eq!(seen.batches.lock().unwrap()[0].ids, [MEMORY_ID, OTHER_ID]);
+    // Each memory of a batch names its project as the caller does (#1503).
+    for row in many.content["memories"].as_array().expect("memories") {
+        assert_eq!(row["project_id"], NAME, "{row}");
+    }
     assert_eq!(seen.batches.lock().unwrap()[0].scope, Some(scope()));
     assert_eq!(seen.reads.lock().unwrap()[0].id, MEMORY_ID);
     assert_eq!(seen.reads.lock().unwrap()[0].scope, Some(scope()));
@@ -682,7 +693,7 @@ async fn read_memory_with_ids_calls_batch_and_with_id_calls_read() {
     // With rows: names, and the alias read as its target's name.
     assert_eq!(one.content["tags"], json!(["decision", "decision"]));
     assert_eq!(one.content["content"], "the content");
-    assert_eq!(one.content["project_id"], PROJECT);
+    assert_eq!(one.content["project_id"], NAME);
     assert_eq!(one.content["anchor_reason"], "r");
     assert!(one.content.get("warnings").is_none());
 }
@@ -721,7 +732,7 @@ async fn find_memories_rows_carry_no_content_and_the_answer_names_its_project() 
     let sent = seen.finds.lock().unwrap().remove(0);
     assert_eq!((sent.page_size, sent.page_token.as_str()), (7, "t"));
     assert_eq!(sent.scope, Some(scope()));
-    assert_eq!(out.content["project_id"], PROJECT);
+    assert_eq!(out.content["project_id"], NAME);
     assert_eq!(out.content["next_page_token"], "next");
     let row = out.content["memories"][0].as_object().expect("a row");
     let mut keys: Vec<&str> = row.keys().map(String::as_str).collect();
