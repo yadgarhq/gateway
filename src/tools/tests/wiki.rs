@@ -10,7 +10,9 @@ use sha2::Digest as _;
 
 use crate::pb::yadgar::common::v1::{Meta, Visibility};
 use crate::pb::yadgar::tag::v1::{ResolvedTag, Tag, TagStatus};
-use crate::pb::yadgar::wiki::v1::{WikiPage, WikiPageSummary, WikiPageVersionSummary};
+use crate::pb::yadgar::wiki::v1::{
+    GetWikiPageSectionResponse, WikiPage, WikiPageSummary, WikiPageVersionSummary,
+};
 use crate::pb::yadgar::wikiapi::v1::wiki_service_server::{WikiService, WikiServiceServer};
 use crate::pb::yadgar::wikiapi::v1::*;
 use crate::upstream::WikiUpstream;
@@ -36,6 +38,8 @@ fn reach() -> Vec<(String, String)> {
 const PAGE_ID: &str = "yadgar:wiki:0192f3c1-8a4e-7c2d-9b11-000000000001";
 const OTHER_ID: &str = "yadgar:wiki:0192f3c1-8a4e-7c2d-9b11-000000000002";
 const OPS_ID: &str = "yadgar:tag:0192f3c1-8a4e-7c2d-9b11-00000000000d";
+/// The body of the section a section read answers (wiki W13).
+const SECTION: &str = "## Borrow\n\nOne owner at a time.";
 const LARGE: &str = "LARGE_PAGE: content is 70000 bytes; split the page";
 
 /// Every request that reached the stub, by RPC, in order.
@@ -162,16 +166,31 @@ impl WikiService for Stub {
         &self,
         request: tonic::Request<ReadWikiPageRequest>,
     ) -> Result<tonic::Response<ReadWikiPageResponse>, tonic::Status> {
-        self.seen.reads.lock().unwrap().push(request.into_inner());
-        self.answer(
-            "ReadWikiPage",
+        let request = request.into_inner();
+        // As wiki W10 answers: an anchor gets `section` alone, with no page, no
+        // tag rows and no warnings (wiki#40), so a view that reads `page` for a
+        // section read answers nothing.
+        let answer = if request.anchor.is_empty() {
             ReadWikiPageResponse {
                 page: Some(a_page(PAGE_ID, &self.body)),
                 tag_rows: tag_rows(),
                 warnings: vec![],
                 section: None,
-            },
-        )
+            }
+        } else {
+            ReadWikiPageResponse {
+                section: Some(GetWikiPageSectionResponse {
+                    id: request.id.clone(),
+                    version: 3,
+                    anchor: request.anchor.clone(),
+                    heading_path: vec!["Runbook".into(), "Borrow".into()],
+                    content: SECTION.into(),
+                }),
+                ..ReadWikiPageResponse::default()
+            }
+        };
+        self.seen.reads.lock().unwrap().push(request);
+        self.answer("ReadWikiPage", answer)
     }
     async fn batch_read_wiki_pages(
         &self,
@@ -714,6 +733,11 @@ async fn read_wiki_page_calls_read_read_at_a_version_or_batch() {
     assert_eq!((reads[0].id.as_str(), reads[0].version), (PAGE_ID, 0));
     assert_eq!((reads[1].id.as_str(), reads[1].version), (PAGE_ID, 3));
     assert_eq!(reads[0].scope, Some(scope()));
+    assert_eq!(
+        (reads[0].anchor.as_str(), reads[1].anchor.as_str()),
+        ("", ""),
+        "no anchor sent, the whole page"
+    );
     let batch = seen.batches.lock().unwrap().remove(0);
     assert_eq!(batch.ids, [PAGE_ID, OTHER_ID]);
     assert_eq!(batch.scope, Some(scope()));
@@ -744,6 +768,116 @@ async fn read_wiki_page_refuses_both_neither_version_with_ids_or_more_than_500()
         assert!(matches!(err, ToolError::Invalid(_)), "{args}: {err:?}");
     }
     assert!(seen.rpcs.lock().unwrap().is_empty());
+}
+
+/// Wiki W13, criterion 1 (ADR-1679): `anchor` reaches `ReadWikiPage`, and the
+/// answer is the section: its id, version, anchor, heading path and content,
+/// with no page field the module did not send.
+#[tokio::test]
+async fn read_wiki_page_with_an_anchor_reads_that_section() {
+    let (wiki, seen) = stub(None).await;
+    let out = ok(run(
+        &wiki,
+        "read_wiki_page",
+        json!({ "id": PAGE_ID, "anchor": "b" }),
+    )
+    .await);
+    assert_eq!(*seen.rpcs.lock().unwrap(), ["ReadWikiPage"]);
+    let sent = seen.reads.lock().unwrap().remove(0);
+    assert_eq!(
+        (sent.id.as_str(), sent.version, sent.anchor.as_str()),
+        (PAGE_ID, 0, "b")
+    );
+    assert_eq!(sent.scope, Some(scope()));
+    assert_eq!(
+        out.content,
+        json!({
+            "id": PAGE_ID,
+            "version": 3,
+            "anchor": "b",
+            "heading_path": ["Runbook", "Borrow"],
+            "content": SECTION,
+        })
+    );
+    assert_eq!(out.rows, 1);
+}
+
+/// Wiki W13, criterion 2: `anchor` with `version` (0 included: the argument is
+/// present), with `ids`, or with `ids` and no `id`, is a tool error before any
+/// upstream call. An empty or non-string `anchor` is refused too: the wire's
+/// empty anchor means the whole page, not the section before the first heading.
+#[tokio::test]
+async fn read_wiki_page_refuses_an_anchor_with_a_version_or_ids() {
+    let (wiki, seen) = stub(None).await;
+    for args in [
+        json!({ "id": PAGE_ID, "anchor": "b", "version": 3 }),
+        json!({ "id": PAGE_ID, "anchor": "b", "version": 0 }),
+        json!({ "ids": [PAGE_ID], "anchor": "b" }),
+        json!({ "id": PAGE_ID, "ids": [OTHER_ID], "anchor": "b" }),
+        json!({ "id": PAGE_ID, "anchor": "" }),
+        json!({ "id": PAGE_ID, "anchor": 7 }),
+    ] {
+        let err = refused(run(&wiki, "read_wiki_page", args.clone()).await);
+        assert!(matches!(err, ToolError::Invalid(_)), "{args}: {err:?}");
+    }
+    let err = refused(
+        run(
+            &wiki,
+            "read_wiki_page",
+            json!({ "id": PAGE_ID, "anchor": "b", "version": 3 }),
+        )
+        .await,
+    );
+    assert!(
+        matches!(&err, ToolError::Invalid(m)
+            if m == "`anchor` reads a section of the current version; send it without `version`"),
+        "{err:?}"
+    );
+    let err = refused(
+        run(
+            &wiki,
+            "read_wiki_page",
+            json!({ "ids": [PAGE_ID], "anchor": "b" }),
+        )
+        .await,
+    );
+    assert!(
+        matches!(&err, ToolError::Invalid(m)
+            if m == "`anchor` reads a section of one page; send it with `id`, not with `ids`"),
+        "{err:?}"
+    );
+    let err = refused(
+        run(
+            &wiki,
+            "read_wiki_page",
+            json!({ "id": PAGE_ID, "anchor": "" }),
+        )
+        .await,
+    );
+    assert!(
+        matches!(&err, ToolError::Invalid(m)
+            if m == "`anchor` must not be empty; leave it out to read the whole page"),
+        "{err:?}"
+    );
+    assert!(
+        seen.rpcs.lock().unwrap().is_empty(),
+        "no refused call reaches wiki"
+    );
+}
+
+/// Wiki W13, criterion 3: `anchor` is an optional string property, and the
+/// description says a search hit's `anchor` reads that section.
+#[test]
+fn read_wiki_page_schema_takes_an_optional_string_anchor() {
+    let schema = &tool("read_wiki_page")["inputSchema"];
+    assert_eq!(schema["properties"]["anchor"]["type"], "string", "{schema}");
+    let required = schema["required"].as_array().cloned().unwrap_or_default();
+    assert!(!required.contains(&json!("anchor")), "{schema}");
+    assert!(
+        flat("read_wiki_page").contains("a search hit's `anchor` reads that section"),
+        "{}",
+        flat("read_wiki_page")
+    );
 }
 
 #[tokio::test]

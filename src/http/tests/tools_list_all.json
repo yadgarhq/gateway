@@ -460,10 +460,15 @@
         "title": "Create a wiki page"
       },
       {
-        "description": "Read wiki pages by id. Send `id` for one page, with `version` for an older version of it, or `ids` for up to 500 current pages; not both. The whole body is returned. A batch answer is sparse and unordered: match by id. An id that is deleted, unknown or out of reach is not found. Tags are shown as names; when tag names cannot be read, tags are ids and `warnings` says so.",
+        "description": "Read wiki pages by id. Send `id` for one page, with `version` for an older version of it, or `ids` for up to 500 current pages; not both. The whole body is returned, unless `anchor` is sent: with `id`, a search hit's `anchor` reads that section of the current version, and the answer carries id, version, anchor, heading_path and content; not with `version` or `ids`. A batch answer is sparse and unordered: match by id. An id that is deleted, unknown or out of reach is not found. Tags are shown as names; when tag names cannot be read, tags are ids and `warnings` says so.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
+            "anchor": {
+              "description": "With id: a search hit's anchor; reads that section of the current version",
+              "minLength": 1,
+              "type": "string"
+            },
             "id": {
               "description": "URN, e.g. yadgar:wiki:0192...",
               "type": "string"

@@ -5,7 +5,9 @@
 //! names where the module sent `tag_rows`, by `super::super::tags`.
 //!
 //! **A READ CARRIES THE WHOLE BODY** (W6): the engine's 8,192-byte cap (task
-//! 1069) is not copied. **A LISTING NEVER CARRIES CONTENT**: use
+//! 1069) is not copied. A read with `anchor` carries that section only: its
+//! id, version, anchor, heading path and content, and no page field `wiki`
+//! did not send (W13). **A LISTING NEVER CARRIES CONTENT**: use
 //! `read_wiki_page`. `warnings` (ADR-1679's `LARGE_PAGE:`, ADR-1800's
 //! `TAG_NAMES_UNAVAILABLE:`) is passed through whenever the module sent any.
 
@@ -73,8 +75,24 @@ fn page(p: WikiPage, names: &Names) -> Value {
     Value::Object(out)
 }
 
-/// `read_wiki_page` with one `id`.
+/// `read_wiki_page` with one `id`. With `anchor`, `wiki` answers `section`
+/// alone (wiki W10), and the answer is that section (wiki W13).
 pub(super) fn one(resp: ReadWikiPageResponse) -> Output {
+    if let Some(section) = resp.section {
+        return Output {
+            content: warned(
+                json!({
+                    "id": section.id,
+                    "version": section.version,
+                    "anchor": section.anchor,
+                    "heading_path": section.heading_path,
+                    "content": section.content,
+                }),
+                resp.warnings,
+            ),
+            rows: 1,
+        };
+    }
     let names = Names::of(resp.tag_rows);
     let content = resp.page.map_or(json!({}), |p| page(p, &names));
     Output {

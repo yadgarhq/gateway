@@ -49,9 +49,12 @@ pub(super) const CREATE: &str = concat!(
 
 pub(super) const READ: &str = "Read wiki pages by id. Send `id` for one page, with \
      `version` for an older version of it, or `ids` for up to 500 current pages; not both. \
-     The whole body is returned. A batch answer is sparse and unordered: match by id. An \
-     id that is deleted, unknown or out of reach is not found. Tags are shown as names; \
-     when tag names cannot be read, tags are ids and `warnings` says so.";
+     The whole body is returned, unless `anchor` is sent: with `id`, a search hit's \
+     `anchor` reads that section of the current version, and the answer carries id, \
+     version, anchor, heading_path and content; not with `version` or `ids`. A batch \
+     answer is sparse and unordered: match by id. An id that is deleted, unknown or out \
+     of reach is not found. Tags are shown as names; when tag names cannot be read, tags \
+     are ids and `warnings` says so.";
 
 pub(super) const FIND: &str = "List the wiki pages visible to the caller in the caller's \
      project, oldest first. `name` matches a page name exactly; `tags` keeps only pages \
@@ -187,6 +190,11 @@ pub(super) fn read() -> Value {
                 "minItems": 1,
                 "maxItems": BATCH_MAX,
                 "description": "Up to 500 ids, instead of id",
+            },
+            "anchor": {
+                "type": "string",
+                "minLength": 1,
+                "description": "With id: a search hit's anchor; reads that section of the current version",
             },
         },
         "additionalProperties": false,
