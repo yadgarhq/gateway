@@ -296,8 +296,10 @@ fn the_class_is_read_from_kind_and_not_from_the_name() {
     );
 }
 
-/// AMENDED criterion: an UNSPECIFIED row admits nobody — not its owner, not a
-/// granted team — and the gauge counts it when it carries an owner.
+/// An UNSPECIFIED row admits nobody and is nobody's candidate (yaadgaar 1482,
+/// ADR-1898 as accepted by ADR-1918): the owner and every other caller get the
+/// answer they would get if the row did not exist, and the gauge still counts
+/// the row when it carries an owner.
 #[test]
 fn an_unspecified_kind_admits_no_caller() {
     let rows = vec![
@@ -305,19 +307,15 @@ fn an_unspecified_kind_admits_no_caller() {
         org("yadgarhq"),
         wire("yadgarhq/odd", ProjectKind::Unspecified, "", "org-odd"),
     ];
-    for (claim, user) in [
-        ("maxagahi/odd", MAX),
-        ("maxagahi/odd", U2),
-        ("yadgarhq/odd", MAX),
+    for (claim, user, want) in [
+        ("maxagahi/odd", MAX, "PROJECT_UNREGISTERED_PERSONAL"),
+        ("maxagahi/odd", U2, "PROJECT_UNREGISTERED_PERSONAL"),
+        ("yadgarhq/odd", MAX, "PROJECT_UNREGISTERED_ORG"),
     ] {
         for knob in [OrgGrants::Counting, OrgGrants::Enforcing] {
             let registry = Registry::loaded_from(rows.clone());
             let (answer, _) = resolved_by(registry, knob, Access::Read, user, &["t"], claim);
-            assert_eq!(
-                reason(answer),
-                "PROJECT_NOT_MEMBER",
-                "{claim} {user} {knob:?}"
-            );
+            assert_eq!(reason(answer), want, "{claim} {user} {knob:?}");
         }
     }
     let loaded = Loaded::from_registered(rows);
@@ -325,6 +323,39 @@ fn an_unspecified_kind_admits_no_caller() {
         loaded.private_rows_without_owner(),
         1,
         "the UNSPECIFIED row with an owner is counted; the ownerless one is not"
+    );
+}
+
+/// yaadgaar 1482: a bad-kind row of user B changes no answer for user A with
+/// the same name. Before the fix A's own row shared its spelling with B's
+/// UNSPECIFIED row and the claim was PROJECT_AMBIGUOUS.
+#[test]
+fn another_users_unspecified_row_changes_no_answer_for_the_caller() {
+    let mine = owned("acme/tool", ProjectKind::Private, MAX, "mine");
+    let theirs = owned("acme/tool", ProjectKind::Unspecified, U2, "theirs");
+    let alone = Registry::loaded_from(vec![mine.clone()]);
+    let with_bad = Registry::loaded_from(vec![mine, theirs]);
+    assert_eq!(
+        outcome_for(&alone, "acme/tool", MAX),
+        outcome_for(&with_bad, "acme/tool", MAX)
+    );
+    assert_eq!(
+        resolved(with_bad, Access::Read, MAX, "acme/tool")
+            .expect("own row")
+            .id,
+        "yadgar:project:mine"
+    );
+    // A caller with no row of their own is told the name is unregistered for
+    // them, as if the bad row were absent: it is not disclosed.
+    let registry = Registry::loaded_from(vec![owned(
+        "acme/tool",
+        ProjectKind::Unspecified,
+        U2,
+        "theirs",
+    )]);
+    assert_eq!(
+        reason(resolved(registry, Access::Read, MAX, "acme/tool")),
+        "PROJECT_UNREGISTERED_PERSONAL"
     );
 }
 
@@ -1314,7 +1345,9 @@ fn an_org_row_with_an_owner_still_stamps_org() {
 }
 
 /// A row whose kind is UNSPECIFIED, or a number this build does not know, is
-/// refused, so no Scope is stamped from it and no class is guessed for it.
+/// refused, so no Scope is stamped from it and no class is guessed for it. The
+/// row is nobody's candidate (yaadgaar 1482), so the claim lands on the seeded
+/// root's anchor and is refused as an unregistered org name.
 #[test]
 fn a_row_of_no_known_kind_stamps_nothing() {
     for kind in [0, 99] {
@@ -1322,6 +1355,6 @@ fn a_row_of_no_known_kind_stamps_nothing() {
         row.kind = kind;
         let registry = Registry::loaded_from(vec![org("acme"), row]);
         let answer = resolved(registry, Access::Write, MAX, "acme/odd");
-        assert_eq!(reason(answer), "PROJECT_NOT_MEMBER", "kind {kind}");
+        assert_eq!(reason(answer), "PROJECT_UNREGISTERED_ORG", "kind {kind}");
     }
 }
