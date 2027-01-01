@@ -9,6 +9,11 @@
 //! call then dials a fresh one through the path a first call uses, with the
 //! single re-invoke of ledger 1430 as before.
 //!
+//! **SHARED WITH THE HANDLE CACHE** (yaadgaar 1532). `tools::handle::Valkey`
+//! holds its own connection in its own [`Slot`], with the same limit. It has no
+//! response timeout of `redis`'s: the `recall` tool's deadline cuts its call,
+//! and it notes that cut as a [`Degrade::Timeout`].
+//!
 //! **WHAT THIS DOES NOT FIX.** The manager still redials from inside a call
 //! that sees an I/O error (N1). That stays open on yaadgaar 1121 until the
 //! yadgar-cache library replaces this hop.
@@ -31,18 +36,18 @@ const STALL_LIMIT: u32 = 3; // ADR-0569-EXCEPTION(CC): a count of the library's 
 /// connection is replaced, so a late outcome of the old connection lands on the
 /// old count and never on the new one.
 #[derive(Default)]
-pub(super) struct Held {
-    pub(super) cell: OnceCell<ConnectionManager>,
+pub(crate) struct Held {
+    pub(crate) cell: OnceCell<ConnectionManager>,
     stalls: AtomicU32,
 }
 
 /// The swappable holder of the current [`Held`].
 #[derive(Default)]
-pub(super) struct Slot(Mutex<Arc<Held>>);
+pub(crate) struct Slot(Mutex<Arc<Held>>);
 
 impl Slot {
     /// The connection cell now in use.
-    pub(super) fn current(&self) -> Arc<Held> {
+    pub(crate) fn current(&self) -> Arc<Held> {
         Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
@@ -55,7 +60,7 @@ impl Slot {
     ///   row replace the connection.
     /// - `Unreachable` changes nothing: the manager already handles a dropped
     ///   connection.
-    pub(super) fn note<T>(&self, held: &Arc<Held>, result: &Result<T, Degrade>) -> bool {
+    pub(crate) fn note<T>(&self, held: &Arc<Held>, result: &Result<T, Degrade>) -> bool {
         match result {
             Err(Degrade::Timeout) => {
                 let stalls = held.stalls.fetch_add(1, Ordering::Relaxed) + 1;

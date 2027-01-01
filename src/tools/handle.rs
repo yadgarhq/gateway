@@ -17,6 +17,14 @@
 //! `Deadline` (ADR-1667: "the handle write shares the Recall call's
 //! Deadline"). Nothing here carries a timeout of its own.
 //!
+//! **A CONNECTION THAT STOPS REPLYING IS REPLACED** (yaadgaar 1532). A peer
+//! lost without a reset answers nothing, and `redis` never redials after a
+//! reply it does not get, so every `recall` would wait out its deadline until
+//! kernel TCP gave up (about 15 minutes). The connection sits in the limiter's
+//! own `Slot` (`limit::slot`, yaadgaar 1121): a call the caller's deadline
+//! cuts counts as a stall, a reply restarts the count, and the slot's limit in
+//! a row drops the connection, so the next call dials a fresh one.
+//!
 //! **A HANDLE NEVER ENTERS A LOG OR A METRIC** (D77). Nothing in this file
 //! logs, and no error text built here carries the handle or the key.
 
@@ -26,7 +34,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use redis::aio::ConnectionManager;
-use tokio::sync::OnceCell;
+
+use crate::limit::slot::{Held, Slot};
+use crate::limit::Degrade;
 
 /// One store operation in flight. The error is a text for the caller to drop
 /// or to log WITHOUT the handle; it never carries one.
@@ -123,8 +133,9 @@ pub struct Valkey {
     client: redis::Client,
     /// Dialled on first use, as the limiter's is, so the boot never waits on
     /// the cache. `get_or_try_init` caches no error: a cache that comes back
-    /// is picked up by the next call.
-    conn: OnceCell<ConnectionManager>,
+    /// is picked up by the next call. The slot replaces a connection that
+    /// stopped replying (yaadgaar 1532).
+    conn: Slot,
 }
 
 impl Valkey {
@@ -132,12 +143,12 @@ impl Valkey {
     pub fn new(client: redis::Client) -> Self {
         Self {
             client,
-            conn: OnceCell::new(),
+            conn: Slot::default(),
         }
     }
 
-    async fn connection(&self) -> Result<ConnectionManager, String> {
-        self.conn
+    async fn connection(&self, held: &Held) -> Result<ConnectionManager, String> {
+        held.cell
             .get_or_try_init(|| {
                 self.client
                     .get_connection_manager_with_config(connection_config())
@@ -145,6 +156,69 @@ impl Valkey {
             .await
             .cloned()
             .map_err(|e| format!("the shared cache is unreachable: {}", e.kind_name()))
+    }
+
+    /// Runs `cmd` on the current connection and notes what it saw in the slot.
+    /// `what` names the operation in the error text, never the key.
+    async fn query<T: redis::FromRedisValue>(
+        &self,
+        cmd: redis::Cmd,
+        what: &str,
+    ) -> Result<T, String> {
+        let mut watch = Watch {
+            slot: &self.conn,
+            held: self.conn.current(),
+            connected: false,
+            settled: false,
+        };
+        let mut conn = match self.connection(&watch.held).await {
+            Ok(conn) => conn,
+            Err(e) => {
+                watch.settle(Err(Degrade::Unreachable));
+                return Err(e);
+            }
+        };
+        watch.connected = true;
+        let result = cmd.query_async::<T>(&mut conn).await;
+        watch.settle(match &result {
+            Ok(_) => Ok(()),
+            Err(e) if e.is_timeout() => Err(Degrade::Timeout),
+            Err(e) if e.is_io_error() || e.is_connection_dropped() => Err(Degrade::Unreachable),
+            // The server answered, with an error: a reply all the same.
+            Err(_) => Err(Degrade::Error),
+        });
+        result.map_err(|e| format!("the handle {what} failed: {}", e.kind_name()))
+    }
+}
+
+/// One call's note to the slot. A call dropped before it settled is one the
+/// caller's deadline cut. Cut after it had a connection, it counts as a stall
+/// on that connection; cut while it dialled, it is `Unreachable`, as the
+/// limiter labels it (`limit::valkey::elapsed_label`), and changes nothing.
+struct Watch<'a> {
+    slot: &'a Slot,
+    held: Arc<Held>,
+    connected: bool,
+    settled: bool,
+}
+
+impl Watch<'_> {
+    fn settle(mut self, seen: Result<(), Degrade>) {
+        self.settled = true;
+        self.slot.note(&self.held, &seen);
+    }
+}
+
+impl Drop for Watch<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            let cut = if self.connected {
+                Degrade::Timeout
+            } else {
+                Degrade::Unreachable
+            };
+            self.slot.note::<()>(&self.held, &Err(cut));
+        }
     }
 }
 
@@ -180,27 +254,14 @@ impl KindName for redis::RedisError {
 
 impl Store for Valkey {
     fn put(&self, key: String, value: Vec<u8>, ttl: Duration) -> Pending<'_, ()> {
-        Box::pin(async move {
-            let mut conn = self.connection().await?;
-            redis::cmd("SET")
-                .arg(key)
-                .arg(value)
-                .arg("EX")
-                .arg(ttl.as_secs().max(1))
-                .query_async::<()>(&mut conn)
-                .await
-                .map_err(|e| format!("the handle write failed: {}", e.kind_name()))
-        })
+        let mut cmd = redis::cmd("SET");
+        cmd.arg(key).arg(value).arg("EX").arg(ttl.as_secs().max(1));
+        Box::pin(self.query::<()>(cmd, "write"))
     }
 
     fn get(&self, key: String) -> Pending<'_, Option<Vec<u8>>> {
-        Box::pin(async move {
-            let mut conn = self.connection().await?;
-            redis::cmd("GET")
-                .arg(key)
-                .query_async::<Option<Vec<u8>>>(&mut conn)
-                .await
-                .map_err(|e| format!("the handle read failed: {}", e.kind_name()))
-        })
+        let mut cmd = redis::cmd("GET");
+        cmd.arg(key);
+        Box::pin(self.query::<Option<Vec<u8>>>(cmd, "read"))
     }
 }
