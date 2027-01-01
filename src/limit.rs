@@ -135,8 +135,10 @@ pub(super) const KEY_TTL_SECONDS: f64 = 3600.0; // ADR-0569-EXCEPTION(CC): boot 
 /// header.
 ///
 /// The cache is the reason it matters. D21 puts one Valkey behind the whole
-/// system and `deploy/infra/valkey/valkey.yaml` runs it `--maxmemory 512mb
-/// --maxmemory-policy allkeys-lru`; the same instance holds D17's caches, D29's
+/// system and the `platform` chart's `chart/templates/valkey.yaml` runs it
+/// `--maxmemory 512mb --maxmemory-policy allkeys-lru` (`valkey.maxmemory` and
+/// `valkey.maxmemoryPolicy`; the retired `yadgarhq/deploy` ran it from
+/// `infra/valkey/valkey.yaml`); the same instance holds D17's caches, D29's
 /// conversation tokens, D46's throttle counters and D52's `last_seen_at`. Keys a
 /// caller chose the size of evict OTHER tenants, and evicting D46's throttle
 /// counters is itself a limit bypass.
@@ -253,7 +255,8 @@ pub enum Decision {
     /// **Failing closed makes the least-available component in the installation
     /// into a hard dependency of every user-attributed call.** Valkey is
     /// `replicas: 1`, `strategy: Recreate`, `--save ""` and `--appendonly no`
-    /// (`deploy/infra/valkey/valkey.yaml`). Every image bump is a gap with no
+    /// (the `platform` chart's `chart/templates/valkey.yaml`; the retired
+    /// `yadgarhq/deploy` held it as `infra/valkey/valkey.yaml`). Every image bump is a gap with no
     /// standby, and under fail-closed that gap is a total outage of the product
     /// at the one hop everything passes through. The gateway is deliberately not
     /// gated on `task` for the same reason (`main.rs`); gating it on the cache
