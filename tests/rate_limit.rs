@@ -604,8 +604,9 @@ async fn a_loosened_bucket_does_not_read_an_expired_key_as_full() {
 /// rather than fixed: a caller who rotates its id gets a fresh bucket every time,
 /// which is not a runaway loop, and D74 says outright that this is capacity
 /// protection rather than authorisation. **The cache-pressure half is the
-/// finding**: `deploy/infra/valkey/valkey.yaml` runs `--maxmemory 512mb
-/// --maxmemory-policy allkeys-lru`, and that one instance also holds D17's
+/// finding**: the `platform` chart's `chart/templates/valkey.yaml` runs
+/// `--maxmemory 512mb --maxmemory-policy allkeys-lru` (the retired
+/// `yadgarhq/deploy` ran it from `infra/valkey/valkey.yaml`), and that one instance also holds D17's
 /// caches, D29's conversation tokens, D46's throttle counters and D52's
 /// `last_seen_at`. Evicting D46's throttle counters is itself a limit bypass.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -89,16 +89,19 @@ impl Row {
     }
 
     /// Whether this row is in `user_id`'s candidate set: every org row, the
-    /// caller's own owned rows, and every UNSPECIFIED row (so a claim on one
-    /// fails closed instead of soft-landing past it).
+    /// caller's own owned rows. An UNSPECIFIED row is nobody's candidate
+    /// (yaadgaar 1482, ADR-1898): it admits no caller, so letting it take part
+    /// in name matching only made another user's bad row change this caller's
+    /// answer (PROJECT_AMBIGUOUS on their own row) or disclose that it exists.
     ///
     /// EXACT BYTES for the owner, and a non-empty owner only: an owned row
     /// whose owner did not load matches nobody, and a caller who sent no user
     /// cannot match it.
     pub fn candidate_for(&self, user_id: &str) -> bool {
         match self.class {
-            Class::Org | Class::Unspecified => true,
+            Class::Org => true,
             Class::Private | Class::Local => self.owned_by(user_id),
+            Class::Unspecified => false,
         }
     }
 

@@ -1206,8 +1206,11 @@ fn create_wiki_page_scopes_the_same_key_to_gave_up_and_a_lost_answer() {
     for sentence in [
         "If the notice's reason is GAVE_UP, or the answer to this call was lost, send the \
          same arguments again under the same idempotency_key.",
-        "For any other reason nothing was stored and the key is free: fix the content and \
-         create the page again under a new key, or update the page that target_urn names.",
+        "For any other reason nothing was stored: fix the content and create the page \
+         again under a new key.",
+        "A DIFFERENT_REQUEST refusal means a different payload holds the key until its \
+         claim expires, so use a new key for the new request.",
+        "If the notice or answer names a target_urn, read the target by it.",
     ] {
         assert!(create.contains(sentence), "lacks {sentence:?}: {create}");
     }
