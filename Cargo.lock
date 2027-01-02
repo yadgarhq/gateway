@@ -681,13 +681,25 @@ dependencies = [
 
 [[package]]
 name = "getrandom"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "899def5c37c4fd7b2664648c28120ecec138e4d395b459e5ca34f9cce2dd77fd"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "r-efi 5.3.0",
+ "wasip2",
+]
+
+[[package]]
+name = "getrandom"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "300e883d756b2e4ec94e02791f39b04b522276138852cfc41d9fb7e904106099"
 dependencies = [
  "cfg-if",
  "libc",
- "r-efi",
+ "r-efi 6.0.0",
  "rand_core 0.10.1",
 ]
 
@@ -1074,6 +1086,16 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "metrics"
+version = "0.24.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "89550ee9f79e88fef3119de263694973a8adb26c21d75322164fb8c493039fe2"
+dependencies = [
+ "portable-atomic",
+ "rapidhash",
+]
+
+[[package]]
+name = "metrics"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "eb1b882a87a42420c952fbb7173ff4fa5d380b51eb26c95bf77435811201db7a"
@@ -1095,7 +1117,7 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "ipnet",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "quanta",
  "thiserror",
@@ -1113,7 +1135,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "loom",
- "metrics",
+ "metrics 0.25.1",
  "ordered-float",
  "quanta",
  "rand 0.10.2",
@@ -1481,6 +1503,12 @@ checksum = "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001"
 dependencies = [
  "proc-macro2",
 ]
+
+[[package]]
+name = "r-efi"
+version = "5.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "r-efi"
@@ -2497,6 +2525,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
+name = "wasip2"
+version = "1.0.4+wasi-0.2.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b67efb37e106e55ce722a510d6b5f9c17f083e5fc79afc2badeb12cc313d9487"
+dependencies = [
+ "wit-bindgen",
+]
+
+[[package]]
 name = "wasm-bindgen"
 version = "0.2.127"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2671,6 +2708,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
+name = "wit-bindgen"
+version = "0.57.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
 name = "writeable"
 version = "0.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2703,10 +2746,10 @@ checksum = "aee1b19627c7c60102ab80d3a9cbe18de90bfe03bfa6c3715447681f0e8c8af6"
 [[package]]
 name = "yadgar-cache"
 version = "0.0.0"
-source = "git+https://github.com/yadgarhq/cache.git?tag=v0.1.6#2f86a28e4ce1c39dd1d1d96b0938daf798fd4e34"
+source = "git+https://github.com/yadgarhq/cache.git?tag=v0.0.5#a49cbb54119db0f74b51971a70788d3aa61c3bd0"
 dependencies = [
- "getrandom 0.4.3",
- "metrics",
+ "getrandom 0.3.4",
+ "metrics 0.24.6",
  "redis",
  "rustls",
  "rustls-pki-types",
@@ -2721,7 +2764,7 @@ name = "yadgar-dial"
 version = "0.1.0"
 source = "git+https://github.com/yadgarhq/dial.git?tag=v0.3.7#5bbb64b4c5e12206c400c52742c0c0ebceae1450"
 dependencies = [
- "metrics",
+ "metrics 0.25.1",
  "rustls",
  "rustls-pki-types",
  "thiserror",
@@ -2740,7 +2783,7 @@ dependencies = [
  "http",
  "hyper",
  "hyper-util",
- "metrics",
+ "metrics 0.25.1",
  "metrics-util",
  "prost",
  "prost-types",
@@ -2773,7 +2816,7 @@ name = "yadgar-lifecycle"
 version = "0.1.0"
 source = "git+https://github.com/yadgarhq/lifecycle.git?tag=v0.5.9#6bbb6ec8db00d91318a1619fb9b5af267ac0f7e1"
 dependencies = [
- "metrics",
+ "metrics 0.25.1",
  "rustls-pki-types",
  "serde",
  "serde_norway",
@@ -2789,7 +2832,7 @@ name = "yadgar-telemetry"
 version = "0.1.0"
 source = "git+https://github.com/yadgarhq/telemetry.git?tag=v0.3.7#ba3eda8e60cc7a7966a18254804ef8fc640b889e"
 dependencies = [
- "metrics",
+ "metrics 0.25.1",
  "metrics-exporter-prometheus",
  "prost",
  "prost-types",
