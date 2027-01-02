@@ -161,38 +161,38 @@ message TransitionAdrResponse {
 // THE REFUSALS (ADR-1649, ADR-1650, ADR-1651, ADR-1636, ADR-1884). None of
 // these carries a reason token; a program must not parse the message text.
 //
-//   INVALID_ARGUMENT
-//     - CreateAdr with a status other than PROPOSED or ACCEPTED.
-//     - The caller-written text of one record totals more than 1 MiB, summed
-//       in UTF-8 bytes over title, context, decision, rationale, consequences,
-//       revisit_trigger, decided_on, subsystem, every alternatives_rejected
-//       entry and every legacy_supersedes entry (ADR-1636).
-//     - A supersede target of another visibility than the record's own, on
-//       CreateAdr, or on UpdateAdr with a mask that names `supersedes`
-//       (ADR-1884). It is raised before any write. The text does not name the
-//       target's visibility. An owner who wants to replace a PROJECT record
-//       with a PRIVATE one, or the reverse, creates the new record at the
-//       target's visibility.
-//     - UpdateAdr with `number`, `status` or `meta` in the mask.
-//     - A request that sets `number`, `superseded_by` or `fields_sha256`.
-//   FAILED_PRECONDITION
-//     - CreateAdr before the estate number counter is seeded (ADR-1651). It
-//       fails closed and records no idempotency claim.
-//     - UpdateAdr and DeleteAdr on a record whose status is not PROPOSED
-//       (ADR-1649).
-//     - TransitionAdr to a move other than PROPOSED to ACCEPTED or PROPOSED
-//       to REJECTED. SUPERSEDED is reached only through a superseding record.
-//     - TransitionAdr to ACCEPTED when a supersede target is no longer
-//       ACCEPTED. The whole call fails and nothing changes.
-//     - A supersede target that is missing, deleted, in another project, not
-//       owned by the caller or not ACCEPTED. One text covers all five.
-//     - A write whose `expect_version` is not the stored version, a write to a
-//       record that is not found or not in the caller's reach, and a write by
-//       a member who is not the owner (ADR-1650). One text covers all three,
-//       so a refusal does not reveal that a record exists.
-//   NOT_FOUND
-//     - GetAdr of a record that is not found or not in the caller's reach.
-//       One text covers both.
+// - INVALID_ARGUMENT
+//   - CreateAdr with a status other than PROPOSED or ACCEPTED.
+//   - The caller-written text of one record totals more than 1 MiB, summed
+//     in UTF-8 bytes over title, context, decision, rationale, consequences,
+//     revisit_trigger, decided_on, subsystem, every alternatives_rejected
+//     entry and every legacy_supersedes entry (ADR-1636).
+//   - A supersede target of another visibility than the record's own, on
+//     CreateAdr, or on UpdateAdr with a mask that names `supersedes`
+//     (ADR-1884). It is raised before any write. The text does not name the
+//     target's visibility. An owner who wants to replace a PROJECT record
+//     with a PRIVATE one, or the reverse, creates the new record at the
+//     target's visibility.
+//   - UpdateAdr with `number`, `status` or `meta` in the mask.
+//   - A request that sets `number`, `superseded_by` or `fields_sha256`.
+// - FAILED_PRECONDITION
+//   - CreateAdr before the estate number counter is seeded (ADR-1651). It
+//     fails closed and records no idempotency claim.
+//   - UpdateAdr and DeleteAdr on a record whose status is not PROPOSED
+//     (ADR-1649).
+//   - TransitionAdr to a move other than PROPOSED to ACCEPTED or PROPOSED
+//     to REJECTED. SUPERSEDED is reached only through a superseding record.
+//   - TransitionAdr to ACCEPTED when a supersede target is no longer
+//     ACCEPTED. The whole call fails and nothing changes.
+//   - A supersede target that is missing, deleted, in another project, not
+//     owned by the caller or not ACCEPTED. One text covers all five.
+//   - A write whose `expect_version` is not the stored version, a write to a
+//     record that is not found or not in the caller's reach, and a write by
+//     a member who is not the owner (ADR-1650). One text covers all three,
+//     so a refusal does not reveal that a record exists.
+// - NOT_FOUND
+//   - GetAdr of a record that is not found or not in the caller's reach.
+//     One text covers both.
 //
 // A TransitionAdr to the status the record already has, at the right version,
 // succeeds and changes nothing.
