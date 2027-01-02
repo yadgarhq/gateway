@@ -177,6 +177,9 @@ pub(super) fn request(scope: Scope, args: &Value) -> Result<(FindTasksRequest, F
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+        // No tag filter: find_tasks gains its `tags` argument with the tag
+        // rendering (yaadgaar #1097 stage 4).
+        require_tags: vec![],
     };
     Ok((request, fields(args)?))
 }
