@@ -188,6 +188,8 @@ fn answer() -> RecallResponse {
                 score: 0.75,
                 provider: "memory".into(),
                 tags: vec![OPS.into(), OPS_ALIAS.into()],
+                anchor: String::new(),
+                heading_path: vec![],
             },
             Hit {
                 urn: "yadgar:wiki:two".into(),
@@ -195,6 +197,8 @@ fn answer() -> RecallResponse {
                 score: 0.5,
                 provider: "wiki".into(),
                 tags: vec![UNNAMED.into()],
+                anchor: String::new(),
+                heading_path: vec![],
             },
         ],
         degraded_providers: vec![],

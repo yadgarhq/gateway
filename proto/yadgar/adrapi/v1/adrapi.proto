@@ -1,3 +1,12 @@
+// The adr module's PUBLIC API, what a gateway calls.
+//
+// WHY THIS PACKAGE IS CALLED adrapi, NOT adr: taskapi.proto says that every
+// module after task puts its logic service in `yadgar/<module>/v1` and its
+// storage boundary in `yadgar/<module>db/v1`. adr does the reverse, and that
+// is deliberate. The shipped `yadgar/adr/v1` package holds the storage
+// service (AdrDbService), so it keeps its name. The logic package is
+// `yadgar/adrapi/v1` (ADR-1636, Q11 (a)). Do not read line 1 of this file as
+// a naming violation, and do not copy this order for a new module.
 syntax = "proto3";
 
 package yadgar.adrapi.v1;
@@ -96,6 +105,30 @@ message TransitionAdrResponse {
   repeated uint32 superseded_numbers = 3;
 }
 
+// THE REFUSALS. This service returns the refusals that AdrDbService lists
+// (see THE REFUSALS in yadgar/adr/v1/adr.proto), with the same codes. None of
+// them carries a reason token, so a program must not parse the message text.
+//
+//   - EditAdr and TransitionAdr name the record by AdrRef. EditAdr succeeds
+//     only on a PROPOSED record (ADR-1649).
+//   - CreateAdr is refused with FAILED_PRECONDITION before the estate number
+//     counter is seeded (ADR-1651).
+//   - The caller-written text of one record is at most 1 MiB in UTF-8 bytes,
+//     or the call is INVALID_ARGUMENT (ADR-1636).
+//   - TransitionAdr allows PROPOSED to ACCEPTED and PROPOSED to REJECTED only.
+//     Any other move is FAILED_PRECONDITION. A move to the status the record
+//     already has, at the right version, succeeds and changes nothing.
+//   - A supersede edge joins records of one visibility (ADR-1884). CreateAdr,
+//     and EditAdr with a mask that names `supersedes`, refuse a target of
+//     another visibility with INVALID_ARGUMENT before any write. The text does
+//     not name the target's visibility. A target that is missing, deleted, in
+//     another project, not owned by the caller or not ACCEPTED is
+//     FAILED_PRECONDITION.
+//   - ReadAdr of a record that is not found or not in reach is NOT_FOUND. A
+//     write to one, a stale `expect_version` and a write by a member who is not
+//     the owner are all FAILED_PRECONDITION with one text (ADR-1650).
+//   - FindAdrs: the page size defaults to 50 and is at most 500. A page stops
+//     early at 4 MiB, so a shorter page is not a refusal.
 service AdrService {
   rpc CreateAdr(CreateAdrRequest) returns (CreateAdrResponse);
   rpc ReadAdr(ReadAdrRequest) returns (ReadAdrResponse);

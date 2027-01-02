@@ -1,7 +1,9 @@
 // The agent-prompt module's PUBLIC API, served by agent-prompt over
 // yadgar.agentprompt.v1.AgentPromptDbService (ADR-1652). Requests carry content
 // fields only: no Meta, and no `level`. A caller never names a level; a write
-// makes a USER row, and a read resolves (ADR-1618, ADR-1683).
+// makes a USER row, and a read resolves (ADR-1618, ADR-1683). The one
+// exception is SyncAgentPrompts, the seeder's RPC: its DeclaredAgentPrompt
+// names a level, and no other caller may call it.
 //
 // The refusal tokens UNRESOLVED_NAME, UNRESOLVED_DISCIPLINE, AMBIGUOUS_LEVEL and
 // SEEDED_READ_ONLY are on the cross-module list in common.proto (ADR-1625).
@@ -120,6 +122,84 @@ message ComposePreludeResponse {
   repeated PreludePart parts = 2;
 }
 
+// One declared prompt. NO Meta: the -db assigns every envelope field from the
+// seed key and the origin, and the owner is always
+// yadgar:user:01938a6e-2c00-7000-8000-000000000001 (ADR-1623). Fields from 1,
+// as yadgar.project.v1.DeclaredProject.
+message DeclaredAgentPrompt {
+  // The whole seed key, built by the seeder (plans/the-seeds-module.md,
+  // Identity). ASCII, at most 255 bytes. The id is
+  // "yadgar:agent-prompt:" + uuidv5(NS_AGENT_PROMPT, seed_key).
+  string seed_key = 1;
+  // LEVEL_SYSTEM for SYSTEM and STARTER. LEVEL_ORG or LEVEL_TEAM for
+  // GOVERNED. LEVEL_USER and LEVEL_UNSPECIFIED are INVALID_ARGUMENT.
+  yadgar.common.v1.Level level = 2;
+  // "yadgar:team:<name>" exactly when level is LEVEL_TEAM; else empty.
+  string team_id = 3;
+  yadgar.agentprompt.v1.Kind kind = 4;
+  string name = 5;
+  string purpose = 6;
+  string content = 7;
+  // Names of the disciplines a PATTERN composes. A DISCIPLINE carries none.
+  repeated string composes = 8;
+}
+
+// THE WHOLE SET OF ONE ORIGIN, in one request. Idempotent by convergence:
+// the same set applied twice changes nothing the second time. So there is NO
+// Idempotency and NO expect_version, for the reasons stated on
+// yadgar.project.v1.SyncProjectsRequest.
+//
+// THE LOGIC HALF. The seeder calls it; `agent-prompt` relays it field for field
+// as yadgar.agentprompt.v1.SyncAgentPromptsRequest. Caller rule (ADR-1888):
+// `seeder-caller` AND the system user's scope; anything else is
+// PERMISSION_DENIED. It declares its own messages: no message of
+// yadgar.agentprompt.v1 is imported here (buf STANDARD, #792 item 5), only
+// that package's `Kind` enum, as the other messages of this file do.
+//
+// THE ID NAMESPACE. Every row id is
+// "yadgar:agent-prompt:" + uuidv5(NS_AGENT_PROMPT, seed_key), where
+// NS_AGENT_PROMPT is the literal 04559234-5cc9-56a1-a8d1-42114cd39213
+// (RFC 9562 UUIDv5 over the URL namespace and
+// "https://github.com/yadgarhq/seeds#agent-prompt"). A re-sync with the same
+// seed key addresses the same row, live or soft-deleted.
+//
+// UNKNOWN FIELDS ARE DROPPED WITHOUT AN ERROR, as on SyncProjectsRequest: a
+// hop that vendors an older copy of this proto decodes the request and loses
+// the field. The seeder sets no field that this message gained after the
+// oldest copy on its path.
+message SyncAgentPromptsRequest {
+  // The seeder's principal and its request_id. `user_id` must be the
+  // ADR-1623 system user (yadgar:user:01938a6e-2c00-7000-8000-000000000001);
+  // any other value, the empty one included, is PERMISSION_DENIED before any
+  // write (ADR-1888).
+  yadgar.common.v1.Scope scope = 1;
+  // SYSTEM, GOVERNED or STARTER. Every other value, UNSPECIFIED and USER
+  // included, is INVALID_ARGUMENT.
+  yadgar.common.v1.Origin origin = 2;
+  // Every prompt of `origin`. Empty is legal: it removes every prompt of that
+  // origin, under the guard below.
+  repeated DeclaredAgentPrompt prompts = 3;
+  // False is the guard ON: a sync that removes strictly more than half of
+  // this origin's live rows is FAILED_PRECONDITION and writes nothing
+  // (ADR-1706). The seeder always sends true for SYSTEM.
+  bool allow_mass_removal = 4;
+  // STARTER only: the corpus image digest, logged and echoed. Empty for
+  // SYSTEM and GOVERNED.
+  string corpus_digest = 5;
+}
+
+message SyncAgentPromptsResponse {
+  uint32 inserted = 1;
+  uint32 updated = 2;
+  uint32 restored = 3;
+  uint32 removed = 4;
+  uint32 unchanged = 5;
+  // The number of prompts the store parsed: an echo, as
+  // SyncProjectsResponse.grants_declared, so a hop that dropped a field is
+  // visible.
+  uint32 declared = 6;
+}
+
 service AgentPromptService {
   rpc CreateAgentPrompt(CreateAgentPromptRequest) returns (CreateAgentPromptResponse);
   rpc ReadAgentPrompt(ReadAgentPromptRequest) returns (ReadAgentPromptResponse);
@@ -128,4 +208,10 @@ service AgentPromptService {
   rpc EditAgentPrompt(EditAgentPromptRequest) returns (EditAgentPromptResponse);
   rpc RemoveAgentPrompt(RemoveAgentPromptRequest) returns (RemoveAgentPromptResponse);
   rpc ComposePrelude(ComposePreludeRequest) returns (ComposePreludeResponse);
+  // The seeder's whole-set sync of one origin. Admits a call only when the
+  // client certificate's common name is `seeder-caller` AND `Scope.user_id` is
+  // the ADR-1623 system user
+  // (yadgar:user:01938a6e-2c00-7000-8000-000000000001);
+  // anything else is PERMISSION_DENIED before any write (ADR-1888).
+  rpc SyncAgentPrompts(SyncAgentPromptsRequest) returns (SyncAgentPromptsResponse);
 }

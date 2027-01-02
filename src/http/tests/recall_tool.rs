@@ -37,6 +37,8 @@ impl RecallService for Stub {
                 score: 0.5,
                 provider: "memory".into(),
                 tags: vec![],
+                anchor: String::new(),
+                heading_path: vec![],
             }],
             reranked: true,
             ..RecallResponse::default()

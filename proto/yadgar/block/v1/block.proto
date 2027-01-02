@@ -4,8 +4,8 @@
 // API is yadgar.blockapi.v1, served by block (ADR-1652).
 //
 // A USER block is per project; TEAM, ORG and SYSTEM blocks apply everywhere
-// (ADR-1688). No history RPC here, no partial edit (ADR-1690) and no sync RPC
-// (seeding is the seeds plan's).
+// (ADR-1688). No history RPC here and no partial edit (ADR-1690). SyncBlocks is
+// the seeder's whole-set sync (ADR-1707).
 //
 // THE NAME RULE. A block name is ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640). It is
 // immutable after create.
@@ -47,6 +47,17 @@ message Block {
   string content = 19;
   // 32 raw SHA-256 bytes of `content`.
   bytes content_sha256 = 20;
+  // The origin of this row (ADR-1618). READ-ONLY, "set by block-db": a request
+  // that sets it is ignored. A row written by the runtime API is ORIGIN_USER; a
+  // row written by SyncBlocks carries its sync's origin.
+  yadgar.common.v1.Origin origin = 21;
+  // The level that shadows this row. READ-ONLY, "set by block-db", derived on
+  // every read. LEVEL_UNSPECIFIED unless this is the caller's USER row and a
+  // SYSTEM, ORG or caller-TEAM row of the same name wins (ADR-1618); then it
+  // names the winning level. LEVEL_SYSTEM, LEVEL_ORG and LEVEL_TEAM are the only
+  // other values. THE INVARIANT, as on BlockSummary: a row is shadowed exactly
+  // when this is not LEVEL_UNSPECIFIED.
+  yadgar.common.v1.Level shadowed_by = 22;
 }
 
 // A row without its content. One row of ListBlocks.
@@ -63,6 +74,17 @@ message BlockSummary {
   // A USER row that a SYSTEM, ORG or caller's-TEAM row of the same name shadows
   // (ADR-1618). It never resolves; it is kept and listed.
   bool shadowed = 9;
+  // The level that shadows this row. READ-ONLY, "set by block-db", derived on
+  // every read. THE INVARIANT: shadowed == (shadowed_by != LEVEL_UNSPECIFIED).
+  // Rule 1 reports LEVEL_SYSTEM, rule 2 LEVEL_ORG, and rule 3 and rule 4 both
+  // report LEVEL_TEAM (seeds SD-B1, #952, ruling of 2026-12-27, ADR-1804).
+  yadgar.common.v1.Level shadowed_by = 10;
+  // The origin of this row (ADR-1618). READ-ONLY, "set by block-db": a request
+  // never sets it. It carries the row's origin so that a caller can tell a
+  // STARTER row from a SYSTEM row: both sit at LEVEL_SYSTEM (level 1)
+  // (ADR-1618, ADR-1623). A reader MUST classify seeded rows by `origin`, never
+  // by `level`.
+  yadgar.common.v1.Origin origin = 11;
 }
 
 // A name that two or more of the caller's teams define.
@@ -158,6 +180,12 @@ message UpdateBlockResponse {
 }
 
 // Soft delete (D26), USER rows only, by the owner.
+//
+// THE TOMBSTONE ERASE (ADR-1719, ADR-1721). block-db erases the row once its
+// `deleted_at` is older than `retention.tombstoneDays`, a chart value that
+// every install sets. A seeded row is erased the same way. After the erase,
+// every read answers as for an id that never existed, and no operator can
+// restore the row.
 message DeleteBlockRequest {
   // THE REPLAY WINDOW (ADR-1722): as CreateBlockRequest.idempotency.
   yadgar.common.v1.Idempotency idempotency = 1;
@@ -197,12 +225,105 @@ message LookupWriteResponse {
   }
 }
 
+// One declared block. NO Meta: the -db assigns every envelope field from the
+// seed key and the origin, and the owner is always
+// yadgar:user:01938a6e-2c00-7000-8000-000000000001 (ADR-1623). There is NO
+// project field: a seeded block is installation-wide (ADR-1688). Fields from 1,
+// as yadgar.project.v1.DeclaredProject.
+message DeclaredBlock {
+  // The whole seed key, built by the seeder (plans/the-seeds-module.md,
+  // Identity). ASCII, at most 255 bytes. The id is
+  // "yadgar:block:" + uuidv5(NS_BLOCK, seed_key).
+  string seed_key = 1;
+  // LEVEL_SYSTEM for SYSTEM and STARTER. LEVEL_ORG or LEVEL_TEAM for
+  // GOVERNED. LEVEL_USER and LEVEL_UNSPECIFIED are INVALID_ARGUMENT.
+  yadgar.common.v1.Level level = 2;
+  // "yadgar:team:<name>" exactly when level is LEVEL_TEAM; else empty.
+  string team_id = 3;
+  // ^[a-z][a-z0-9_-]{0,63}$ (ADR-1640).
+  string name = 4;
+  // 1 to 8,192 (ADR-1689).
+  uint32 byte_cap = 5;
+  // 0 to byte_cap UTF-8 bytes.
+  string content = 6;
+}
+
+// THE WHOLE SET OF ONE ORIGIN, in one request. Idempotent by convergence:
+// the same set applied twice changes nothing the second time. So there is NO
+// Idempotency and NO expect_version, for the reasons stated on
+// yadgar.project.v1.SyncProjectsRequest.
+//
+// THE STORE HALF. Its only caller is `block`, relaying
+// yadgar.blockapi.v1.SyncBlocksRequest field for field.
+//
+// CALLER RULE (ADR-1888). It admits a call only when the client certificate
+// is `block`'s own relay leaf (`block-caller`) AND `Scope.user_id` is the
+// ADR-1623 system user, yadgar:user:01938a6e-2c00-7000-8000-000000000001.
+// Any other certificate, and any other `Scope.user_id` (the empty one
+// included), is PERMISSION_DENIED before any store write. The check on
+// `Scope.user_id` applies to the relay's leaf too.
+//
+// THE OWNER BUDGET (ADR-1689) applies to the declared set: more than 10
+// blocks, or a byte_cap sum over 16,384 bytes, for one owner at one level, is
+// INVALID_ARGUMENT naming the owner budget, and nothing is written. The
+// budget key includes the origin, so SYSTEM and STARTER each have their own.
+//
+// THE ID NAMESPACE. Every row id is "yadgar:block:" + uuidv5(NS_BLOCK,
+// seed_key), where NS_BLOCK is the literal 633306da-aa3e-5a0a-82b5-f7e42a69df53
+// (RFC 9562 UUIDv5 over the URL namespace and
+// "https://github.com/yadgarhq/seeds#block"). A re-sync with the same seed key
+// addresses the same row, live or soft-deleted.
+//
+// UNKNOWN FIELDS ARE DROPPED WITHOUT AN ERROR, as on SyncProjectsRequest: a
+// hop that vendors an older copy of this proto decodes the request and loses
+// the field. The seeder sets no field that this message gained after the
+// oldest copy on its path.
+message SyncBlocksRequest {
+  // The seeder's principal and its request_id. `user_id` must be the
+  // ADR-1623 system user (yadgar:user:01938a6e-2c00-7000-8000-000000000001);
+  // any other value, the empty one included, is PERMISSION_DENIED before any
+  // write (ADR-1888).
+  yadgar.common.v1.Scope scope = 1;
+  // SYSTEM, GOVERNED or STARTER. Every other value, UNSPECIFIED and USER
+  // included, is INVALID_ARGUMENT.
+  yadgar.common.v1.Origin origin = 2;
+  // Every block of `origin`. Empty is legal: it removes every block of that
+  // origin, under the guard below.
+  repeated DeclaredBlock blocks = 3;
+  // False is the guard ON: a sync that removes strictly more than half of
+  // this origin's live rows is FAILED_PRECONDITION and writes nothing
+  // (ADR-1706). The seeder always sends true for SYSTEM.
+  bool allow_mass_removal = 4;
+  // STARTER only: the corpus image digest, logged and echoed. Empty for
+  // SYSTEM and GOVERNED.
+  string corpus_digest = 5;
+}
+
+message SyncBlocksResponse {
+  uint32 inserted = 1;
+  uint32 updated = 2;
+  uint32 restored = 3;
+  uint32 removed = 4;
+  uint32 unchanged = 5;
+  // The number of blocks the store parsed: an echo, as
+  // SyncProjectsResponse.grants_declared, so a hop that dropped a field is
+  // visible.
+  uint32 declared = 6;
+}
+
 service BlockDbService {
   rpc CreateBlock(CreateBlockRequest) returns (CreateBlockResponse);
   rpc GetBlock(GetBlockRequest) returns (GetBlockResponse);
   rpc ListBlocks(ListBlocksRequest) returns (ListBlocksResponse);
   rpc ResolveBlocks(ResolveBlocksRequest) returns (ResolveBlocksResponse);
   rpc UpdateBlock(UpdateBlockRequest) returns (UpdateBlockResponse);
+  // Soft delete. THE TOMBSTONE ERASE: as DeleteBlockRequest.
   rpc DeleteBlock(DeleteBlockRequest) returns (DeleteBlockResponse);
   rpc LookupWrite(LookupWriteRequest) returns (LookupWriteResponse);
+  // The seeder's whole-set sync of one origin. Admits a call only when the
+  // client certificate is `block`'s relay leaf (`block-caller`) AND
+  // `Scope.user_id` is the ADR-1623 system user
+  // (yadgar:user:01938a6e-2c00-7000-8000-000000000001);
+  // anything else is PERMISSION_DENIED before any write (ADR-1888).
+  rpc SyncBlocks(SyncBlocksRequest) returns (SyncBlocksResponse);
 }
