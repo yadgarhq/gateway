@@ -9,6 +9,8 @@
 
 use std::path::Path;
 
+use yadgar_cache::tls;
+
 use super::{Configuration, GatewayDocument, Inputs, SERVICE};
 use crate::invalidate::Broker;
 use crate::upstream::UpstreamTls;
@@ -64,6 +66,18 @@ use crate::upstream::UpstreamTls;
 /// as a rotated `task` bundle does, rather than being the one hop whose
 /// rotation is silent.
 ///
+/// **AND THE CACHE LIBRARY'S OWN READ SET, FOLDED IN RIGHT AFTER `valkey`
+/// (yaadgaar 274).** The cache hop's files are not read here: `yadgar_cache::
+/// tls::{check, certificates}` read them, from the paths `valkey` names. So
+/// the set also folds [`tls::watched_files`], the library's own list of what
+/// those two functions read, with `Inputs::also`. Today it names the same three
+/// paths `UpstreamTls`'s impl already added, and `also` watches a path once,
+/// so the set is unchanged. What it buys: a file the library starts to read
+/// joins the watch set without a change here, and the `boot-reads-watched`
+/// gate can hold that through the `ADR-0523-LIBRARY-WATCHED` marker below.
+/// `valkey` stays in the list because its impl records the client leaf for the
+/// expiry gauge, which a plain path does not.
+///
 /// **D73'S BOOTSTRAP TOKEN IS `bootstrap_token`, AND IT IS ABSENT ON THE DEPLOYMENT
 /// RUNNING TODAY.** The chart mounts no `admin-bootstrap-token` Secret yet
 /// (ledger 638's step 7), so this arm folds to nothing and the reference pod
@@ -108,6 +122,7 @@ use crate::upstream::UpstreamTls;
 /// "an upstream deleted from that list turns this red". Positional arguments make
 /// every call site name every member, so adding one is a visible edit everywhere
 /// it matters.
+// ADR-0523-LIBRARY-WATCHED: yadgar_cache::tls
 #[allow(clippy::too_many_arguments)]
 pub fn watch_set(
     task: Option<&UpstreamTls>,
@@ -129,7 +144,7 @@ pub fn watch_set(
     config: &Configuration,
     gateway_config: &GatewayDocument,
 ) -> Inputs {
-    Inputs::of(
+    let inputs = Inputs::of(
         SERVICE,
         &[
             &task,
@@ -174,10 +189,23 @@ pub fn watch_set(
             // no credential-carrying type to fold this into the way the
             // broker's TLS folds into `Broker`.
             &valkey,
-            &cache_password,
-            &bootstrap_token,
-            config,
-            gateway_config,
         ],
-    )
+    );
+    // THE CACHE LIBRARY'S READ SET (yaadgaar 274), in `valkey`'s position.
+    valkey
+        .map(|valkey| {
+            tls::watched_files(
+                valkey.ca_file(),
+                valkey
+                    .client_certificate_file()
+                    .zip(valkey.client_key_file()),
+            )
+        })
+        .unwrap_or_default()
+        .into_iter()
+        .fold(inputs, |inputs, path| inputs.also(path))
+        .take(&cache_password)
+        .take(&bootstrap_token)
+        .take(config)
+        .take(gateway_config)
 }

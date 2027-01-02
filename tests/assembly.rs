@@ -683,6 +683,67 @@ fn the_cache_hop_watches_its_bundle_and_the_identity_it_presents() {
     assert_eq!(inputs.not_after(Presented::Client), Some(CLIENT_NOT_AFTER));
 }
 
+/// EVERY FILE THE CACHE LIBRARY READS AT BOOT IS WATCHED (yaadgaar 274).
+///
+/// The cache hop's files are read inside `yadgar_cache::tls`, not in this
+/// repository, so the `boot-reads-watched` gate sees no read to mark here. The
+/// library names what it reads in `yadgar_cache::tls::watched_files`, and
+/// `rotate::watch_set` folds that list in. This case calls the LIBRARY'S
+/// function by its full path, so the `tls` the watch set folds is held to be
+/// `yadgar_cache`'s and not a local module of the same name, which the gate's
+/// regex cannot tell apart.
+#[test]
+fn every_file_the_cache_library_reads_at_boot_is_watched() {
+    let mount = Mount::new(&generation());
+    let valkey = upstream_tls(&mount, "VALKEY", "valkey-ca.pem");
+    let config = configuration("tlsRotation:\n  pollSeconds: 17\n  splayMaxSeconds: 941\n");
+    let gw_config = gateway_config(GATEWAY_CONFIG_BODY);
+    let inputs = rotate::watch_set(
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(&valkey),
+        None,
+        None,
+        &config,
+        &gw_config,
+    );
+
+    let read = yadgar_cache::tls::watched_files(
+        valkey.ca_file(),
+        valkey
+            .client_certificate_file()
+            .zip(valkey.client_key_file()),
+    );
+    assert_eq!(
+        read,
+        vec![
+            mount.path("valkey-ca.pem").as_path(),
+            mount.path("client.pem").as_path(),
+            mount.path("client-key.pem").as_path(),
+        ],
+        "the library reads the CA bundle and the client pair"
+    );
+    let watched = inputs.watched();
+    for path in read {
+        assert!(
+            watched.contains(&path),
+            "{} is read by yadgar_cache::tls and not watched",
+            path.display()
+        );
+    }
+}
+
 /// EVERY FILE THE CONFIGURATION NAMED IS IN THE WATCH SET, IN ORDER, AND NOTHING
 /// ELSE.
 ///
