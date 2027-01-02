@@ -558,16 +558,16 @@ service ProjectDbService {
   // check is the second wall behind the NetworkPolicy: a mis-wired policy
   // still cannot let another module write the registry.
   //
-  // REFUSALS, each writing nothing:
-  // - `INVALID_ARGUMENT`, naming the path: bad grammar, a `local/` path, a
-  //   duplicate (case-folded), no root, a root of more than one segment, a
-  //   project under no declared root, an empty `source_repo`, a `display_name`
-  //   wider than the column.
-  // - `ALREADY_EXISTS`: a declared path is a former path (an alias) of another
-  //   project — the rule `RegisterProject` applies.
-  // - `FAILED_PRECONDITION`: the mass-archive guard tripped (see
-  //   `SyncProjectsRequest.allow_mass_archive`).
-  // - `PERMISSION_DENIED`: the caller is not `project`.
+  // - REFUSALS, each writing nothing:
+  //   - `INVALID_ARGUMENT`, naming the path: bad grammar, a `local/` path, a
+  //     duplicate (case-folded), no root, a root of more than one segment, a
+  //     project under no declared root, an empty `source_repo`, a
+  //     `display_name` wider than the column.
+  //   - `ALREADY_EXISTS`: a declared path is a former path (an alias) of
+  //     another project — the rule `RegisterProject` applies.
+  //   - `FAILED_PRECONDITION`: the mass-archive guard tripped (see
+  //     `SyncProjectsRequest.allow_mass_archive`).
+  //   - `PERMISSION_DENIED`: the caller is not `project`.
   //
   // PRIVATE-CLASS ROWS ARE NEVER TOUCHED. A row with an owner is outside every
   // sync by class, whatever the declaration says.
@@ -1011,30 +1011,33 @@ message ProjectServiceUnarchiveProjectResponse {
 // store verb; `CreateProject`, `RenameProject`, `ArchiveProject` and
 // `UnarchiveProject` relay to the store's owned-row verbs; and the deprecated
 // `RegisterPrivateProject` answers UNIMPLEMENTED. Before ADR-1784 there were
-// four, and the bullets below give the reasons the other store verbs were
+// four, and the paragraphs below give the reasons the other store verbs were
 // absent then. A logic tier implements what has a caller; mirroring eight verbs
 // one-for-one would be a proxy, and a proxy earns nothing over the store it
 // wraps.
 //
-// - `RegisterProject` has no org arm here. Organisation rows arrive
-//   through `SyncProjects` ONLY (ADR-0705, ADR-0936): a per-row org verb
-//   invites a runtime caller writing the rows a sync overwrites, the
-//   two-writer failure ADR-0713 forbids for entities. The private-class
-//   registration is `RegisterPrivateProject` (ADR-1767), which relays to the
-//   store's `RegisterProject` and registers only a `local/` path under the
-//   caller's own account segment.
-// - `RenameProject` and `ArchiveProject` stay ABSENT BY DECISION (ADR-0705);
-//   private archive and rename are undecided. They also answer
-//   `UNIMPLEMENTED` at the store, because an alias keeps a stored
-//   `Meta.project_id` VALID but not CURRENT, and the job that retags records
-//   already carrying an old path does not exist.
-// - `GetProject` has no caller. Inventing one to justify a verb is the shape
-//   this contract refuses.
-// - `TouchProjects` is storage maintenance, and its caller is this tier's OWN
-//   flush timer: `project` drains the debounced set and calls the store. So it
-//   is a call this tier MAKES and never a verb it EXPOSES. It is also staged
-//   behind `queue`, because D47's expiry is the only consumer `last_seen_at`
-//   has and that module has no implementation.
+// `RegisterProject` has no org arm here. Organisation rows arrive
+// through `SyncProjects` ONLY (ADR-0705, ADR-0936): a per-row org verb
+// invites a runtime caller writing the rows a sync overwrites, the
+// two-writer failure ADR-0713 forbids for entities. The private-class
+// registration is `RegisterPrivateProject` (ADR-1767), which relays to the
+// store's `RegisterProject` and registers only a `local/` path under the
+// caller's own account segment.
+//
+// `RenameProject` and `ArchiveProject` stay ABSENT BY DECISION (ADR-0705);
+// private archive and rename are undecided. They also answer
+// `UNIMPLEMENTED` at the store, because an alias keeps a stored
+// `Meta.project_id` VALID but not CURRENT, and the job that retags records
+// already carrying an old path does not exist.
+//
+// `GetProject` has no caller. Inventing one to justify a verb is the shape
+// this contract refuses.
+//
+// `TouchProjects` is storage maintenance, and its caller is this tier's OWN
+// flush timer: `project` drains the debounced set and calls the store. So it
+// is a call this tier MAKES and never a verb it EXPOSES. It is also staged
+// behind `queue`, because D47's expiry is the only consumer `last_seen_at`
+// has and that module has no implementation.
 service ProjectService {
   rpc ListProjects(ProjectServiceListProjectsRequest) returns (ProjectServiceListProjectsResponse);
 
