@@ -87,6 +87,17 @@ AGENT_PROMPT_STATED = {
     }
 }
 
+# The tenth hop, required since ADR-1851 step 3 (`test_audit_required.py`):
+# `audit.host`, `.port` and `.tls` have no chart default, so every overlay that
+# renders the chart states them.
+AUDIT_STATED = {
+    "audit": {
+        "host": "audit",
+        "port": 50052,
+        "tls": {"enabled": True, "caSecret": "audit-tls"},
+    }
+}
+
 
 def enabled(upstream: str) -> dict:
     """One dial stated with TLS on. `memory.host` and `memory.tls.caSecret` have
@@ -103,6 +114,7 @@ def others_enabled(upstream: str) -> dict:
     return {
         **{u: enabled(u) for u in UPSTREAMS if u != upstream},
         **AGENT_PROMPT_STATED,
+        **AUDIT_STATED,
         **NATS_STATED,
         **VALKEY_STATED,
     }
@@ -112,6 +124,7 @@ def all_enabled() -> dict:
     return {
         **{u: enabled(u) for u in UPSTREAMS},
         **AGENT_PROMPT_STATED,
+        **AUDIT_STATED,
         **NATS_STATED,
         **VALKEY_STATED,
     }

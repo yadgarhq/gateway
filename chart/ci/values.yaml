@@ -82,9 +82,8 @@ agentPrompt:
     enabled: true
     caSecret: agent-prompt-tls
 
-# Audit AU10 (ADR-1851 step 1): every `audit.*` key is optional with no
-# default host or port, and nothing renders without `audit.host`. Stated here
-# so the chart's own checks render the hop.
+# Audit AU10 (ADR-1851 step 3): `audit.host`, `.port` and `.tls.enabled`
+# have no default and are required, so the chart's own checks state them.
 audit:
   host: audit
   port: 50052

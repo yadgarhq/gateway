@@ -98,12 +98,11 @@ EXTRAS = (
     # (`agentPrompt.tls.enabled` and `.caSecret` are in REQUIRED_NO_DEFAULT).
     "agentPrompt.host",
     "agentPrompt.port",
-    # Audit AU10 (ADR-1851 step 1): optional, no default host or port; the
-    # template reads each only when `audit.host` is set.
+    # Audit AU10 (ADR-1851 step 3): `audit.host` and `audit.port` are
+    # required with no default; the template reads each (`audit.tls.enabled`
+    # and `.caSecret` are in REQUIRED_NO_DEFAULT).
     "audit.host",
     "audit.port",
-    "audit.tls.enabled",
-    "audit.tls.caSecret",
     # Adr S7 (ADR-1851 step 1): optional, no default host or port; the
     # template reads each only when `adr.host` is set.
     "adr.host",
@@ -144,6 +143,9 @@ REQUIRED_NO_DEFAULT = (
     # Agent-prompt AP6, required since ADR-1851 step 3: as block B6's three.
     "agentPrompt.tls.enabled",
     "agentPrompt.tls.caSecret",
+    # Audit AU10, required since ADR-1851 step 3: as agent-prompt's two.
+    "audit.tls.enabled",
+    "audit.tls.caSecret",
     "nats.tls.enabled",
     "valkey.tls.enabled",
 )
@@ -578,6 +580,7 @@ def test_the_argocd_gateway_section_still_renders(tmp_path):
         "memory": {"host": "memory", "tls": {"enabled": True, "caSecret": "memory-tls"}},
         "block": {"host": "block", "tls": {"enabled": True, "caSecret": "block-tls"}},
         "agentPrompt": {"host": "agent-prompt", "port": 50052, "tls": {"enabled": True, "caSecret": "agent-prompt-tls"}},
+        "audit": {"host": "audit", "port": 50052, "tls": {"enabled": True, "caSecret": "audit-tls"}},
         "task": {"tls": {"enabled": True}},
     }
     result = render_with_overlay(CHART, body, tmp_path, *KEDA)
@@ -706,8 +709,9 @@ BLOCKS_ON_PURPOSE: dict[str, dict[str, Any]] = {
     # Agent-prompt AP6: the switch is required since ADR-1851 step 3, as block's.
     "agentPrompt": {"required": ["requestTimeoutSeconds"]},
     "agentPrompt.tls": {"required": ["enabled"]},
-    # Audit AU10: the switch is NOT required yet (ADR-1851 step 1).
+    # Audit AU10: the switch is required since ADR-1851 step 3, as agent-prompt's.
     "audit": {"required": ["requestTimeoutSeconds"]},
+    "audit.tls": {"required": ["enabled"]},
     # Adr S7: the switch is NOT required yet (ADR-1851 step 1).
     "adr": {"required": ["requestTimeoutSeconds"]},
     # Recall R5: the switch is NOT required yet (ADR-1851 step 1); the two

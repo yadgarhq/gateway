@@ -158,10 +158,10 @@ pub fn watch_set(
             // `agent_prompt` (agent-prompt AP6), for `block`'s reason: required
             // since ADR-1851 step 3, so only cleartext folds it away.
             &agent_prompt,
-            // `audit` (audit AU10), for `wiki`'s reason: `None` where no
-            // audit is configured (ADR-1851).
+            // `audit` (audit AU10), for `agent_prompt`'s reason: required
+            // since ADR-1851 step 3, so only cleartext folds it away.
             &audit,
-            // `adr` (adr S7), for `audit`'s reason: `None` where no adr
+            // `adr` (adr S7), for `wiki`'s reason: `None` where no adr
             // is configured (ADR-1851).
             &adr,
             // `recall` (recall R5), for `adr`'s reason: `None` where no recall
