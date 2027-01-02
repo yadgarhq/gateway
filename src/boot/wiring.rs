@@ -64,9 +64,8 @@ pub struct Wiring {
     /// from the seven agent-prompt tools.
     pub agent_prompt: AgentPromptUpstream,
     /// The audit module's logic tier (audit AU10), called only from
-    /// `POST /admin/auth-events`. `None` when the deployment set no
-    /// `AUDIT_HOST` (ADR-1851).
-    pub audit: Option<AuditUpstream>,
+    /// `POST /admin/auth-events`.
+    pub audit: AuditUpstream,
     /// The adr module's logic tier (adr S7), called only from the five adr
     /// tools. `None` when the deployment set no `ADR_HOST` (ADR-1851).
     pub adr: Option<AdrUpstream>,
@@ -86,8 +85,8 @@ pub struct Wiring {
 }
 
 /// PHASE 3. TLS, the bootstrap token, the ADR-0523 watch set, and the dials:
-/// seven always, and `wiki`, `queue`, `audit`, `adr` and `recall` when the
-/// deployment configured them (ADR-1851).
+/// eight always, and `wiki`, `queue`, `adr` and `recall` when the deployment
+/// configured them (ADR-1851).
 ///
 /// ONE PHASE AND NOT TWO, because the watch set is assembled from the same TLS
 /// configuration the dials use and must be built from what was RESOLVED rather

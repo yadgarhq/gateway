@@ -47,6 +47,8 @@ fn answer() -> RecallResponse {
             score: 0.75,
             provider: "memory".into(),
             tags: vec![],
+            anchor: String::new(),
+            heading_path: vec![],
         }],
         degraded_providers: vec!["wiki".into()],
         reranked: true,

@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use crate::pb::yadgar::block::v1::{Ambiguous, Block, BlockSummary};
 use crate::pb::yadgar::blockapi::v1::block_service_server::{BlockService, BlockServiceServer};
 use crate::pb::yadgar::blockapi::v1::*;
-use crate::pb::yadgar::common::v1::{Level, Meta, Scope};
+use crate::pb::yadgar::common::v1::{Level, Meta, Origin, Scope};
 use crate::tools::{self, Output, ToolError};
 use crate::upstream::{hang, BlockUpstream, MemoryUpstream, TaskUpstream};
 
@@ -140,6 +140,8 @@ impl BlockService for Stub {
                     updated_at: None,
                     project: "acme/web".into(),
                     shadowed: true,
+                    shadowed_by: Level::System as i32,
+                    origin: Origin::User as i32,
                 }],
                 next_page_token: self.next.clone(),
             },
@@ -165,6 +167,15 @@ impl BlockService for Stub {
     ) -> Result<tonic::Response<RemoveBlockResponse>, tonic::Status> {
         self.seen.removes.lock().unwrap().push(request.into_inner());
         self.answer("RemoveBlock", RemoveBlockResponse {})
+    }
+
+    async fn sync_blocks(
+        &self,
+        _: tonic::Request<SyncBlocksRequest>,
+    ) -> Result<tonic::Response<SyncBlocksResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "the gateway never syncs blocks",
+        ))
     }
 }
 

@@ -23,7 +23,7 @@ use crate::pb::yadgar::agentpromptapi::v1::agent_prompt_service_server::{
     AgentPromptService, AgentPromptServiceServer,
 };
 use crate::pb::yadgar::agentpromptapi::v1::*;
-use crate::pb::yadgar::common::v1::{Level, Meta, Scope};
+use crate::pb::yadgar::common::v1::{Level, Meta, Origin, Scope};
 use crate::tools::{self, Output, ToolError};
 use crate::upstream::{hang, AgentPromptUpstream, BlockUpstream, MemoryUpstream, TaskUpstream};
 
@@ -125,6 +125,8 @@ impl AgentPromptService for Stub {
                 composes: vec!["recall-first".into()],
                 content_bytes: self.content.len() as u32,
                 content_sha256: digest.to_vec(),
+                origin: Origin::Governed as i32,
+                shadowed_by: Level::Unspecified as i32,
             }),
         };
         self.answer("ReadAgentPrompt", ok)
@@ -146,6 +148,7 @@ impl AgentPromptService for Stub {
                 content_bytes: 812,
                 updated_at: None,
                 shadowed: true,
+                origin: Origin::User as i32,
             }],
             next_page_token: "t2".into(),
         };
@@ -213,6 +216,15 @@ impl AgentPromptService for Stub {
             }],
         };
         self.answer("ComposePrelude", ok)
+    }
+
+    async fn sync_agent_prompts(
+        &self,
+        _: tonic::Request<SyncAgentPromptsRequest>,
+    ) -> Result<tonic::Response<SyncAgentPromptsResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "the gateway never syncs agent prompts",
+        ))
     }
 }
 

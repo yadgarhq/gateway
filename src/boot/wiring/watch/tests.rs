@@ -10,7 +10,6 @@ use yadgar_gateway::rotate::{Configuration, GatewayDocument};
 use yadgar_gateway::upstream::{self, UpstreamTls};
 
 use super::super::adr::Adr;
-use super::super::audit::Audit;
 use super::super::queue::Queue;
 use super::super::recall::Recall;
 use super::super::upstreams::Transports;
@@ -49,7 +48,6 @@ fn paths(prefix: &str) -> Vec<PathBuf> {
 struct Optional {
     wiki: bool,
     queue: bool,
-    audit: bool,
     adr: bool,
     recall: bool,
 }
@@ -69,9 +67,7 @@ fn transports(on: Optional) -> Transports {
             .then(|| Queue::with_tls(Some(tls(upstream::QUEUE)))),
         block: Some(tls(upstream::BLOCK)),
         agent_prompt: Some(tls(upstream::AGENT_PROMPT)),
-        audit: on.audit.then(|| Audit {
-            tls: Some(tls(upstream::AUDIT)),
-        }),
+        audit: Some(tls(upstream::AUDIT)),
         adr: on.adr.then(|| Adr {
             tls: Some(tls(upstream::ADR)),
         }),
@@ -108,7 +104,6 @@ fn every_slot_lands_in_its_own_position() {
     let all = Optional {
         wiki: true,
         queue: true,
-        audit: true,
         adr: true,
         recall: true,
     };
@@ -135,18 +130,18 @@ fn every_slot_lands_in_its_own_position() {
     assert_eq!(&got[..want.len()], want.as_slice());
 }
 
-/// Every combination of the five optional hops: a configured hop's paths are
+/// Every combination of the four optional hops: a configured hop's paths are
 /// watched, and an unconfigured hop's paths are not. A `None` where
 /// `tls.wiki...and_then(..)` belongs turns the matching combinations red.
+/// `audit` is required since ADR-1851 step 3, so it is always watched.
 #[test]
 fn each_optional_hop_is_watched_exactly_when_configured() {
-    for bits in 0..32u8 {
+    for bits in 0..16u8 {
         let on = Optional {
             wiki: bits & 1 != 0,
             queue: bits & 2 != 0,
-            audit: bits & 4 != 0,
-            adr: bits & 8 != 0,
-            recall: bits & 16 != 0,
+            adr: bits & 4 != 0,
+            recall: bits & 8 != 0,
         };
         let got = watched(&transports(on), false);
 
@@ -165,9 +160,7 @@ fn each_optional_hop_is_watched_exactly_when_configured() {
         }
         order.push(upstream::BLOCK);
         order.push(upstream::AGENT_PROMPT);
-        if on.audit {
-            order.push(upstream::AUDIT);
-        }
+        order.push(upstream::AUDIT);
         if on.adr {
             order.push(upstream::ADR);
         }
@@ -180,10 +173,9 @@ fn each_optional_hop_is_watched_exactly_when_configured() {
         assert_eq!(
             &got[..want.len()],
             want.as_slice(),
-            "wiki={} queue={} audit={} adr={} recall={}",
+            "wiki={} queue={} adr={} recall={}",
             on.wiki,
             on.queue,
-            on.audit,
             on.adr,
             on.recall
         );
@@ -196,13 +188,11 @@ fn an_optional_hop_without_tls_adds_no_paths() {
     let mut t = transports(Optional {
         wiki: true,
         queue: true,
-        audit: true,
         adr: true,
         recall: true,
     });
     t.wiki = Some(Wiki { tls: None });
     t.queue = Some(Queue::with_tls(None));
-    t.audit = Some(Audit { tls: None });
     t.adr = Some(Adr { tls: None });
     t.recall = Some(Recall {
         tls: None,
@@ -213,7 +203,6 @@ fn an_optional_hop_without_tls_adds_no_paths() {
     let leaked: Vec<_> = [
         upstream::WIKI,
         upstream::QUEUE,
-        upstream::AUDIT,
         upstream::ADR,
         upstream::RECALL,
     ]

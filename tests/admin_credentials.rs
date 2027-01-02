@@ -229,7 +229,10 @@ async fn gateway(is_admin: bool, answer: Answer) -> (Arc<AppState>, Log) {
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
-        audit: None,
+        audit: yadgar_gateway::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         adr: None,
         recall: None,
         queue: None,

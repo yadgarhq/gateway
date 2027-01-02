@@ -64,6 +64,8 @@ def overlay(nats_tls, identity: bool = True) -> dict:
     body["block"]["host"] = "block"
     # `agentPrompt` is required since ADR-1851 step 3: host, port and switch.
     body["agentPrompt"] = {"host": "agent-prompt", "port": 50052, "tls": {"enabled": False}}
+    # `audit` is required since ADR-1851 step 3, as `agentPrompt` is.
+    body["audit"] = {"host": "audit", "port": 50052, "tls": {"enabled": False}}
     body["nats"] = {"tls": nats_tls}
     if identity:
         body["clientCertificate"] = {"secret": SECRET}

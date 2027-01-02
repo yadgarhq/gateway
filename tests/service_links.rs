@@ -73,14 +73,6 @@ fn an_injected_wiki_port_alone_leaves_the_wiki_off() {
     boots_with_hop_off("WIKI", "50051", "wiki");
 }
 
-/// Audit AU10: AU6 deploys a Service named `audit`, so once the parent ships
-/// it every new gateway pod carries `AUDIT_PORT=tcp://…` and no `AUDIT_HOST`.
-/// That must leave the hop off, never refuse the boot.
-#[test]
-fn an_injected_audit_port_alone_leaves_the_audit_off() {
-    boots_with_hop_off("AUDIT", "50052", "audit");
-}
-
 /// Adr S7: a Service named `adr` puts `ADR_PORT=tcp://…` and no `ADR_HOST`
 /// into every new gateway pod. That must leave the hop off, never refuse the
 /// boot.
@@ -104,7 +96,6 @@ fn a_plain_port_alone_refuses_boot_naming_the_host() {
     for (port, host) in [
         ("QUEUE_PORT", "QUEUE_HOST"),
         ("WIKI_PORT", "WIKI_HOST"),
-        ("AUDIT_PORT", "AUDIT_HOST"),
         ("ADR_PORT", "ADR_HOST"),
     ] {
         let mut vars = cleartext_env();
@@ -210,5 +201,25 @@ fn a_host_with_an_injected_block_port_refuses_boot() {
     assert!(
         line.contains("BLOCK_PORT is not a port number"),
         "the refusal must name BLOCK_PORT: {line}"
+    );
+}
+
+/// `audit` is a required hop since ADR-1851 step 3 (yaadgaar #1306), so the
+/// "hop off" case above is gone for it and the block collision applies: the
+/// Service named `audit` injects `AUDIT_PORT=tcp://<ip>:50052`, and the chart's
+/// explicit value normally overrides it. If the injected value did reach the
+/// gateway beside a configured `AUDIT_HOST`, the boot refuses naming the
+/// variable.
+#[test]
+fn a_host_with_an_injected_audit_port_refuses_boot() {
+    let mut vars: Vec<(&str, &str)> = cleartext_env()
+        .into_iter()
+        .filter(|(k, _)| *k != "AUDIT_PORT")
+        .collect();
+    vars.push(("AUDIT_PORT", "tcp://10.0.0.1:50052"));
+    let line = refusal(&vars);
+    assert!(
+        line.contains("AUDIT_PORT is not a port number"),
+        "the refusal must name AUDIT_PORT: {line}"
     );
 }

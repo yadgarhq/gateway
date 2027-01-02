@@ -1,5 +1,5 @@
-//! The OPTIONAL upstreams (ADR-1851 step 1): `wiki`, `queue`, `audit`, `adr`
-//! and `recall`, each held as an `Option` where the deployment may configure
+//! The OPTIONAL upstreams (ADR-1851 step 1): `wiki`, `queue`, `adr` and
+//! `recall`, each held as an `Option` where the deployment may configure
 //! none, and each dialled only when it did.
 //!
 //! Split out of [`super`] by recall R5 for the 500-line ceiling, along the one
@@ -24,12 +24,7 @@ pub type WikiUpstream = Upstream;
 /// default.
 pub type QueueUpstream = Upstream;
 
-/// The `audit` upstream (audit AU10). Optional, as `wiki` is: `None` where it
-/// is held means the deployment configured no audit, and
-/// `POST /admin/auth-events` answers 503 without a dial.
-pub type AuditUpstream = Upstream;
-
-/// The `adr` upstream (adr S7). Optional, as `audit` is: `None` where it is
+/// The `adr` upstream (adr S7). Optional, as `wiki` is: `None` where it is
 /// held means the deployment configured no adr, and the five adr tools are not
 /// offered.
 pub type AdrUpstream = Upstream;
@@ -69,23 +64,8 @@ pub async fn connect_queue(
     dial(host, port, tls, timeout).await
 }
 
-/// Connect to `audit`, the audit module's logic tier (audit AU10).
-///
-/// **LAZY, FOR `project`'s REASON**: an absent `audit` must cost
-/// `POST /admin/auth-events` a 503, never a gateway that does not boot.
-/// Called only when the deployment configured an audit at all (ADR-1851);
-/// what fails the boot then is what fails it for the others.
-pub async fn connect_audit(
-    host: &str,
-    port: u16,
-    tls: Option<&UpstreamTls>,
-    timeout: Duration,
-) -> Result<Channel, yadgar_dial::BalanceError> {
-    dial(host, port, tls, timeout).await
-}
-
 /// Connect to `adr`, the adr module's logic tier (adr S7). Lazy, and called
-/// only when the deployment configured an adr, as [`connect_audit`] is: an
+/// only when the deployment configured an adr, as [`connect_wiki`] is: an
 /// absent `adr` costs the five adr tools a tool error, never the boot.
 pub async fn connect_adr(
     host: &str,
