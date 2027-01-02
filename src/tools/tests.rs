@@ -277,6 +277,8 @@ fn find_tasks_reports_how_many_tasks_it_returned() {
         FindTasksResponse {
             tasks: vec![Task::default(), Task::default(), Task::default()],
             next_page_token: "next".into(),
+            tag_rows: vec![],
+            warnings: vec![],
         },
         find::Fields::Full,
         "",
@@ -799,6 +801,7 @@ fn a_full_task() -> crate::pb::yadgar::task::v1::Task {
         status: TaskStatus::Open as i32,
         tags: vec!["ledger-1789".into()],
         links: vec!["L1789".into()],
+        tag_ids: vec![],
     }
 }
 
@@ -809,6 +812,8 @@ fn the_summary_shape_carries_no_body_tags_or_links() {
         FindTasksResponse {
             tasks: vec![a_full_task()],
             next_page_token: String::new(),
+            tag_rows: vec![],
+            warnings: vec![],
         },
         find::Fields::Summary,
         "",
@@ -957,6 +962,8 @@ fn the_index_shape_carries_only_number_status_and_title() {
         FindTasksResponse {
             tasks: vec![a_full_task()],
             next_page_token: "page-2".into(),
+            tag_rows: vec![],
+            warnings: vec![],
         },
         find::Fields::Index,
         "",
@@ -1002,6 +1009,8 @@ fn an_index_row_from_another_project_carries_its_project_id() {
                 in_project("yadgar:project:gone", 2),
             ],
             next_page_token: String::new(),
+            tag_rows: vec![],
+            warnings: vec![],
         },
         find::Fields::Index,
         "yadgar:project:p",

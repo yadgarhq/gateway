@@ -213,8 +213,11 @@ impl TaskService for FakeTask {
                 status: TaskStatus::Blocked as i32,
                 tags: vec!["ledger-1789".into()],
                 links: vec!["L1789".into()],
+                tag_ids: vec![],
             }],
             next_page_token: String::new(),
+            tag_rows: vec![],
+            warnings: vec![],
         }))
     }
 

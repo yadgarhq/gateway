@@ -105,6 +105,8 @@ impl TaskService for FakeTask {
         let project = if key == CHILD_TASK { REPO } else { SUB };
         Ok(tonic::Response::new(ReadTaskResponse {
             task: Some(task_in(project, &key, 1)),
+            tag_rows: vec![],
+            warnings: vec![],
         }))
     }
 
@@ -125,6 +127,8 @@ impl TaskService for FakeTask {
                 .map(|(n, id)| task_in(id, &format!("yadgar:task:{n}"), 7))
                 .collect(),
             next_page_token: String::new(),
+            tag_rows: vec![],
+            warnings: vec![],
         }))
     }
 
