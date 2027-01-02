@@ -471,59 +471,47 @@ fn an_unparsable_agent_prompt_port_names_the_variable() {
     );
 }
 
-/// The four variables of a configured audit (audit AU10): every one valid,
-/// port 1 where nothing listens.
-fn with_audit() -> Vec<(&'static str, &'static str)> {
-    let mut vars = cleartext_env();
-    vars.extend([
-        ("AUDIT_HOST", "127.0.0.1"),
-        ("AUDIT_PORT", "1"),
-        ("AUDIT_REQUEST_TIMEOUT_SECONDS", "16"),
-        ("AUDIT_TLS_ENABLED", "0"),
-    ]);
-    vars
-}
-
-/// Audit AU10, ADR-1851 step 1: with no `AUDIT_*` variable at all the
-/// gateway boots, says it has no audit, and dials none. No estate sets
-/// `AUDIT_HOST` yet, so this is the live gateway's next boot.
-/// `/admin/auth-events` then answers 503 (`src/http/admin/tests/auth_events.rs`).
+/// Audit, ADR-1851 step 3: `AUDIT_HOST`, `AUDIT_PORT` and
+/// `AUDIT_REQUEST_TIMEOUT_SECONDS` are `env_required` as the agent-prompt
+/// variables are, and `AUDIT_TLS_ENABLED` is required as every hop's switch
+/// is. Each case drops ONE variable from the full set `cleartext_env` carries,
+/// so the refusal is known to name THAT variable.
 #[test]
-fn a_gateway_with_no_audit_variable_boots_without_one() {
-    let vars = cleartext_env();
-    assert!(vars.iter().all(|(k, _)| !k.starts_with("AUDIT_")));
-    let mut gateway = Booted::start(&vars);
-    gateway.wait_for_line("the no-audit line", BOOT_DEADLINE, |l| {
-        l.contains("no audit configured")
-    });
-    gateway.wait_until_listening();
-    assert!(
-        !gateway
-            .seen()
-            .iter()
-            .any(|l| l.contains("audit channel ready")),
-        "no audit is dialled"
-    );
-    gateway.terminate();
-}
-
-/// Audit AU10: once `AUDIT_HOST` or `AUDIT_PORT` is set, each of the four is
-/// required, and the boot fails naming the one missing. Each case drops ONE
-/// variable from a full set.
-#[test]
-fn a_half_configured_audit_refuses_boot_naming_the_missing_variable() {
+fn an_absent_audit_variable_refuses_boot_naming_it() {
     for var in [
         "AUDIT_HOST",
         "AUDIT_PORT",
         "AUDIT_REQUEST_TIMEOUT_SECONDS",
         "AUDIT_TLS_ENABLED",
     ] {
-        let mut vars = with_audit();
+        let mut vars = cleartext_env();
+        assert!(
+            vars.iter().any(|(k, _)| *k == var),
+            "{var} is in the base set"
+        );
         vars.retain(|(k, _)| *k != var);
         let (status, stderr) = run_to_exit(&vars);
         let line = refusal_line(status, &stderr);
-        assert!(line.contains(var), "the refusal must name {var}: {line}");
+        assert!(
+            line.contains(var) && line.to_ascii_uppercase().contains("NOT SET"),
+            "the refusal must name {var}: {line}"
+        );
     }
+}
+
+/// Audit, ADR-1851 step 3: a gateway with no `AUDIT_HOST` no longer boots
+/// without the hop, and one with neither host nor port (the keys a values file
+/// that stated no `audit.host` would have left out) is refused naming the host.
+#[test]
+fn a_gateway_with_no_audit_host_or_port_refuses_boot_naming_the_host() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AUDIT_HOST" && *k != "AUDIT_PORT");
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("AUDIT_HOST") && line.to_ascii_uppercase().contains("NOT SET"),
+        "the refusal must name AUDIT_HOST: {line}"
+    );
 }
 
 /// Audit AU10: `AUDIT_HOST` and `AUDIT_PORT` name an address where nothing
@@ -531,7 +519,11 @@ fn a_half_configured_audit_refuses_boot_naming_the_missing_variable() {
 /// The 503 that follows is pinned in `src/http/admin/tests/auth_events.rs`.
 #[test]
 fn an_audit_that_nothing_answers_does_not_stop_the_boot() {
-    let mut gateway = Booted::start(&with_audit());
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AUDIT_PORT");
+    // Port 1: nothing listens there, and a refusal is immediate.
+    vars.push(("AUDIT_PORT", "1"));
+    let mut gateway = Booted::start(&vars);
     let line = gateway.wait_for_line("the audit channel line", BOOT_DEADLINE, |l| {
         l.contains("audit channel ready")
     });
@@ -541,6 +533,20 @@ fn an_audit_that_nothing_answers_does_not_stop_the_boot() {
     );
     gateway.wait_until_listening();
     gateway.terminate();
+}
+
+/// `AUDIT_PORT` is parsed as every other upstream port is.
+#[test]
+fn an_unparsable_audit_port_names_the_variable() {
+    let mut vars = cleartext_env();
+    vars.retain(|(k, _)| *k != "AUDIT_PORT");
+    vars.push(("AUDIT_PORT", "abc"));
+    let (status, stderr) = run_to_exit(&vars);
+    let line = refusal_line(status, &stderr);
+    assert!(
+        line.contains("AUDIT_PORT is not a port number"),
+        "the refusal must name the variable: {line}"
+    );
 }
 
 /// The four variables of a configured adr (adr S7): every one valid, port 1

@@ -25,8 +25,8 @@ mod optional;
 mod tls;
 
 pub use optional::{
-    connect_adr, connect_audit, connect_queue, connect_recall, connect_wiki, AdrUpstream,
-    AuditUpstream, QueueUpstream, RecallUpstream, WikiUpstream,
+    connect_adr, connect_queue, connect_recall, connect_wiki, AdrUpstream, QueueUpstream,
+    RecallUpstream, WikiUpstream,
 };
 
 /// One upstream channel and the bound on one RPC over it.
@@ -154,6 +154,10 @@ pub type BlockUpstream = Upstream;
 /// The `agent-prompt` upstream (agent-prompt AP6). Required since ADR-1851
 /// step 3, as `block` is.
 pub type AgentPromptUpstream = Upstream;
+
+/// The `audit` upstream (audit AU10). Required since ADR-1851 step 3, as
+/// `agent-prompt` is (yaadgaar #1306).
+pub type AuditUpstream = Upstream;
 
 /// Connect to the `task` logic service, balancing across its replicas.
 ///
@@ -371,6 +375,21 @@ pub async fn connect_block(
 /// Called only when the deployment configured an agent-prompt at all
 /// (ADR-1851); what fails the boot then is what fails it for the others.
 pub async fn connect_agent_prompt(
+    host: &str,
+    port: u16,
+    tls: Option<&UpstreamTls>,
+    timeout: Duration,
+) -> Result<Channel, yadgar_dial::BalanceError> {
+    dial(host, port, tls, timeout).await
+}
+
+/// Connect to `audit`, the audit module's logic tier (audit AU10).
+///
+/// **LAZY, FOR `project`'s REASON**: an absent `audit` must cost
+/// `POST /admin/auth-events` a 503, never a gateway that does not boot.
+/// Required since ADR-1851 step 3, so every boot dials it; what fails the boot
+/// is what fails it for the others.
+pub async fn connect_audit(
     host: &str,
     port: u16,
     tls: Option<&UpstreamTls>,

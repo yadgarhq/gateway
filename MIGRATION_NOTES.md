@@ -9,6 +9,43 @@
 > hook Jobs that create `valkey-password`, `nats-auth-gateway` and
 > `admin-bootstrap-token`). Checked at `argocd` a97616a and `platform` f41f081.
 
+## The `audit` keys are required (audit AU10, ADR-1851 step 3, yaadgaar #1306)
+
+**Breaking for every values file.** `audit.host`, `audit.port` and
+`audit.tls.enabled` have no chart default and are required, and
+`audit.tls.caSecret` is required whenever `audit.tls.enabled` is `true`:
+
+- `audit.tls.enabled` is schema-`required` (ADR-0845), as
+  `agentPrompt.tls.enabled` is. Absent fails `helm template` with the schema
+  refusal, or with `audit.tls.enabled must be set to true or false; it renders
+AUDIT_TLS_ENABLED`.
+- `audit.host` (ADR-0705 R-c) is template-`required`. Absent fails with
+  `audit.host names the audit service POST /admin/auth-events reads from`.
+- `audit.port` is template-`required`, with no default. Absent fails with
+  `audit.port names the port of the audit service`.
+- `audit.tls.caSecret` (ADR-0705 R-a) is template-`required` whenever
+  `audit.tls.enabled` is `true`.
+
+What changes in the binary:
+
+- The boot refuses a missing `AUDIT_HOST`, `AUDIT_PORT`,
+  `AUDIT_REQUEST_TIMEOUT_SECONDS` or `AUDIT_TLS_ENABLED`, naming it. A
+  service-link `AUDIT_PORT` (`tcp://...`) is no longer set aside: it is an
+  unparsable port. The boot no longer logs `no audit configured`.
+- `POST /admin/auth-events` always dials `audit`. An unreachable `audit` is
+  still the opaque `503` (the dial is lazy, ADR-0532).
+
+What to do:
+
+- **This is step 3 of ADR-1851.** The parent chart states the keys
+  (`yadgarhq/chart` chart#194, v0.98.12: `gateway.audit {host: audit, port:
+50052, tls: {enabled: true, caSecret: audit-tls}}`) and `yadgarhq/argocd`
+  states the same block (argocd#419, a91b9a9; live at parent 0.104.69 with
+  `audit channel ready`), so pinning this release needs no further values
+  change there.
+- **Any other consumer states the keys BEFORE the pin moves.** An image run
+  outside this chart must set the four variables above.
+
 ## The optional recall upstream and the `recall` tool (recall R5, yaadgaar #774)
 
 **Not breaking.** A values file that does not state `recall.host` renders
@@ -184,7 +221,7 @@ What to do:
   absent one costs the seven tools a tool error, and
   `DialUpstreamNeverResolved{upstream="agent-prompt"}` fires.
 
-## `POST /admin/auth-events` and the optional audit upstream (audit AU10, yaadgaar #851)
+## `POST /admin/auth-events` and the optional audit upstream (audit AU10, yaadgaar #851; required since ADR-1851 step 3, see the entry above)
 
 **Not breaking.** A values file that does not state `audit.host` renders
 exactly as before plus one inert default block (`audit.requestTimeoutSeconds`,

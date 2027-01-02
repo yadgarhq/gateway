@@ -254,17 +254,15 @@ fn audit_takes_the_task_range_and_ships_16() {
     assert_eq!(set, ["16"], "audit.requestTimeoutSeconds must be 16");
 }
 
-/// Audit AU10, ADR-1851 step 1 (the deploy-safety override of the plan's
-/// "`audit.tls.enabled` is a `required` boolean"): a boolean that is NOT
-/// required yet. The template requires it only once `audit.host` is set.
+/// Audit AU10, ADR-1851 step 3 (the plan's "`audit.tls.enabled` is a
+/// `required` boolean"): `audit.tls.enabled` is a boolean and is REQUIRED with
+/// no chart default (ADR-0845), as `agentPrompt.tls.enabled` is.
 #[test]
-fn audit_tls_enabled_is_an_optional_boolean() {
+fn audit_tls_enabled_is_a_required_boolean() {
     let schema = schema();
     let tls = &schema["properties"]["audit"]["properties"]["tls"];
     assert_eq!(tls["properties"]["enabled"]["type"], "boolean");
-    assert!(!tls["required"]
-        .as_array()
-        .is_some_and(|r| r.iter().any(|k| k == "enabled")));
+    assert_eq!(tls["required"], serde_json::json!(["enabled"]));
 }
 
 /// Adr S7: `adr.requestTimeoutSeconds` is an integer, 14..=18, exactly

@@ -88,8 +88,8 @@ pub(super) fn routes() -> Router<Arc<AppState>> {
         )
         // Audit AU10 (ADR-1698 AQ4): the authentication trail, `audit`'s only
         // caller here. Above the layer and out of `tools::SERVED`, like the
-        // nine above it. Registered whether or not an audit is configured, so
-        // the 405 and the body limit hold either way (ADR-1851).
+        // nine above it. `audit` is required since ADR-1851 step 3; an
+        // unreachable one costs this route the opaque 503, nothing else.
         .route(
             "/admin/auth-events",
             post(auth_events::admin_auth_events).fallback(method_not_allowed),

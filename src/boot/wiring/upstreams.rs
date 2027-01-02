@@ -1,7 +1,7 @@
 //! The twelve gRPC upstreams: `task`, `iam`, `project`, `tag`, `memory` here,
-//! `block` in [`super::block`] (block B6) and `agent-prompt` in
-//! [`super::agent_prompt`], and the optional `wiki` (`super::wiki`), `queue`
-//! (`super::queue`), `audit` (`super::audit`), `adr` (`super::adr`) and
+//! `block` in [`super::block`] (block B6), `agent-prompt` in
+//! [`super::agent_prompt`] and `audit` in [`super::audit`], and the optional
+//! `wiki` (`super::wiki`), `queue` (`super::queue`), `adr` (`super::adr`) and
 //! `recall` (`super::recall`), all
 //! collected in [`Dialled`].
 //!
@@ -46,8 +46,7 @@ pub struct Transports {
     pub queue: Option<super::queue::Queue>,
     pub block: Option<upstream::UpstreamTls>,
     pub agent_prompt: Option<upstream::UpstreamTls>,
-    /// `None` when no audit is configured (ADR-1851); see `super::audit`.
-    pub audit: Option<super::audit::Audit>,
+    pub audit: Option<upstream::UpstreamTls>,
     /// `None` when no adr is configured (ADR-1851); see `super::adr`.
     pub adr: Option<super::adr::Adr>,
     /// `None` when no recall is configured (ADR-1851); see `super::recall`.
@@ -84,7 +83,7 @@ pub struct Dialled {
     pub queue: Option<yadgar_gateway::http::Notices>,
     pub block: BlockUpstream,
     pub agent_prompt: AgentPromptUpstream,
-    pub audit: Option<AuditUpstream>,
+    pub audit: AuditUpstream,
     pub adr: Option<AdrUpstream>,
     pub recall: Option<super::recall::Dialled>,
 }
@@ -106,8 +105,9 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
     Ok((host, port, timeout))
 }
 
-/// Dial the upstreams: seven always (`task`, `iam`, `project`, `tag`, `memory`,
-/// `block` and `agent-prompt`), and `wiki`, `queue` and `audit` when configured.
+/// Dial the upstreams: eight always (`task`, `iam`, `project`, `tag`, `memory`,
+/// `block`, `agent-prompt` and `audit`), and `wiki`, `queue`, `adr` and
+/// `recall` when configured.
 ///
 /// **EVERY DIAL IS LAZY** (ADR-0532, `dial` v0.2.0): each seeds the
 /// balancer with the NAME and returns a channel, so an absent upstream costs a
@@ -149,7 +149,8 @@ pub(super) fn address(prefix: &'static str) -> Result<(String, u16, Duration), B
 ///   reached only from the seven agent-prompt tools, and always dialled
 ///   (`super::agent_prompt`; ADR-1851 step 3).
 /// - `audit`: the audit module's logic tier (audit AU10), reached only from
-///   `POST /admin/auth-events`, and dialled only when configured (ADR-1851).
+///   `POST /admin/auth-events`, and always dialled (`super::audit`; ADR-1851
+///   step 3).
 pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let (host, port, timeout) = address("TASK")?;
     let task = upstream::connect_task_bounded(&host, port, tls.task.as_ref(), timeout)
@@ -216,7 +217,8 @@ pub async fn upstreams(tls: &Transports) -> Result<Dialled, Boxed> {
     let block = super::block::dial(&tls.block).await?;
     // THE NINTH (agent-prompt AP6, required since ADR-1851 step 3), likewise.
     let agent_prompt = super::agent_prompt::dial(&tls.agent_prompt).await?;
-    let audit = super::audit::dial(tls.audit.as_ref(), address).await?;
+    // THE TENTH (audit AU10, required since ADR-1851 step 3), likewise.
+    let audit = super::audit::dial(&tls.audit).await?;
     let adr = super::adr::dial(tls.adr.as_ref(), address).await?;
     let recall = super::recall::dial(tls.recall.as_ref(), address).await?;
 

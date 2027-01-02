@@ -73,7 +73,7 @@ pub fn inputs(
         tls.queue.as_ref().and_then(|q| q.tls.as_ref()),
         tls.block.as_ref(),
         tls.agent_prompt.as_ref(),
-        tls.audit.as_ref().and_then(|a| a.tls.as_ref()),
+        tls.audit.as_ref(),
         tls.adr.as_ref().and_then(|a| a.tls.as_ref()),
         tls.recall.as_ref().and_then(|r| r.tls.as_ref()),
         broker.as_ref(),

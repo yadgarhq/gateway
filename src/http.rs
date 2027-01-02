@@ -217,9 +217,9 @@ pub struct AppState {
     pub agent_prompt: crate::upstream::AgentPromptUpstream,
     /// The `audit` logic service (audit AU10). Reached ONLY by
     /// `POST /admin/auth-events`, behind an attested administrator; no MCP tool
-    /// calls it (ADR-0492). `None` when the deployment set no `AUDIT_HOST`
-    /// (ADR-1851): the route then answers 503 and dials nothing.
-    pub audit: Option<crate::upstream::AuditUpstream>,
+    /// calls it (ADR-0492). Required since ADR-1851 step 3, as `agent_prompt`
+    /// is; an unreachable `audit` costs that route the opaque 503.
+    pub audit: crate::upstream::AuditUpstream,
     /// The `adr` logic service (adr S7). Reached ONLY by the five adr tools,
     /// through `tools::call`. `None` when the deployment set no `ADR_HOST`
     /// (ADR-1851): the five tools are then not offered at all.

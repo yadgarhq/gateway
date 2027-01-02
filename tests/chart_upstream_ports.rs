@@ -242,16 +242,16 @@ fn agent_prompt_ships_no_default_host_or_port() {
     }
 }
 
-/// Audit AU10, ADR-1851 step 1 (the deploy-safety override of the plan's
-/// "`audit.port` is `50052`"): `audit` ships NO default host and NO default
-/// port, as `agentPrompt`, so a values file with no `audit.host` renders
-/// nothing for it. The operator states `audit.port: 50052`, the module port,
-/// with the host (MIGRATION_NOTES.md).
+/// Audit AU10 (the plan's "`audit.port` is `50052`", kept as no default):
+/// `audit` ships NO default host and NO default port, as `agentPrompt`. Since
+/// ADR-1851 step 3 both are template-`required`, so a values file with no
+/// `audit.host` or `audit.port` fails to render. The operator states
+/// `audit.port: 50052`, the module port, with the host (MIGRATION_NOTES.md).
 #[test]
 fn audit_ships_no_default_host_or_port() {
     assert!(
         !upstreams().contains_key("audit"),
-        "audit has a default port; ADR-1851 step 1 forbids it"
+        "audit has a default port; ADR-0705 lists none (required, no default)"
     );
     let children = children_of("audit");
     assert!(

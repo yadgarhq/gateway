@@ -13,10 +13,10 @@
 //! 4. The `audit` call, bounded by `audit.requestTimeoutSeconds` and stated to
 //!    `audit` as `grpc-timeout` (ADR-1019).
 //!
-//! **OPTIONAL HOP (ADR-1851 step 1).** With no `AUDIT_HOST`/`AUDIT_PORT`,
-//! `AppState.audit` is `None` and step 4 answers the opaque 503 that an
-//! unreachable `audit` answers, with nothing dialled. Steps 1-3 run first, so
-//! a caller who is not an administrator cannot tell whether an audit exists.
+//! **REQUIRED HOP (ADR-1851 step 3, yaadgaar #1306).** `AppState.audit` is
+//! always a lazy channel; an unreachable `audit` makes step 4 answer the
+//! opaque 503. Steps 1-3 run first, so a caller who is not an administrator
+//! cannot tell whether `audit` answers.
 //!
 //! **EVERY `audit` REFUSAL IS `admin_failure`'s** (ADR-0927): this route is not
 //! an MCP tool, so the tool reason path (`REASON_TOKENS`) does not apply.
@@ -162,7 +162,7 @@ fn answer(resp: ListAuthEventsResponse) -> (String, u32) {
     (Value::Object(out).to_string(), rows)
 }
 
-/// The opaque 503: no `audit` configured, or one that stalled past its bound.
+/// The opaque 503: an `audit` that stalled past its bound.
 fn unavailable(call: Call, why: &'static str) -> Response {
     tracing::warn!(endpoint = ADMIN_AUTH_EVENTS, "{why}");
     call.fail("UNAVAILABLE");
@@ -216,13 +216,7 @@ pub(in crate::http) async fn admin_auth_events(
             );
         }
     };
-    let Some(audit) = state.audit.as_ref() else {
-        return unavailable(
-            call,
-            "no audit configured (AUDIT_HOST and AUDIT_PORT unset), so /admin/auth-events \
-             cannot be served",
-        );
-    };
+    let audit = &state.audit;
     let mut client = AuditServiceClient::new(crate::upstream::request_id::carrying(
         audit.channel(),
         &request_id,
