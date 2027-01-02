@@ -173,9 +173,9 @@ nil here and is refused too.
 {{- if and (kindIs "map" $agentPrompt) (hasKey $agentPrompt "port") (not (kindIs "invalid" $agentPrompt.port)) }}
 {{- $checks = append $checks (dict "key" "agentPrompt.port" "value" $agentPrompt.port "min" 1 "max" 65535) }}
 {{- end }}
-{{- /* `audit.port` (audit AU10): checked as `agentPrompt.port` is, only when `audit.host` is set (ADR-1851). */}}
+{{- /* `audit.port` (audit AU10, required since ADR-1851 step 3): checked as `agentPrompt.port` is; `deployment.yaml`'s `required` refuses a render without it. */}}
 {{- $audit := .Values.audit | default dict }}
-{{- if and (kindIs "map" $audit) $audit.host (hasKey $audit "port") (not (kindIs "invalid" $audit.port)) }}
+{{- if and (kindIs "map" $audit) (hasKey $audit "port") (not (kindIs "invalid" $audit.port)) }}
 {{- $checks = append $checks (dict "key" "audit.port" "value" $audit.port "min" 1 "max" 65535) }}
 {{- end }}
 {{- /* `adr.port` (adr S7): checked as `audit.port` is, only when `adr.host` is set (ADR-1851). */}}

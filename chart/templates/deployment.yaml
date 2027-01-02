@@ -17,6 +17,7 @@
 {{- if not (and (kindIs "map" .Values.memory.tls) (hasKey .Values.memory.tls "enabled") (kindIs "bool" .Values.memory.tls.enabled)) }}{{ fail "memory.tls.enabled must be set to true or false; it renders MEMORY_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.block.tls) (hasKey .Values.block.tls "enabled") (kindIs "bool" .Values.block.tls.enabled)) }}{{ fail "block.tls.enabled must be set to true or false; it renders BLOCK_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{- if not (and (kindIs "map" .Values.agentPrompt.tls) (hasKey .Values.agentPrompt.tls "enabled") (kindIs "bool" .Values.agentPrompt.tls.enabled)) }}{{ fail "agentPrompt.tls.enabled must be set to true or false; it renders AGENT_PROMPT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
+{{- if not (and (kindIs "map" .Values.audit.tls) (hasKey .Values.audit.tls "enabled") (kindIs "bool" .Values.audit.tls.enabled)) }}{{ fail "audit.tls.enabled must be set to true or false; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
 {{/*
   WIKI W6, THE OPTIONAL SIXTH HOP (ADR-1851 step 1, ADR-0845). Every `wiki.*`
   key is optional and `wiki.host` and `wiki.port` have no default, so a values
@@ -58,19 +59,16 @@
 {{- $agentPrompt := .Values.agentPrompt -}}
 {{- $agentPromptTls := $agentPrompt.tls.enabled -}}
 {{/*
-  AUDIT AU10, THE OPTIONAL TENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
-  `agentPrompt` was. Every `audit.*` key is optional and `audit.host` and
-  `audit.port` have no default, so a values file with no `audit.host` renders
-  nothing about `audit`: no AUDIT_* variable and no CA mount, and
-  `POST /admin/auth-events` then answers 503. Once `audit.host` is set,
-  `audit.tls.enabled` must be a bool and `audit.port` is required.
+  AUDIT AU10, THE TENTH HOP, REQUIRED SINCE ADR-1851 STEP 3, shaped as
+  `agentPrompt` is. Step 1 landed every `audit.*` key optional so the parent
+  chart could pin it before stating them; the parent chart (chart#194) and
+  argocd (argocd#419) now state them. `audit.host` and `audit.port` have no
+  default and are `required` below, `audit.tls.enabled` is checked above and
+  by the schema (ADR-0845), and `audit.tls.caSecret` is `required` when TLS
+  is on.
 */}}
-{{- $audit := .Values.audit | default dict -}}
-{{- $auditOn := and (kindIs "map" $audit) $audit.host -}}
-{{- $auditTlsStated := and (kindIs "map" $audit) (kindIs "map" $audit.tls) (hasKey $audit.tls "enabled") -}}
-{{- if and $auditTlsStated (not (kindIs "bool" $audit.tls.enabled)) }}{{ fail "audit.tls.enabled must be true or false; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{- if and $auditOn (not $auditTlsStated) }}{{ fail "audit.tls.enabled must be set to true or false whenever audit.host is set; it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)" }}{{ end }}
-{{- $auditTls := and $auditOn $audit.tls.enabled -}}
+{{- $audit := .Values.audit -}}
+{{- $auditTls := $audit.tls.enabled -}}
 {{/*
   ADR S7, THE OPTIONAL ELEVENTH HOP (ADR-1851 step 1, ADR-0845), shaped as
   `audit` is. Every `adr.*` key is optional and `adr.host` and `adr.port` have
@@ -753,17 +751,15 @@ spec:
               value: {{ $agentPrompt.tls.domain | quote }}
             {{- end }}
             {{- end }}
-            {{- if $auditOn }}
-            # THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth hop and the
-            # third optional hop (ADR-1851): where `POST /admin/auth-events` is
-            # sent, and nothing else. Rendered only when `audit.host` is set;
-            # without it the gateway reads no AUDIT_* variable and the route
-            # answers 503. The dial is lazy (ADR-0532), so an absent `audit`
-            # costs that route a 503.
+            # THE AUDIT MODULE'S LOGIC TIER (audit AU10), the tenth hop,
+            # required since ADR-1851 step 3: where `POST /admin/auth-events` is
+            # sent, and nothing else. The dial is lazy (ADR-0532), so an absent
+            # `audit` costs that route a 503. `audit.host` and `audit.port`
+            # have no chart default (ADR-0705 R-c), so both are `required` here.
             - name: AUDIT_HOST
-              value: {{ $audit.host | quote }}
+              value: {{ required "audit.host names the audit service POST /admin/auth-events reads from and has no default; see the chart's values.yaml" $audit.host | quote }}
             - name: AUDIT_PORT
-              value: {{ required "audit.port names the port of the audit service and has no default; set it (50052, the module port) whenever audit.host is set" .Values.audit.port | int64 | quote }}
+              value: {{ required "audit.port names the port of the audit service and has no default; set it (50052, the module port); see the chart's values.yaml" $audit.port | int64 | quote }}
             - name: AUDIT_REQUEST_TIMEOUT_SECONDS
               value: {{ required "audit.requestTimeoutSeconds is the per-request bound on the audit hop; see the chart's values.yaml" .Values.audit.requestTimeoutSeconds | quote }}
             - name: AUDIT_TLS_ENABLED
@@ -782,7 +778,6 @@ spec:
             {{- if $audit.tls.domain }}
             - name: AUDIT_TLS_DOMAIN
               value: {{ $audit.tls.domain | quote }}
-            {{- end }}
             {{- end }}
             {{- end }}
             {{- if $adrOn }}

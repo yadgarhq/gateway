@@ -145,7 +145,7 @@ async fn gateway_with(
     let mut state = state_with_upstreams(iam, task, Duration::from_secs(30));
     Arc::get_mut(&mut state)
         .expect("the state is not shared yet")
-        .audit = Some(crate::upstream::Upstream::new(audit, ceiling));
+        .audit = crate::upstream::Upstream::new(audit, ceiling);
     (state, log)
 }
 
@@ -340,10 +340,8 @@ async fn the_bootstrap_token_is_403_and_audit_is_not_called() {
     let audit = serve_audit(Answer::Serve, Arc::clone(&log));
     let bootstrapped = |audit: tonic::transport::Channel| {
         let mut state = state_bootstrapped(BOOTSTRAP_SECRET);
-        Arc::get_mut(&mut state).expect("not shared").audit = Some(crate::upstream::Upstream::new(
-            audit,
-            Duration::from_secs(16),
-        ));
+        Arc::get_mut(&mut state).expect("not shared").audit =
+            crate::upstream::Upstream::new(audit, Duration::from_secs(16));
         state
     };
     let right = admin_post(
@@ -426,18 +424,22 @@ async fn an_invalid_argument_or_unavailable_audit_answers_what_admin_failure_ren
 }
 
 // ---------------------------------------------------------------------------
-// Criterion 9 (ADR-1851 step 1): no audit, and an audit nothing answers.
+// Criterion 9 (ADR-1851 step 3): an audit nothing answers.
 // ---------------------------------------------------------------------------
 
-/// Both `AUDIT_HOST` and `AUDIT_PORT` unset: `AppState.audit` is `None`, and
-/// an administrator gets the opaque 503 with nothing dialled. Who may call
-/// is decided first, so the 401 and 403 do not depend on the hop.
+/// `AUDIT_HOST`/`AUDIT_PORT` point where nothing listens: the dial was lazy
+/// (ADR-0532), so the boot succeeded, and an administrator gets the opaque
+/// 503. Who may call is decided first, so the 401 and 400 do not depend on
+/// the hop.
 #[tokio::test]
-async fn with_no_audit_an_administrator_gets_the_opaque_503() {
+async fn an_audit_nothing_answers_is_the_opaque_503() {
     let (iam, _) = stub_iam(credential(true)).await;
     let task = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
-    let state = state_with_upstreams(iam, task, Duration::from_secs(30));
-    assert!(state.audit.is_none(), "the harness configures no audit");
+    let mut state = state_with_upstreams(iam, task, Duration::from_secs(30));
+    Arc::get_mut(&mut state).expect("not shared").audit = crate::upstream::Upstream::new(
+        tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+        Duration::from_secs(16),
+    );
     let (status, answer) = admin_post(Arc::clone(&state), PATH, "{}", &as_admin()).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
     assert_eq!(answer.to_string(), OPAQUE);
@@ -445,22 +447,6 @@ async fn with_no_audit_an_administrator_gets_the_opaque_503() {
     assert_eq!(status, StatusCode::UNAUTHORIZED, "401 before the hop");
     let (status, _) = admin_post(state, PATH, r#"{"x":1}"#, &as_admin()).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "400 before the hop");
-}
-
-/// `AUDIT_HOST`/`AUDIT_PORT` point where nothing listens: the dial was lazy
-/// (ADR-0532), so the boot succeeded, and the route answers the same 503.
-#[tokio::test]
-async fn an_audit_nothing_answers_is_the_opaque_503() {
-    let (iam, _) = stub_iam(credential(true)).await;
-    let task = tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy();
-    let mut state = state_with_upstreams(iam, task, Duration::from_secs(30));
-    Arc::get_mut(&mut state).expect("not shared").audit = Some(crate::upstream::Upstream::new(
-        tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
-        Duration::from_secs(16),
-    ));
-    let (status, answer) = admin_post(state, PATH, "{}", &as_admin()).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
-    assert_eq!(answer.to_string(), OPAQUE);
 }
 
 // ---------------------------------------------------------------------------

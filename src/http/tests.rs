@@ -85,7 +85,10 @@ fn state_with(attestation: Attestation, allowed_origins: Vec<String>) -> Arc<App
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
-        audit: None,
+        audit: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         adr: None,
         recall: None,
         queue: None,
@@ -1859,7 +1862,10 @@ fn state_with_upstreams(iam: Channel, task: Channel, ttl: std::time::Duration) -
             tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
             std::time::Duration::from_secs(30),
         ),
-        audit: None,
+        audit: crate::upstream::Upstream::new(
+            tonic::transport::Endpoint::from_static("http://127.0.0.1:1").connect_lazy(),
+            std::time::Duration::from_secs(30),
+        ),
         adr: None,
         recall: None,
         queue: None,

@@ -1,19 +1,12 @@
-"""AUDIT AU10: THE OPTIONAL TENTH HOP (ADR-1851 step 1, ADR-0845, ADR-0705).
+"""AUDIT: THE REQUIRED TENTH HOP (ADR-1851 step 3, ADR-0845, ADR-0705).
 
-Shaped as `test_wiki_optional.py`. No estate sets `audit.host` yet, so
-this release must render and boot exactly as before without it. Every `audit.*` key is optional, and
-`audit.host` and `audit.port` have no chart default. So a values
-file with no `audit.host` renders nothing about `audit`: no
-AUDIT_* variable, no `audit-ca` mount or volume. The parent
-chart's dial gate refuses any dial-shaped variable it cannot match to a
-Service, so one stray `AUDIT_PORT` would turn the parent red.
-
-Once `audit.host` is set, the hop renders as `wiki`'s does, and the
-template requires `audit.tls.enabled` (a bool), `audit.port` and,
-with TLS on, `audit.tls.caSecret`. Each refusal names its key.
-
-These renders read no `chart/ci/values.yaml`: that file states `audit`,
-and the absent case is the point here.
+Step 1 (audit AU10) landed every `audit.*` key optional. The parent chart
+(chart#194) and argocd (argocd#419) now state `audit.host`, `audit.port` and
+`audit.tls`, so this release makes them required, as `agentPrompt`'s are
+(agent-prompt AP6 step 3, gateway#301). A values file with no `audit.host` is
+refused at render, naming the key. `audit.port` has no chart default, so it is
+required with the host. `audit.tls.enabled` is schema-required with no default
+(ADR-0845) and `audit.tls.caSecret` is template-required when TLS is on.
 
 Run: python3 -m pytest scripts/tests/ -q
 """
@@ -32,13 +25,17 @@ from test_adr_0845_tls_required import (
 from test_render_checks import CHART, CHART_NAME, helm, objects
 
 HOST_WITHOUT_SWITCH = (
-    "audit.tls.enabled must be set to true or false whenever audit.host is set; "
+    "audit.tls.enabled must be set to true or false; "
     "it renders AUDIT_TLS_ENABLED (ADR-0845, ADR-0797)"
 )
+NO_HOST = "audit.host names the audit service POST /admin/auth-events reads from and has no default"
+STATED = {"host": "audit", "port": 50052, "tls": {"enabled": True, "caSecret": "audit-tls"}}
 
 
 def render(audit, tmp_path):
+    """`audit` None leaves the key out of the overlay entirely."""
     body = all_enabled()
+    body.pop("audit", None)
     if audit is not None:
         body["audit"] = audit
     return helm("template", CHART_NAME, str(CHART), "-f", str(write_overlay(body, tmp_path)))
@@ -73,13 +70,18 @@ def test_values_yaml_ships_no_audit_host_port_or_switch() -> None:
 
 @pytest.mark.parametrize(
     "audit",
-    [None, {}, {"tls": {"enabled": True}}, {"port": 50052}],
-    ids=["absent", "empty", "switch-only", "port-only"],
+    [None, {}, {"tls": {"enabled": True}}, {"port": 50052}, {"tls": {"enabled": False}, "port": 50052}],
+    ids=["absent", "empty", "switch-only", "port-only", "switch-and-port"],
 )
-def test_no_host_renders_no_audit_variable_and_no_mount(audit, tmp_path) -> None:
-    env, spec = rendered(audit, tmp_path)
-    assert [k for k in env if k.startswith("AUDIT_")] == [], env
-    assert audit_names(spec) == [], spec
+def test_no_host_is_refused_naming_the_host(audit, tmp_path) -> None:
+    combined = refused(audit, tmp_path)
+    assert NO_HOST in combined or HOST_WITHOUT_SWITCH in combined or SCHEMA_WRAPPER in combined, combined
+    assert "audit" in combined, combined
+
+
+def test_an_absent_host_with_the_rest_stated_is_the_host_sentence(tmp_path) -> None:
+    combined = refused({"port": 50052, "tls": {"enabled": False}}, tmp_path)
+    assert NO_HOST in combined, combined
 
 
 def test_a_cleartext_audit_renders_its_four_variables(tmp_path) -> None:
@@ -94,10 +96,7 @@ def test_a_cleartext_audit_renders_its_four_variables(tmp_path) -> None:
 
 
 def test_a_tls_audit_mounts_its_own_ca(tmp_path) -> None:
-    env, spec = rendered(
-        {"host": "audit", "port": 50052, "tls": {"enabled": True, "caSecret": "audit-tls"}},
-        tmp_path,
-    )
+    env, spec = rendered(STATED, tmp_path)
     assert env["AUDIT_TLS_ENABLED"] == "1"
     assert env["AUDIT_TLS_CA_FILE"] == "/var/run/config/audit-ca/ca.pem"
     assert audit_names(spec) == ["audit-ca", "audit-ca"], spec
@@ -105,9 +104,10 @@ def test_a_tls_audit_mounts_its_own_ca(tmp_path) -> None:
     assert volume["secret"]["secretName"] == "audit-tls"
 
 
-def test_a_host_without_the_switch_is_the_template_sentence(tmp_path) -> None:
+def test_a_host_without_the_switch_is_refused(tmp_path) -> None:
     combined = refused({"host": "audit", "port": 50052}, tmp_path)
-    assert HOST_WITHOUT_SWITCH in combined, combined
+    assert HOST_WITHOUT_SWITCH in combined or SCHEMA_WRAPPER in combined, combined
+    assert "audit" in combined, combined
 
 
 def test_a_host_without_a_port_names_the_port(tmp_path) -> None:
@@ -139,8 +139,8 @@ def test_an_unknown_audit_key_is_a_schema_refusal(tmp_path) -> None:
 
 def test_the_network_policy_renders_no_egress_for_audit(tmp_path) -> None:
     """Module egress policies are declined (`networkpolicy.yaml`), so a
-    configured audit adds no egress rule: the `audit` chart's ingress admits
-    the gateway instead (audit AU6, P7). `networkpolicy.yaml` is unchanged."""
+    configured audit adds no egress rule: the `audit` chart's
+    `networkPolicy.clients` admits the gateway instead (audit AU6, P7)."""
     body = all_enabled()
     body["audit"] = {"host": "audit", "port": 50052, "tls": {"enabled": False}}
     body["networkPolicy"] = {"enabled": True, "clients": [{"podSelector": {"matchLabels": {"app": "edge"}}}]}
