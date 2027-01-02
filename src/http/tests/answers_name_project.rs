@@ -85,6 +85,15 @@ impl BlockService for Stub {
     ) -> Result<tonic::Response<RemoveBlockResponse>, tonic::Status> {
         Ok(tonic::Response::new(RemoveBlockResponse {}))
     }
+
+    async fn sync_blocks(
+        &self,
+        _: tonic::Request<SyncBlocksRequest>,
+    ) -> Result<tonic::Response<SyncBlocksResponse>, tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "the gateway never syncs blocks",
+        ))
+    }
 }
 
 async fn answer(tool: &str, args: Value) -> Value {
