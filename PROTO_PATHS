@@ -153,3 +153,12 @@ yadgar/adrapi/v1
 # is the providers' hop from `recall`, not this one's; build.rs compiles the
 # file and no code here builds that client.
 yadgar/recall/v1
+#
+# ORDER (ADR-1422, yaadgaar 1553): the `proto` job of the `repin` workflow in
+# yadgarhq/actions reads the last line below and never moves PROTO_VERSION above
+# the lowest PROTO_VERSION those repositories carry on their default branch. The
+# server goes first, then its callers. That line holds names only. gateway dials
+# `iam`, `task`, `project`, `memory`, `wiki`, `block`, `tag`, `recall`, `queue`,
+# `audit`, `agent-prompt` and `adr` (src/tools, src/http, src/project,
+# src/attest).
+# after: iam task project memory wiki block tag recall queue audit agent-prompt adr
