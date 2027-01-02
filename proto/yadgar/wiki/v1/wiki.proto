@@ -7,6 +7,15 @@
 // ADR-1257. No refusal here carries a reason token.
 //
 // RULES THAT APPLY TO EVERY RPC:
+//   - U+0000 in any string of the request, the Scope strings and `id`
+//     included, is INVALID_ARGUMENT naming the field: PostgreSQL text cannot
+//     hold it (SQLSTATE 22021 would answer INTERNAL).
+//   - Scope bounds, each INVALID_ARGUMENT naming the field: scope.user_id
+//     over 64 and scope.project_id over 255 code points (the column widths);
+//     more than 256 team_ids, or an entry over 96 code points; more than
+//     1,024 project_ids, or an entry over 255 code points; a request_id or
+//     instance_id over 128 code points. yadgar.common.v1.Scope states the
+//     refusals every -db makes.
 //   - Idempotency (D9). A repeated key with the same payload replays the
 //     first answer. The same key with a different payload is
 //     INVALID_ARGUMENT. A key already used for another RPC is
@@ -101,6 +110,9 @@ message WikiPageSummary {
 //     derived_from. wiki-db assigns them.
 //   - The team rule: TEAM needs a meta.team_id that is one of
 //     Scope.team_ids. PRIVATE, PROJECT and ORG need an empty meta.team_id.
+//   - A meta.team_id over 64 code points (the column width).
+//   - A meta.visibility that is not a value of yadgar.common.v1.Visibility.
+//     It is refused, not stored.
 //   - A field over its bound, as stated on WikiPage: content over 1,048,576
 //     UTF-8 bytes; a title of 0 or more than 256 code points; a name over 255
 //     code points; a category over 64 code points; more than 32 tags; more
@@ -274,7 +286,7 @@ message DeleteWikiPageResponse {}
 // INVALID_ARGUMENT. Deleted and out-of-reach pages are never listed.
 message ListWikiPagesRequest {
   yadgar.common.v1.Scope scope = 1;
-  // 0 -> 50; above 500 -> 500.
+  // 0 -> 50; above 500 -> 500; a negative value is INVALID_ARGUMENT.
   int32 page_size = 2;
   string page_token = 3;
   // Exact, byte-for-byte match on WikiPage.name, with no normalisation:
@@ -312,8 +324,11 @@ message WikiPageVersionSummary {
 message ListWikiPageVersionsRequest {
   yadgar.common.v1.Scope scope = 1;
   string id = 2;
-  // 0 -> 50; above 500 -> 500.
+  // 0 -> 50; above 500 -> 500; a negative value is INVALID_ARGUMENT.
   int32 page_size = 3;
+  // Send back next_page_token unchanged: the last version returned, in
+  // decimal. A token that is not a positive decimal version is
+  // INVALID_ARGUMENT.
   string page_token = 4;
 }
 message ListWikiPageVersionsResponse {
@@ -414,8 +429,9 @@ message LookupWriteResponse {
 // REFUSALS wiki-db raises (ADR-1621):
 //   - A Scope whose owner_reads_own_record states no value is
 //     INVALID_ARGUMENT, as for every read in the file header.
-// `limit` is clamped, never refused. An `exclude_ids` or `require_tags` entry
-// that names no page matches nothing.
+//   - A negative `limit` is INVALID_ARGUMENT, as memory-db's SearchMemories.
+// An `exclude_ids` or `require_tags` entry that names no page matches
+// nothing.
 //
 // A PRIVATE page of another user and a deleted page are never returned, and
 // neither is a PROJECT page of another user, when the PROJECT arm is off (file
@@ -424,8 +440,7 @@ message LookupWriteResponse {
 message SearchWikiPagesRequest {
   yadgar.common.v1.Scope scope = 1;
   string query_text = 2;
-  // 0 -> 20; above 200 -> 200. A negative value is clamped like 0, to 20; it
-  // is not refused.
+  // 0 -> 20; above 200 -> 200; a negative value is INVALID_ARGUMENT.
   int32 limit = 3;
   repeated string exclude_ids = 4;
   // As ListWikiPagesRequest.require_tags: a page qualifies when its stored
@@ -472,7 +487,11 @@ message SearchWikiPagesResponse {
 message GetWikiPageSectionRequest {
   yadgar.common.v1.Scope scope = 1;
   string id = 2;
-  // As WikiHit.anchor.
+  // As WikiHit.anchor. The empty anchor addresses the section before the
+  // first heading: the response carries that text and an empty heading_path.
+  // A page with no text before its first heading (its content starts with a
+  // heading, or is empty) has no such section: the empty anchor is then an
+  // anchor the page does not have, and the answer is NOT_FOUND.
   string anchor = 3;
 }
 
@@ -482,9 +501,82 @@ message GetWikiPageSectionResponse {
   string anchor = 3;
   repeated string heading_path = 4;
   // From the section's heading to the next heading of the same or a higher
-  // level.
+  // level. For the empty anchor: from the start of the page to its first
+  // heading.
   string content = 5;
 }
+
+// THE FORGET MARKER (wiki plan WO10 (f2), ADR-1918). Every DeleteWikiPage
+// leaves the tombstone's forget marker unset, in the delete's own
+// transaction. wiki sets it through RecordForgetEnqueued once graph has been
+// told to forget the page, or at once when wiki runs with graph enqueueing off
+// (mark-only). wiki-db's tombstone sweep erases no tombstone whose marker is
+// unset. A keyed replay of a delete leaves the marker as it is.
+//
+// TWO STATED EXCEPTIONS, as yadgar.heatdb.v1's verbs. ListPendingForgets and
+// RecordForgetEnqueued carry no Scope, no Idempotency and no expect_version:
+//   - Their caller is wiki's forget loop, a timer with no request and no user,
+//     so there is no Scope to attest, and a Scope a service made up would be
+//     a Scope nobody attested (ADR-0511). The list reads across projects.
+//   - RecordForgetEnqueued is idempotent by convergence: it only ever moves
+//     the marker from unset to set, so a repeat changes nothing.
+//   - It names the version the forget was for, so a marker is never recorded
+//     for another version of the page than the one graph was told about.
+//
+// THE CALLER IS GATED ON BOTH VERBS. wiki-db admits the client leaf
+// `wiki-caller` and no other. A call whose client certificate does not name
+// `wiki-caller`, or that carries no verified certificate, answers
+// PERMISSION_DENIED, whatever its fields, before any other check.
+
+// Lists tombstones whose forget marker is unset.
+//
+// REFUSALS wiki-db raises (ADR-1621):
+//   - The caller gate above: PERMISSION_DENIED.
+//   - A negative page_size is INVALID_ARGUMENT.
+//   - A page_token that wiki-db did not issue (anything but a page id, or one
+//     holding U+0000) is INVALID_ARGUMENT.
+message ListPendingForgetsRequest {
+  // 0 -> 50; above 500 -> 500; a negative value is INVALID_ARGUMENT.
+  int32 page_size = 1;
+  // Send back next_page_token unchanged: the last id returned.
+  string page_token = 2;
+}
+
+// One tombstone whose forget marker is unset: what wiki needs to build the
+// GRAPH_FORGET job key and its ForgetRecordRequest. Never a body (D48).
+message PendingForget {
+  // The page URN, `yadgar:wiki:<uuid>`.
+  string id = 1;
+  // The version on the row, which a delete does not move.
+  uint64 version = 2;
+}
+
+message ListPendingForgetsResponse {
+  // Only tombstones (deleted_at set) whose marker is unset, in keyset order on
+  // id, from every project. A live page and a tombstone whose marker is set
+  // are never returned.
+  repeated PendingForget pages = 1;
+  // Empty on the last page.
+  string next_page_token = 2;
+}
+
+// Records that graph was told to forget `id` at `version`, or that wiki runs
+// mark-only. Sets the marker to wiki-db's own clock.
+//
+// REFUSALS wiki-db raises (ADR-1621):
+//   - The caller gate above: PERMISSION_DENIED.
+//   - An empty id, or version 0, is INVALID_ARGUMENT.
+//   - An id that names no row (never created, or already erased) is
+//     NOT_FOUND.
+//   - A live page, or a tombstone whose version is not `version`, is
+//     FAILED_PRECONDITION, and the marker is not written.
+//   - A tombstone whose marker is already set answers OK, and the marker keeps
+//     its first time.
+message RecordForgetEnqueuedRequest {
+  string id = 1;
+  uint64 version = 2;
+}
+message RecordForgetEnqueuedResponse {}
 
 // Coarse, domain-shaped, one call per business operation and per transaction
 // (D5). No generic query, no exposed begin/commit.
@@ -535,4 +627,9 @@ service WikiDbService {
   rpc SearchWikiPages(SearchWikiPagesRequest) returns (SearchWikiPagesResponse);
   // One section of a page's current content (ADR-1679). A READ.
   rpc GetWikiPageSection(GetWikiPageSectionRequest) returns (GetWikiPageSectionResponse);
+
+  // The forget marker (WO10 (f2)); both are wiki's forget loop's only, behind
+  // the caller gate. See the messages above.
+  rpc ListPendingForgets(ListPendingForgetsRequest) returns (ListPendingForgetsResponse);
+  rpc RecordForgetEnqueued(RecordForgetEnqueuedRequest) returns (RecordForgetEnqueuedResponse);
 }
