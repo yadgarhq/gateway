@@ -68,14 +68,49 @@ pub const MARGIN: Duration = Duration::from_secs(10);
 /// How long a boot may take to reach its "listening" line.
 pub const BOOT_DEADLINE: Duration = Duration::from_secs(20);
 
-/// The script `unshare` runs. Paths arrive as positional arguments — `$1` the
-/// per-test root, `$2` the binary — rather than interpolated into the text.
-const SCRIPT: &str = r#"set -e
-mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/upper,workdir=$1/work" /etc
+/// The mounts the script makes, before it `exec`s the binary. Paths arrive as
+/// positional arguments, `$1` the per-test root.
+///
+/// **`volatile` IS LOAD-BEARING (yaadgaar 1556, found in recall by 1549).**
+/// Without it, the last process to leave the mount namespace tears the overlay
+/// down, and the kernel's unmount calls `sync_filesystem` on the overlay's
+/// upper layer: a flush of EVERY dirty page on the host filesystem that holds
+/// the test root. On a busy CI runner that flush took more than 20 s, and
+/// refusing boots failed `BOOT_DEADLINE` after their binary had already
+/// printed its `Error: ` line and returned from `main`. `volatile` (Linux
+/// 5.10) tells overlayfs the upper layer is disposable, so the unmount skips
+/// the flush. The per-test root is deleted when the test ends, so nothing
+/// needs to survive a crash.
+const MOUNTS: &str = r#"set -e
+mount -t overlay overlay -o "lowerdir=/etc,upperdir=$1/upper,workdir=$1/work,volatile" /etc
 mkdir -p /etc/yadgar/config/shared /etc/yadgar/config/gateway
 mount --bind "$1/shared" /etc/yadgar/config/shared
-mount --bind "$1/gateway" /etc/yadgar/config/gateway
-exec "$2""#;
+mount --bind "$1/gateway" /etc/yadgar/config/gateway"#;
+
+/// The script `unshare` runs: [`MOUNTS`], then `exec` of the binary, `$2`.
+fn script() -> String {
+    format!("{MOUNTS}\nexec \"$2\"")
+}
+
+/// The mount table the binary would see, as the script leaves it: the script's
+/// mounts, then `cat /proc/self/mountinfo` in place of the binary.
+pub fn mountinfo() -> String {
+    let root = fresh_root(SHARED_FIXTURE);
+    let out = Command::new("unshare")
+        .args(["-rm", "sh", "-c"])
+        .arg(format!("{MOUNTS}\ncat /proc/self/mountinfo"))
+        .arg("sh")
+        .arg(&root)
+        .output()
+        .unwrap_or_else(|e| panic!("`unshare` could not be started: {e}"));
+    remove_root(&root);
+    assert!(
+        out.status.success(),
+        "the mounts failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
 
 /// A full, cleartext boot, down to the ports of `task`, `iam`, `project`,
 /// `tag`, `memory`, `block` and `agent-prompt` (never the optional `wiki` or `queue`, ADR-1851) and the project registry's own cadence. Port 0 on both
@@ -173,7 +208,9 @@ impl Booted {
         // rather than guessing one.
         let path = std::env::var_os("PATH").expect("the test runner must have a PATH");
         let mut child = Command::new("unshare")
-            .args(["-rm", "sh", "-c", SCRIPT, "sh"])
+            .args(["-rm", "sh", "-c"])
+            .arg(script())
+            .arg("sh")
             .arg(&root)
             .arg(BIN)
             .env_clear()
